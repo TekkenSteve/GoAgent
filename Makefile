@@ -80,10 +80,11 @@ fix-diff: ### Show code changes by `go fix`
 	$(GO) fix -diff ./...
 .PHONY: fix-diff
 
-format: ### Run code formatter
+format: ### Run code formatter (this module only; archive/ is reference material)
 	$(GO) fix ./...
-	$(GO) tool gofumpt -l -w .
-	$(GO) tool gci write . --skip-generated -s standard -s default
+	@dirs="$$($(GO) list -f '{{.Dir}}' ./... | sort -u)"; \
+	$(GO) tool gofumpt -l -w $$dirs; \
+	$(GO) tool gci write $$dirs --skip-generated -s standard -s default
 .PHONY: format
 
 run: deps swag-v1 ### swag run for API v1
@@ -125,6 +126,18 @@ agentos-plan-schema: ### generate AgentOS RunPlan JSON Schema
 check-agentos-plan-schema: agentos-plan-schema ### verify committed AgentOS RunPlan schemas are current
 	git diff --exit-code -- docs/schemas/run_plan.schema.json docs/schemas/plan_delta.schema.json docs/schemas/capability_catalog.schema.json docs/schemas/artifact_schema_catalog.schema.json
 .PHONY: check-agentos-plan-schema
+
+check-docs: ### verify contributor docs reference real paths and make targets
+	./scripts/check_docs.sh
+.PHONY: check-docs
+
+api-surface: ### regenerate the public API surface snapshot (docs/api-surface)
+	$(GO) run ./cmd/agentos-api -out docs/api-surface
+.PHONY: api-surface
+
+check-api-surface: api-surface ### fail when the public API surface snapshot is stale
+	@git diff --exit-code -- docs/api-surface || (echo "api-surface is stale: run 'make api-surface' and commit the result" >&2; exit 1)
+.PHONY: check-api-surface
 
 agentfw-load-suite: ### run reproducible agent framework load/soak suites
 	./scripts/agentfw/run_load_suites.sh
@@ -188,5 +201,5 @@ bin-deps: ### install tools
 	$(GO) install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate
 .PHONY: bin-deps
 
-pre-commit: swag-v1 mock sqlc-check format linter-golangci test ### run pre-commit
+pre-commit: swag-v1 mock sqlc-check check-docs check-api-surface format linter-golangci test ### run pre-commit
 .PHONY: pre-commit

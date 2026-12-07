@@ -1,0 +1,1134 @@
+# github.com/TekkenSteve/GoAgent/agentos/process — exported surface snapshot
+# Regenerate with `make api-surface`. Do not edit by hand.
+
+// constants
+
+// Governed action lifecycle and sub-state constants.
+const (
+	ActionRequested       = "requested"
+	ActionWaitingDryRun   = "waiting_dry_run"
+	ActionWaitingApproval = "waiting_approval"
+	ActionReady           = "ready"
+	ActionExecuting       = "executing"
+	ActionExecuted        = "executed"
+	ActionFailed          = "failed"
+	ActionCanceled        = "canceled"
+
+	ActionDryRunPending   = "pending"
+	ActionDryRunSucceeded = "succeeded"
+	ActionDryRunFailed    = "failed"
+
+	ActionApprovalPending  = "pending"
+	ActionApprovalApproved = "approved"
+	ActionApprovalRejected = "rejected"
+
+	ActionExecutionPending   = "pending"
+	ActionExecutionSucceeded = "succeeded"
+	ActionExecutionFailed    = "failed"
+)
+// ActionRiskLevel values describing operator-facing risk classes for governed
+// actions.
+const (
+	ActionRiskLow      ActionRiskLevel = "low"
+	ActionRiskMedium   ActionRiskLevel = "medium"
+	ActionRiskHigh     ActionRiskLevel = "high"
+	ActionRiskCritical ActionRiskLevel = "critical"
+)
+// LedgerEntryKind values identifying durable audit facts.
+const (
+	LedgerEntryDecision  LedgerEntryKind = "decision"
+	LedgerEntryEvidence  LedgerEntryKind = "evidence"
+	LedgerEntryArtifact  LedgerEntryKind = "artifact"
+	LedgerEntryAction    LedgerEntryKind = "action"
+	LedgerEntryPrompt    LedgerEntryKind = "prompt"
+	LedgerEntryResponse  LedgerEntryKind = "response"
+	LedgerEntryToolIO    LedgerEntryKind = "tool_io"
+	LedgerEntryRationale LedgerEntryKind = "rationale"
+)
+// Process lifecycle constants.
+const (
+	ProcessPending   = "pending"
+	ProcessRunning   = "running"
+	ProcessWaiting   = "waiting"
+	ProcessBlocked   = "blocked"
+	ProcessSucceeded = "succeeded"
+	ProcessFailed    = "failed"
+	ProcessCanceled  = "canceled"
+)
+// TriggerOverlapPolicy values controlling behavior when a delivery is due
+// while an earlier delivery is still executing.
+const (
+	TriggerOverlapSkip            TriggerOverlapPolicy = "skip"
+	TriggerOverlapBufferOne       TriggerOverlapPolicy = "buffer_one"
+	TriggerOverlapBufferAll       TriggerOverlapPolicy = "buffer_all"
+	TriggerOverlapCancelPrevious  TriggerOverlapPolicy = "cancel_previous"
+	TriggerOverlapTerminatePrev   TriggerOverlapPolicy = "terminate_previous"
+	TriggerOverlapAllowConcurrent TriggerOverlapPolicy = "allow_concurrent"
+)
+// Workset lifecycle state constants.
+const (
+	WorksetPending   = "pending"
+	WorksetRunning   = "running"
+	WorksetSucceeded = "succeeded"
+	WorksetFailed    = "failed"
+	WorksetCanceled  = "canceled"
+)
+// ActionApprovalDecision records a human or policy approval gate decision.
+type ActionApprovalDecision struct {
+	IdempotencyKey string    `json:"idempotency_key"`
+	Approved       bool      `json:"approved"`
+	Actor          ActorRef  `json:"actor,omitzero" schema:"optional"`
+	Reason         string    `json:"reason,omitempty"`
+	DecidedAt      time.Time `json:"decided_at,omitzero" schema:"optional"`
+}
+// ActionCancelRequest records an operator or policy cancellation.
+type ActionCancelRequest struct {
+	IdempotencyKey string    `json:"idempotency_key"`
+	Actor          ActorRef  `json:"actor,omitzero" schema:"optional"`
+	Reason         string    `json:"reason,omitempty"`
+	RequestedAt    time.Time `json:"requested_at,omitzero" schema:"optional"`
+}
+// ActionDryRunResult records the result of a non-mutating preview.
+type ActionDryRunResult struct {
+	IdempotencyKey string               `json:"idempotency_key"`
+	Succeeded      bool                 `json:"succeeded"`
+	Summary        string               `json:"summary,omitempty"`
+	Risk           ActionRiskAssessment `json:"risk,omitzero" schema:"optional"`
+	OutputRefs     []LedgerDataRef      `json:"output_refs,omitempty"`
+	RecordedAt     time.Time            `json:"recorded_at,omitzero" schema:"optional"`
+}
+// ActionExecutionResult records the execution outcome. Payloads stay outside
+// Temporal history and are referenced through data/artifact refs.
+type ActionExecutionResult struct {
+	IdempotencyKey string             `json:"idempotency_key"`
+	Succeeded      bool               `json:"succeeded"`
+	Summary        string             `json:"summary,omitempty"`
+	OutputRefs     []LedgerDataRef    `json:"output_refs,omitempty"`
+	ArtifactRefs   []core.ArtifactRef `json:"artifact_refs,omitempty"`
+	RecordedAt     time.Time          `json:"recorded_at,omitzero" schema:"optional"`
+}
+// ActionKind identifies an application-defined governed action type without
+// making AgentOS own the business domain.
+type ActionKind string
+// ActionRef identifies a governed action inside an account/project boundary.
+type ActionRef struct {
+	ActionID  string `json:"action_id"`
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// ActionRiskAssessment records the current risk evaluation for a governed
+// action. Evidence must be referenced rather than embedded.
+type ActionRiskAssessment struct {
+	Level        ActionRiskLevel `json:"level,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	EvidenceRefs []LedgerDataRef `json:"evidence_refs,omitempty"`
+	AssessedAt   time.Time       `json:"assessed_at,omitzero" schema:"optional"`
+}
+// ActionRiskLevel describes the operator-facing risk class for a governed
+// action.
+type ActionRiskLevel string
+// ActionScope selects governed actions for a tenant, process, resource, kind,
+// or lifecycle state.
+type ActionScope struct {
+	AccountID      string      `json:"account_id"`
+	ProjectID      string      `json:"project_id"`
+	ProcessID      string      `json:"process_id,omitempty"`
+	Resource       ResourceRef `json:"resource,omitzero" schema:"optional"`
+	Kind           ActionKind  `json:"kind,omitempty"`
+	LifecycleState string      `json:"lifecycle_state,omitempty"`
+	Limit          int         `json:"limit,omitempty"`
+}
+// ActorRef identifies the actor that produced a ledger entry.
+type ActorRef struct {
+	Kind    string `json:"kind,omitempty"`
+	ActorID string `json:"actor_id,omitempty"`
+}
+// BatchRuntime coordinates coarse-grained batch worksets and chunk progress
+// without modeling each data record as a workflow.
+type BatchRuntime interface {
+	StartWorkset(ctx context.Context, spec *WorksetSpec) (WorksetStatus, error)
+	StatusWorkset(ctx context.Context, ref WorksetRef) (WorksetStatus, error)
+	ListWorksets(ctx context.Context, scope *WorksetScope) ([]WorksetStatus, error)
+	RecordWorksetChunk(ctx context.Context, ref WorksetRef, result *WorksetChunkResult) (WorksetStatus, error)
+	CancelWorkset(ctx context.Context, ref WorksetRef, control *core.ControlRequest) (WorksetStatus, error)
+}
+// CalendarRange selects values in one calendar field. Field bounds are owned
+// by the timing adapter because their exact semantics depend on its engine.
+type CalendarRange struct {
+	Start int `json:"start"`
+	End   int `json:"end,omitempty"`
+	Step  int `json:"step,omitempty"`
+}
+// CalendarSpec describes one calendar-based recurring time expression.
+type CalendarSpec struct {
+	Second     []CalendarRange `json:"second,omitempty"`
+	Minute     []CalendarRange `json:"minute,omitempty"`
+	Hour       []CalendarRange `json:"hour,omitempty"`
+	DayOfMonth []CalendarRange `json:"day_of_month,omitempty"`
+	Month      []CalendarRange `json:"month,omitempty"`
+	Year       []CalendarRange `json:"year,omitempty"`
+	DayOfWeek  []CalendarRange `json:"day_of_week,omitempty"`
+	Comment    string          `json:"comment,omitempty"`
+}
+// Description is the read-oriented process view for REST, MCP, UI, and
+// operators.
+type Description struct {
+	ProcessID string            `json:"process_id"`
+	Kind      Kind              `json:"kind"`
+	AccountID string            `json:"account_id"`
+	ProjectID string            `json:"project_id"`
+	Resource  ResourceRef       `json:"resource"`
+	Status    Status            `json:"status"`
+	Policy    Policy            `json:"policy,omitzero" schema:"optional"`
+	Timers    []TimerSpec       `json:"timers,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	UpdatedAt time.Time         `json:"updated_at,omitzero" schema:"optional"`
+}
+// Event is the public event envelope for process-level events.
+type Event struct {
+	core.Event
+	ProcessID string      `json:"process_id"`
+	AccountID string      `json:"account_id"`
+	ProjectID string      `json:"project_id"`
+	Resource  ResourceRef `json:"resource,omitzero" schema:"optional"`
+}
+// ToEvent projects the process-scoped event into the generic stream envelope
+// used by Subscription.
+func (event *Event) ToEvent() core.Event {
+	if event == nil {
+		return core.Event{}
+	}
+
+	generic := event.Event
+	payload := make(map[string]any, len(generic.Payload)+processEventExtraFields)
+	maps.Copy(payload, generic.Payload)
+
+	payload["process_id"] = event.ProcessID
+	payload["account_id"] = event.AccountID
+	payload["project_id"] = event.ProjectID
+	payload["resource_kind"] = string(event.Resource.Kind)
+	payload["resource_id"] = event.Resource.ResourceID
+
+	generic.ProcessID = event.ProcessID
+	generic.Payload = payload
+
+	return generic
+}
+// EventScope selects durable process events for timeline queries.
+type EventScope struct {
+	ProcessID     string `json:"process_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
+}
+// GovernedActionRuntime coordinates coarse-grained actions that require
+// dry-run, risk review, approval, execution, cancellation, or compensation.
+type GovernedActionRuntime interface {
+	RequestAction(ctx context.Context, spec *GovernedActionSpec) (GovernedActionStatus, error)
+	StatusAction(ctx context.Context, ref ActionRef) (GovernedActionStatus, error)
+	ListActions(ctx context.Context, scope *ActionScope) ([]GovernedActionStatus, error)
+	RecordActionDryRun(ctx context.Context, ref ActionRef, result *ActionDryRunResult) (GovernedActionStatus, error)
+	ResolveActionApproval(ctx context.Context, ref ActionRef, decision *ActionApprovalDecision) (GovernedActionStatus, error)
+	CompleteAction(ctx context.Context, ref ActionRef, result *ActionExecutionResult) (GovernedActionStatus, error)
+	CancelAction(ctx context.Context, ref ActionRef, req *ActionCancelRequest) (GovernedActionStatus, error)
+}
+// GovernedActionSpec requests one coarse-grained action that may require
+// dry-run, risk review, approval, execution, cancellation, and compensation.
+type GovernedActionSpec struct {
+	ActionID         string               `json:"action_id"`
+	IdempotencyKey   string               `json:"idempotency_key"`
+	AccountID        string               `json:"account_id"`
+	ProjectID        string               `json:"project_id"`
+	ProcessID        string               `json:"process_id,omitempty"`
+	Resource         ResourceRef          `json:"resource,omitzero" schema:"optional"`
+	Kind             ActionKind           `json:"kind"`
+	Intent           string               `json:"intent,omitempty"`
+	RequestedBy      ActorRef             `json:"requested_by,omitzero" schema:"optional"`
+	RequestedAt      time.Time            `json:"requested_at,omitzero" schema:"optional"`
+	DryRunRequired   bool                 `json:"dry_run_required,omitempty"`
+	ApprovalRequired bool                 `json:"approval_required,omitempty"`
+	Risk             ActionRiskAssessment `json:"risk,omitzero" schema:"optional"`
+	InputRefs        []LedgerDataRef      `json:"input_refs,omitempty"`
+	CompensationRef  *LedgerDataRef       `json:"compensation_ref,omitempty"`
+	Metadata         map[string]string    `json:"metadata,omitempty"`
+}
+// GovernedActionStatus is the public lifecycle projection for one governed
+// action.
+type GovernedActionStatus struct {
+	ActionID       string               `json:"action_id"`
+	AccountID      string               `json:"account_id"`
+	ProjectID      string               `json:"project_id"`
+	ProcessID      string               `json:"process_id,omitempty"`
+	Resource       ResourceRef          `json:"resource,omitzero" schema:"optional"`
+	Kind           ActionKind           `json:"kind,omitempty"`
+	LifecycleState string               `json:"lifecycle_state"`
+	DryRunState    string               `json:"dry_run_state,omitempty"`
+	ApprovalState  string               `json:"approval_state,omitempty"`
+	ExecutionState string               `json:"execution_state,omitempty"`
+	Risk           ActionRiskAssessment `json:"risk,omitzero" schema:"optional"`
+	Reason         string               `json:"reason,omitempty"`
+	UpdatedAt      time.Time            `json:"updated_at,omitzero" schema:"optional"`
+}
+// IntervalSpec describes a recurring interval with an optional phase offset.
+type IntervalSpec struct {
+	Every  time.Duration `json:"every"`
+	Offset time.Duration `json:"offset,omitempty"`
+}
+// Kind identifies a durable process template owned by a platform
+// distribution or application.
+type Kind string
+// LedgerDataRef points to evidence, prompts, tool I/O, or other large payloads
+// outside Temporal workflow history.
+type LedgerDataRef struct {
+	Kind       string            `json:"kind"`
+	URI        string            `json:"uri,omitempty"`
+	ArtifactID string            `json:"artifact_id,omitempty"`
+	MediaType  string            `json:"media_type,omitempty"`
+	Digest     string            `json:"digest,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+}
+// LedgerEntry is a durable append-only audit record with store-owned ordering.
+type LedgerEntry struct {
+	LedgerEntrySpec
+	Sequence  int64     `json:"sequence"`
+	CreatedAt time.Time `json:"created_at,omitzero" schema:"optional"`
+}
+// LedgerEntryKind identifies a durable audit fact without binding AgentOS to a
+// business domain.
+type LedgerEntryKind string
+// LedgerEntrySpec is the append-only public write contract for process and
+// resource timelines. Large payloads must be referenced through DataRefs or
+// ArtifactRefs rather than embedded into Temporal history.
+type LedgerEntrySpec struct {
+	EntryID        string             `json:"entry_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	AccountID      string             `json:"account_id"`
+	ProjectID      string             `json:"project_id"`
+	ProcessID      string             `json:"process_id,omitempty"`
+	Resource       ResourceRef        `json:"resource,omitzero" schema:"optional"`
+	Kind           LedgerEntryKind    `json:"kind"`
+	Actor          ActorRef           `json:"actor,omitzero" schema:"optional"`
+	OccurredAt     time.Time          `json:"occurred_at,omitzero" schema:"optional"`
+	Summary        string             `json:"summary,omitempty"`
+	Rationale      string             `json:"rationale,omitempty"`
+	DataRefs       []LedgerDataRef    `json:"data_refs,omitempty"`
+	ArtifactRefs   []core.ArtifactRef `json:"artifact_refs,omitempty"`
+	Metadata       map[string]string  `json:"metadata,omitempty"`
+}
+// LedgerRuntime records append-only decisions, evidence, prompts, responses,
+// action references, and artifacts for generic AgentOS processes and resources.
+type LedgerRuntime interface {
+	AppendLedgerEntry(ctx context.Context, spec *LedgerEntrySpec) (LedgerEntry, error)
+	ListLedgerEntries(ctx context.Context, scope *LedgerScope) ([]LedgerEntry, error)
+}
+// LedgerScope selects ledger entries for a tenant, process, resource, or kind.
+type LedgerScope struct {
+	AccountID     string          `json:"account_id"`
+	ProjectID     string          `json:"project_id"`
+	ProcessID     string          `json:"process_id,omitempty"`
+	Resource      ResourceRef     `json:"resource,omitzero" schema:"optional"`
+	Kind          LedgerEntryKind `json:"kind,omitempty"`
+	AfterSequence int64           `json:"after_sequence,omitempty"`
+	Limit         int             `json:"limit,omitempty"`
+}
+// Policy constrains one durable process workflow.
+type Policy struct {
+	TimeoutSeconds      int64 `json:"timeout_seconds,omitempty"`
+	MaxHistoryEvents    int32 `json:"max_history_events,omitempty"`
+	ContinueAsNewEvents int32 `json:"continue_as_new_events,omitempty"`
+}
+// ProjectionRuntime is the read-model boundary for REST, MCP, UI, and
+// operators. Implementations read durable projections instead of querying
+// Temporal workflow state on hot paths.
+type ProjectionRuntime interface {
+	GetResourceProjection(ctx context.Context, scope *ResourceProjectionScope) (ResourceProjection, error)
+	ListResourceProjections(ctx context.Context, scope *ResourceProjectionListScope) ([]ResourceProjectionSummary, error)
+}
+// Ref identifies a durable process inside an account/project boundary.
+type Ref struct {
+	ProcessID string `json:"process_id"`
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// ResourceKind identifies a business resource type without making AgentOS own
+// the domain model.
+type ResourceKind string
+// ResourceProjection is the generic read model for a business resource. It is
+// assembled from durable process, ledger, governed action, and workset
+// projections while keeping the business domain model outside AgentOS core.
+type ResourceProjection struct {
+	Resource  ResourceRef            `json:"resource"`
+	Processes []Status               `json:"processes,omitempty"`
+	Ledger    []LedgerEntry          `json:"ledger,omitempty"`
+	Actions   []GovernedActionStatus `json:"actions,omitempty"`
+	Worksets  []WorksetStatus        `json:"worksets,omitempty"`
+	Artifacts []core.ArtifactRef     `json:"artifacts,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at,omitzero" schema:"optional"`
+	Metadata  map[string]string      `json:"metadata,omitempty"`
+}
+// ResourceProjectionListScope selects resource projection summaries for a
+// tenant, resource kind, and optional lifecycle filter.
+type ResourceProjectionListScope struct {
+	AccountID      string       `json:"account_id"`
+	ProjectID      string       `json:"project_id"`
+	ResourceKind   ResourceKind `json:"resource_kind,omitempty"`
+	LifecycleState string       `json:"lifecycle_state,omitempty"`
+	Limit          int          `json:"limit,omitempty"`
+}
+// ResourceProjectionScope selects the durable read model for one resource.
+type ResourceProjectionScope struct {
+	Resource ResourceRef `json:"resource"`
+	Limit    int         `json:"limit,omitempty"`
+}
+// ResourceProjectionSummary is a compact row for resource list views.
+type ResourceProjectionSummary struct {
+	Resource             ResourceRef `json:"resource"`
+	LatestProcessID      string      `json:"latest_process_id,omitempty"`
+	LatestLifecycleState string      `json:"latest_lifecycle_state,omitempty"`
+	ProcessCount         int         `json:"process_count,omitempty"`
+	ActionCount          int         `json:"action_count,omitempty"`
+	WorksetCount         int         `json:"workset_count,omitempty"`
+	LedgerCount          int         `json:"ledger_count,omitempty"`
+	UpdatedAt            time.Time   `json:"updated_at,omitzero" schema:"optional"`
+}
+// ResourceRef is a stable tenant-scoped pointer to an application-owned domain
+// object.
+type ResourceRef struct {
+	Kind       ResourceKind `json:"kind"`
+	ResourceID string       `json:"resource_id"`
+	AccountID  string       `json:"account_id"`
+	ProjectID  string       `json:"project_id"`
+}
+// Runtime is the durable business-process boundary for generic domain
+// resources.
+type Runtime interface {
+	StartProcess(ctx context.Context, spec *Spec) (Status, error)
+	StatusProcess(ctx context.Context, ref Ref) (Status, error)
+	DescribeProcess(ctx context.Context, ref Ref) (Description, error)
+	ListProcesses(ctx context.Context, scope *Scope) ([]Status, error)
+	SignalProcess(ctx context.Context, ref Ref, signal *core.Signal) error
+	ControlProcess(ctx context.Context, ref Ref, control *core.ControlRequest) error
+	SubscribeProcess(ctx context.Context, scope *StreamScope) (core.Subscription, error)
+	ListProcessEvents(ctx context.Context, scope *EventScope) ([]Event, error)
+}
+// Scope selects durable process projections for a tenant, resource, process
+// kind, or lifecycle state.
+type Scope struct {
+	AccountID      string       `json:"account_id"`
+	ProjectID      string       `json:"project_id"`
+	Resource       ResourceRef  `json:"resource,omitzero" schema:"optional"`
+	ResourceKind   ResourceKind `json:"resource_kind,omitempty"`
+	Kind           Kind         `json:"kind,omitempty"`
+	LifecycleState string       `json:"lifecycle_state,omitempty"`
+	Limit          int          `json:"limit,omitempty"`
+}
+// Spec describes one coarse-grained durable process for a domain
+// resource. Backend runs, plans, tools, and framework internals remain behind
+// their own runtime boundaries.
+type Spec struct {
+	ProcessID      string            `json:"process_id"`
+	Kind           Kind              `json:"kind"`
+	AccountID      string            `json:"account_id"`
+	ProjectID      string            `json:"project_id"`
+	IdempotencyKey string            `json:"idempotency_key"`
+	Resource       ResourceRef       `json:"resource"`
+	RequestedAt    time.Time         `json:"requested_at,omitzero" schema:"optional"`
+	Inputs         map[string]any    `json:"inputs,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	Policy         Policy            `json:"policy,omitzero" schema:"optional"`
+	Timers         []TimerSpec       `json:"timers,omitempty"`
+}
+// Status is the public lifecycle projection for a durable process.
+type Status struct {
+	ProcessID      string            `json:"process_id"`
+	Kind           Kind              `json:"kind,omitempty"`
+	AccountID      string            `json:"account_id,omitempty"`
+	ProjectID      string            `json:"project_id,omitempty"`
+	Resource       ResourceRef       `json:"resource,omitzero" schema:"optional"`
+	LifecycleState string            `json:"lifecycle_state"`
+	Reason         string            `json:"reason,omitempty"`
+	Progress       *core.RunProgress `json:"progress,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	StartedAt      time.Time         `json:"started_at,omitzero" schema:"optional"`
+	UpdatedAt      time.Time         `json:"updated_at,omitzero" schema:"optional"`
+}
+// StreamScope selects events for a durable process.
+type StreamScope struct {
+	ProcessID     string `json:"process_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+}
+// TimerSpec declares a durable timer owned by the process workflow.
+type TimerSpec struct {
+	TimerID      string          `json:"timer_id"`
+	FireAt       time.Time       `json:"fire_at,omitzero" schema:"optional"`
+	AfterSeconds int64           `json:"after_seconds,omitempty"`
+	Signal       core.SignalType `json:"signal,omitempty"`
+	Payload      map[string]any  `json:"payload,omitempty"`
+}
+// TriggerCreateOptions configures the initial mutable state atomically with
+// trigger creation. Later declaration updates preserve that state.
+type TriggerCreateOptions struct {
+	Paused bool   `json:"paused,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+// TriggerDeclaration is the desired state an application persists for one
+// trigger. Mutable lifecycle state stays in the timing adapter and is not
+// overwritten during reconciliation.
+type TriggerDeclaration struct {
+	Spec          TriggerSpec          `json:"spec"`
+	CreateOptions TriggerCreateOptions `json:"create_options"`
+}
+// TriggerDeclarationStore provides application-owned trigger declarations to
+// a reconciler. Deletion remains an explicit application lifecycle operation:
+// callers delete a runtime trigger when they delete its persisted declaration.
+type TriggerDeclarationStore interface {
+	ListTriggerDeclarations(context.Context) ([]TriggerDeclaration, error)
+}
+// TriggerDelivery is one immutable due action. DeliveryID is unique for an
+// execution attempt and must be persisted by applications as their idempotency
+// key before they start external work.
+type TriggerDelivery struct {
+	DeliveryID  string      `json:"delivery_id"`
+	Trigger     TriggerRef  `json:"trigger"`
+	Target      ResourceRef `json:"target"`
+	TriggeredAt time.Time   `json:"triggered_at"`
+}
+// TriggerDeliveryPolicy controls the execution of one due delivery. Every
+// trigger declares this policy explicitly so timing adapters never invent
+// operational behavior for an application.
+type TriggerDeliveryPolicy struct {
+	StartToCloseTimeout time.Duration              `json:"start_to_close_timeout"`
+	Retry               TriggerDeliveryRetryPolicy `json:"retry"`
+}
+// TriggerDeliveryRetryPolicy controls retries after a dispatcher returns an
+// ordinary error. MaximumAttempts of zero means retry attempts are unbounded.
+type TriggerDeliveryRetryPolicy struct {
+	InitialInterval    time.Duration `json:"initial_interval"`
+	MaximumInterval    time.Duration `json:"maximum_interval"`
+	BackoffCoefficient float64       `json:"backoff_coefficient"`
+	MaximumAttempts    int32         `json:"maximum_attempts"`
+}
+// TriggerExecution is the timing adapter's record of a delivery workflow.
+// DeliveryID is excluded because timing engines do not generally retain it.
+type TriggerExecution struct {
+	WorkflowID  string    `json:"workflow_id"`
+	RunID       string    `json:"run_id"`
+	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
+	StartedAt   time.Time `json:"started_at,omitzero"`
+}
+// TriggerNowRequest requests one immediate delivery with an explicit overlap
+// policy. Explicit policy prevents an operator action from silently changing
+// behavior when the trigger declaration is later updated.
+type TriggerNowRequest struct {
+	Overlap TriggerOverlapPolicy `json:"overlap"`
+}
+// TriggerObservation is the durable read view that timing adapters can report
+// without claiming to reconstruct application-owned trigger declarations.
+type TriggerObservation struct {
+	Trigger             TriggerRef         `json:"trigger"`
+	State               TriggerState       `json:"state"`
+	NextDeliveryTimes   []time.Time        `json:"next_delivery_times,omitempty"`
+	RecentDeliveries    []TriggerExecution `json:"recent_deliveries,omitempty"`
+	RunningDeliveries   []TriggerExecution `json:"running_deliveries,omitempty"`
+	DeliveryCount       int                `json:"delivery_count"`
+	SkippedOverlapCount int                `json:"skipped_overlap_count"`
+	MissedCatchupCount  int                `json:"missed_catchup_count"`
+	CreatedAt           time.Time          `json:"created_at,omitzero"`
+	UpdatedAt           time.Time          `json:"updated_at,omitzero"`
+}
+// TriggerOverlapPolicy controls the behavior when a delivery is due while an
+// earlier delivery is still executing.
+type TriggerOverlapPolicy string
+// TriggerPolicy controls durable scheduling and delivery behavior for a
+// trigger.
+type TriggerPolicy struct {
+	Overlap        TriggerOverlapPolicy  `json:"overlap"`
+	CatchupWindow  time.Duration         `json:"catchup_window"`
+	PauseOnFailure bool                  `json:"pause_on_failure,omitempty"`
+	Delivery       TriggerDeliveryPolicy `json:"delivery"`
+}
+// TriggerRef identifies an application-owned trigger inside an account/project
+// boundary. TriggerID only needs to be unique within that boundary.
+type TriggerRef struct {
+	TriggerID string `json:"trigger_id"`
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// TriggerRuntime manages generic recurring trigger declarations and their
+// lifecycle. ApplyTrigger makes the durable timing resource match a desired
+// declaration while preserving its current mutable lifecycle state.
+// Applications own domain configuration and consume TriggerDelivery values
+// through a dispatcher worker.
+type TriggerRuntime interface {
+	ApplyTrigger(context.Context, *TriggerSpec, TriggerCreateOptions) error
+	PauseTrigger(context.Context, *TriggerRef, string) error
+	ResumeTrigger(context.Context, *TriggerRef, string) error
+	DeleteTrigger(context.Context, *TriggerRef) error
+	ObserveTrigger(context.Context, *TriggerRef) (TriggerObservation, error)
+	TriggerNow(context.Context, *TriggerRef, TriggerNowRequest) error
+}
+// TriggerSpec is a generic recurring trigger declaration. Target is an opaque
+// application resource; AgentOS does not interpret its domain kind. Paused
+// state is intentionally not part of this declaration and is changed through
+// the lifecycle methods on TriggerRuntime.
+type TriggerSpec struct {
+	TriggerRef
+	Target ResourceRef   `json:"target"`
+	Timing TriggerTiming `json:"timing"`
+	Policy TriggerPolicy `json:"policy"`
+}
+// TriggerState is the current operator-facing lifecycle state of a trigger.
+type TriggerState struct {
+	Paused bool   `json:"paused"`
+	Note   string `json:"note,omitempty"`
+}
+// TriggerTiming is a timing-engine-independent recurring time definition.
+// At least one of CronExpressions, Calendars, or Intervals is required.
+type TriggerTiming struct {
+	CronExpressions []string       `json:"cron_expressions,omitempty"`
+	Calendars       []CalendarSpec `json:"calendars,omitempty"`
+	Intervals       []IntervalSpec `json:"intervals,omitempty"`
+	Exclusions      []CalendarSpec `json:"exclusions,omitempty"`
+	StartAt         time.Time      `json:"start_at,omitzero"`
+	EndAt           time.Time      `json:"end_at,omitzero"`
+	Jitter          time.Duration  `json:"jitter,omitempty"`
+	TimeZone        string         `json:"time_zone"`
+}
+// WorksetChunkResult records durable progress for one processed chunk.
+type WorksetChunkResult struct {
+	ChunkID        string          `json:"chunk_id"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	CompletedItems int64           `json:"completed_items,omitempty"`
+	FailedItems    int64           `json:"failed_items,omitempty"`
+	Succeeded      bool            `json:"succeeded"`
+	Reason         string          `json:"reason,omitempty"`
+	OutputRefs     []LedgerDataRef `json:"output_refs,omitempty"`
+	RecordedAt     time.Time       `json:"recorded_at,omitzero" schema:"optional"`
+}
+// WorksetChunkSpec describes one coarse chunk of a larger workset. A chunk is
+// owned by an activity or backend run, not by one workflow per data record.
+type WorksetChunkSpec struct {
+	ChunkID     string          `json:"chunk_id"`
+	ItemsRef    WorksetItemsRef `json:"items_ref"`
+	ItemCount   int64           `json:"item_count,omitempty"`
+	Concurrency int32           `json:"concurrency,omitempty"`
+}
+// WorksetItemsRef points to the batch data plane outside Temporal history.
+type WorksetItemsRef struct {
+	Kind       string            `json:"kind"`
+	URI        string            `json:"uri,omitempty"`
+	ArtifactID string            `json:"artifact_id,omitempty"`
+	MediaType  string            `json:"media_type,omitempty"`
+	Digest     string            `json:"digest,omitempty"`
+	Count      int64             `json:"count,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+}
+// WorksetKind identifies an application-defined batch work category without
+// making AgentOS own the domain model.
+type WorksetKind string
+// WorksetPolicy constrains chunking and execution pressure.
+type WorksetPolicy struct {
+	MaxItems       int64 `json:"max_items,omitempty"`
+	MaxChunkSize   int64 `json:"max_chunk_size,omitempty"`
+	MaxChunks      int32 `json:"max_chunks,omitempty"`
+	MaxConcurrency int32 `json:"max_concurrency,omitempty"`
+}
+// WorksetProgress is the aggregate durable progress projection.
+type WorksetProgress struct {
+	TotalItems      int64 `json:"total_items,omitempty"`
+	CompletedItems  int64 `json:"completed_items,omitempty"`
+	FailedItems     int64 `json:"failed_items,omitempty"`
+	TotalChunks     int32 `json:"total_chunks,omitempty"`
+	CompletedChunks int32 `json:"completed_chunks,omitempty"`
+	FailedChunks    int32 `json:"failed_chunks,omitempty"`
+}
+// WorksetRef identifies a batch workset inside an account/project boundary.
+type WorksetRef struct {
+	WorksetID string `json:"workset_id"`
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// WorksetScope selects worksets for a tenant, process, resource, kind, or
+// lifecycle state.
+type WorksetScope struct {
+	AccountID      string      `json:"account_id"`
+	ProjectID      string      `json:"project_id"`
+	ProcessID      string      `json:"process_id,omitempty"`
+	Resource       ResourceRef `json:"resource,omitzero" schema:"optional"`
+	Kind           WorksetKind `json:"kind,omitempty"`
+	LifecycleState string      `json:"lifecycle_state,omitempty"`
+	Limit          int         `json:"limit,omitempty"`
+}
+// WorksetSpec requests one batch workset. Inputs are referenced, not embedded,
+// so AgentOS can coordinate durable progress without becoming the data plane.
+type WorksetSpec struct {
+	WorksetID      string             `json:"workset_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	AccountID      string             `json:"account_id"`
+	ProjectID      string             `json:"project_id"`
+	ProcessID      string             `json:"process_id,omitempty"`
+	Resource       ResourceRef        `json:"resource,omitzero" schema:"optional"`
+	Kind           WorksetKind        `json:"kind"`
+	RequestedBy    ActorRef           `json:"requested_by,omitzero" schema:"optional"`
+	RequestedAt    time.Time          `json:"requested_at,omitzero" schema:"optional"`
+	ItemsRef       WorksetItemsRef    `json:"items_ref"`
+	Chunks         []WorksetChunkSpec `json:"chunks,omitempty"`
+	Policy         WorksetPolicy      `json:"policy,omitzero" schema:"optional"`
+	Metadata       map[string]string  `json:"metadata,omitempty"`
+}
+// WorksetStatus is the public lifecycle projection for one batch workset.
+type WorksetStatus struct {
+	WorksetID      string            `json:"workset_id"`
+	AccountID      string            `json:"account_id"`
+	ProjectID      string            `json:"project_id"`
+	ProcessID      string            `json:"process_id,omitempty"`
+	Resource       ResourceRef       `json:"resource,omitzero" schema:"optional"`
+	Kind           WorksetKind       `json:"kind,omitempty"`
+	LifecycleState string            `json:"lifecycle_state"`
+	Progress       WorksetProgress   `json:"progress,omitzero" schema:"optional"`
+	Reason         string            `json:"reason,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	UpdatedAt      time.Time         `json:"updated_at,omitzero" schema:"optional"`
+}
+// functions
+
+// ReconcileTriggerDeclarations applies every persisted declaration to a
+// runtime. This is safe to call at process startup because ApplyTrigger is
+// declarative and preserves existing mutable lifecycle state.
+func ReconcileTriggerDeclarations(ctx context.Context, runtime TriggerRuntime, store TriggerDeclarationStore) error {
+	if runtime == nil {
+		return fmt.Errorf("%w: trigger runtime is required", core.ErrInvalidTrigger)
+	}
+
+	if store == nil {
+		return fmt.Errorf("%w: trigger declaration store is required", core.ErrInvalidTrigger)
+	}
+
+	declarations, err := store.ListTriggerDeclarations(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range declarations {
+		declaration := &declarations[i]
+		if err := runtime.ApplyTrigger(ctx, &declaration.Spec, declaration.CreateOptions); err != nil {
+			return fmt.Errorf("reconcile trigger %q: %w", declaration.Spec.TriggerID, err)
+		}
+	}
+
+	return nil
+}
+// SpecJSONSchema returns a JSON Schema inferred from Spec.
+func SpecJSONSchema() ([]byte, error) {
+	return core.JSONSchemaFor[Spec]()
+}
+// ValidateActionRef validates a tenant-scoped action reference.
+func ValidateActionRef(ref ActionRef) error {
+	switch {
+	case ref.ActionID == "":
+		return fmt.Errorf("%w: action id is required", core.ErrInvalidGovernedActionScope)
+	case ref.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidGovernedActionScope)
+	case ref.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidGovernedActionScope)
+	default:
+		return nil
+	}
+}
+// ValidateActionScope validates a governed action query scope.
+func ValidateActionScope(scope *ActionScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: action scope is required", core.ErrInvalidGovernedActionScope)
+	}
+
+	switch {
+	case scope.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidGovernedActionScope)
+	case scope.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidGovernedActionScope)
+	case scope.Limit < 0:
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidGovernedActionScope)
+	default:
+		return validateGovernedActionResource(scope.AccountID, scope.ProjectID, scope.Resource, core.ErrInvalidGovernedActionScope)
+	}
+}
+// ValidateGovernedActionSpec validates a governed action request.
+func ValidateGovernedActionSpec(spec *GovernedActionSpec) error {
+	if spec == nil {
+		return fmt.Errorf("%w: governed action spec is required", core.ErrInvalidGovernedAction)
+	}
+
+	if err := validateGovernedActionIdentity(spec); err != nil {
+		return err
+	}
+
+	if err := validateGovernedActionScope(spec.AccountID, spec.ProjectID, spec.ProcessID, spec.Resource, core.ErrInvalidGovernedAction); err != nil {
+		return err
+	}
+
+	return validateActionRefs(spec.InputRefs, spec.CompensationRef, spec.Risk.EvidenceRefs)
+}
+// ValidateLedgerEntrySpec validates one append-only ledger record.
+func ValidateLedgerEntrySpec(spec *LedgerEntrySpec) error {
+	if spec == nil {
+		return fmt.Errorf("%w: ledger entry is required", core.ErrInvalidLedgerEntry)
+	}
+
+	if err := validateLedgerEntryIdentity(spec); err != nil {
+		return err
+	}
+
+	if err := validateLedgerEntryScope(spec); err != nil {
+		return err
+	}
+
+	return validateLedgerDataRefs(spec.DataRefs)
+}
+// ValidateLedgerScope validates a ledger query scope.
+func ValidateLedgerScope(scope *LedgerScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: ledger scope is required", core.ErrInvalidLedgerScope)
+	}
+
+	switch {
+	case scope.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidLedgerScope)
+	case scope.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidLedgerScope)
+	case scope.Limit < 0:
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidLedgerScope)
+	}
+
+	return validateLedgerResource(scope.AccountID, scope.ProjectID, scope.Resource, core.ErrInvalidLedgerScope)
+}
+// ValidateProcessEventScope validates a durable process event query scope.
+func ValidateProcessEventScope(scope *EventScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: process event scope is required", core.ErrInvalidProcessScope)
+	}
+
+	if scope.Limit < 0 {
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidProcessScope)
+	}
+
+	return ValidateProcessRef(Ref{
+		ProcessID: scope.ProcessID,
+		AccountID: scope.AccountID,
+		ProjectID: scope.ProjectID,
+	})
+}
+// ValidateProcessRef validates a tenant-scoped process reference.
+func ValidateProcessRef(ref Ref) error {
+	switch {
+	case ref.ProcessID == "":
+		return fmt.Errorf("%w: process id is required", core.ErrInvalidProcessScope)
+	case ref.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidProcessScope)
+	case ref.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidProcessScope)
+	default:
+		return nil
+	}
+}
+// ValidateProcessSpec validates the generic durable-process contract.
+func ValidateProcessSpec(spec *Spec) error {
+	if spec == nil {
+		return fmt.Errorf("%w: process spec is required", core.ErrInvalidProcess)
+	}
+
+	if err := validateProcessStartIdentity(spec); err != nil {
+		return err
+	}
+
+	if err := validateProcessPolicy(spec.Policy); err != nil {
+		return err
+	}
+
+	for _, timer := range spec.Timers {
+		if err := validateProcessTimer(timer); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+// ValidateProcessStreamScope validates a process event stream scope.
+func ValidateProcessStreamScope(scope *StreamScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: process stream scope is required", core.ErrInvalidProcessScope)
+	}
+
+	return ValidateProcessRef(Ref{
+		ProcessID: scope.ProcessID,
+		AccountID: scope.AccountID,
+		ProjectID: scope.ProjectID,
+	})
+}
+// ValidateResourceProjectionListScope validates a resource projection list query.
+func ValidateResourceProjectionListScope(scope *ResourceProjectionListScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: resource projection list scope is required", core.ErrInvalidResourceRef)
+	}
+
+	switch {
+	case scope.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidResourceRef)
+	case scope.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidResourceRef)
+	case scope.Limit < 0:
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidResourceRef)
+	default:
+		return nil
+	}
+}
+// ValidateResourceProjectionScope validates a single-resource projection query.
+func ValidateResourceProjectionScope(scope *ResourceProjectionScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: resource projection scope is required", core.ErrInvalidResourceRef)
+	}
+
+	if scope.Limit < 0 {
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidResourceRef)
+	}
+
+	return ValidateResourceRef(scope.Resource)
+}
+// ValidateResourceRef validates a tenant-scoped resource reference.
+func ValidateResourceRef(ref ResourceRef) error {
+	switch {
+	case ref.Kind == "":
+		return fmt.Errorf("%w: resource kind is required", core.ErrInvalidResourceRef)
+	case ref.ResourceID == "":
+		return fmt.Errorf("%w: resource id is required", core.ErrInvalidResourceRef)
+	case ref.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidResourceRef)
+	case ref.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidResourceRef)
+	default:
+		return nil
+	}
+}
+// ValidateScope validates a durable process projection query scope.
+func ValidateScope(scope *Scope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: process scope is required", core.ErrInvalidProcessScope)
+	}
+
+	if scope.AccountID == "" {
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidProcessScope)
+	}
+
+	if scope.ProjectID == "" {
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidProcessScope)
+	}
+
+	if scope.Limit < 0 {
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidProcessScope)
+	}
+
+	return validateOptionalScopeResource(scope.AccountID, scope.ProjectID, scope.Resource)
+}
+// ValidateTriggerDelivery validates the host-facing immutable delivery.
+func ValidateTriggerDelivery(delivery *TriggerDelivery) error {
+	if delivery == nil {
+		return fmt.Errorf("%w: trigger delivery is required", core.ErrInvalidTrigger)
+	}
+
+	if strings.TrimSpace(delivery.DeliveryID) == "" || delivery.TriggeredAt.IsZero() {
+		return fmt.Errorf("%w: delivery id and triggered_at are required", core.ErrInvalidTrigger)
+	}
+
+	if err := ValidateTriggerRef(&delivery.Trigger); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrInvalidTrigger, err)
+	}
+
+	if err := ValidateResourceRef(delivery.Target); err != nil {
+		return fmt.Errorf("%w: target: %w", core.ErrInvalidTrigger, err)
+	}
+
+	if delivery.Target.AccountID != delivery.Trigger.AccountID || delivery.Target.ProjectID != delivery.Trigger.ProjectID {
+		return fmt.Errorf("%w: target must belong to the trigger tenant scope", core.ErrInvalidTrigger)
+	}
+
+	return nil
+}
+// ValidateTriggerDeliveryPolicy validates the portable execution and retry
+// policy carried by every delivery workflow.
+func ValidateTriggerDeliveryPolicy(policy TriggerDeliveryPolicy) error {
+	if policy.StartToCloseTimeout <= 0 {
+		return errTriggerDeliveryTimeout
+	}
+
+	retry := policy.Retry
+	if retry.InitialInterval <= 0 {
+		return errTriggerRetryInitial
+	}
+
+	if retry.MaximumInterval < retry.InitialInterval {
+		return errTriggerRetryMaximum
+	}
+
+	if retry.BackoffCoefficient < 1 || math.IsNaN(retry.BackoffCoefficient) || math.IsInf(retry.BackoffCoefficient, 0) {
+		return errTriggerRetryBackoff
+	}
+
+	if retry.MaximumAttempts < 0 {
+		return errTriggerRetryAttempts
+	}
+
+	return nil
+}
+// ValidateTriggerOverlapPolicy validates a policy used by a scheduled or
+// immediate trigger delivery.
+func ValidateTriggerOverlapPolicy(policy TriggerOverlapPolicy) error {
+	switch policy {
+	case TriggerOverlapSkip, TriggerOverlapBufferOne, TriggerOverlapBufferAll, TriggerOverlapCancelPrevious, TriggerOverlapTerminatePrev, TriggerOverlapAllowConcurrent:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", errTriggerOverlapPolicyInvalid, policy)
+	}
+}
+// ValidateTriggerPolicy validates a complete recurring delivery policy.
+func ValidateTriggerPolicy(policy TriggerPolicy) error {
+	if policy.CatchupWindow <= 0 {
+		return errTriggerCatchupWindowInvalid
+	}
+
+	if err := ValidateTriggerOverlapPolicy(policy.Overlap); err != nil {
+		return err
+	}
+
+	return ValidateTriggerDeliveryPolicy(policy.Delivery)
+}
+// ValidateTriggerRef validates a tenant-scoped trigger reference.
+func ValidateTriggerRef(ref *TriggerRef) error {
+	if ref == nil {
+		return fmt.Errorf("%w: trigger ref is required", core.ErrInvalidTriggerScope)
+	}
+
+	switch {
+	case strings.TrimSpace(ref.TriggerID) == "":
+		return fmt.Errorf("%w: trigger id is required", core.ErrInvalidTriggerScope)
+	case strings.TrimSpace(ref.AccountID) == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidTriggerScope)
+	case strings.TrimSpace(ref.ProjectID) == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidTriggerScope)
+	default:
+		return nil
+	}
+}
+// ValidateTriggerSpec checks portable trigger invariants. Cron and calendar
+// syntax is validated by the selected timing adapter, which owns its dialect.
+func ValidateTriggerSpec(spec *TriggerSpec) error {
+	if spec == nil {
+		return fmt.Errorf("%w: trigger spec is required", core.ErrInvalidTrigger)
+	}
+
+	if err := ValidateTriggerRef(&spec.TriggerRef); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrInvalidTrigger, err)
+	}
+
+	if err := ValidateResourceRef(spec.Target); err != nil {
+		return fmt.Errorf("%w: target: %w", core.ErrInvalidTrigger, err)
+	}
+
+	if spec.Target.AccountID != spec.AccountID || spec.Target.ProjectID != spec.ProjectID {
+		return fmt.Errorf("%w: target must belong to the trigger tenant scope", core.ErrInvalidTrigger)
+	}
+
+	if err := ValidateTriggerTiming(&spec.Timing); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrInvalidTrigger, err)
+	}
+
+	if err := ValidateTriggerPolicy(spec.Policy); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrInvalidTrigger, err)
+	}
+
+	return nil
+}
+// ValidateTriggerTiming checks timing invariants that do not depend on a
+// particular timing engine.
+func ValidateTriggerTiming(timing *TriggerTiming) error {
+	if timing == nil {
+		return errTriggerTimingRequired
+	}
+
+	if err := validateTriggerTimeZone(timing.TimeZone); err != nil {
+		return err
+	}
+
+	if err := validateTriggerSources(timing); err != nil {
+		return err
+	}
+
+	if err := validateTriggerCalendars(timing.Calendars); err != nil {
+		return err
+	}
+
+	if err := validateTriggerCalendars(timing.Exclusions); err != nil {
+		return err
+	}
+
+	if !timing.StartAt.IsZero() && !timing.EndAt.IsZero() && timing.EndAt.Before(timing.StartAt) {
+		return errTriggerTimeRangeInvalid
+	}
+
+	if timing.Jitter < 0 {
+		return errTriggerJitterInvalid
+	}
+
+	return nil
+}
+// ValidateWorksetRef validates a tenant-scoped workset reference.
+func ValidateWorksetRef(ref WorksetRef) error {
+	switch {
+	case ref.WorksetID == "":
+		return fmt.Errorf("%w: workset id is required", core.ErrInvalidWorksetScope)
+	case ref.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidWorksetScope)
+	case ref.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidWorksetScope)
+	default:
+		return nil
+	}
+}
+// ValidateWorksetScope validates a workset query scope.
+func ValidateWorksetScope(scope *WorksetScope) error {
+	if scope == nil {
+		return fmt.Errorf("%w: workset scope is required", core.ErrInvalidWorksetScope)
+	}
+
+	switch {
+	case scope.AccountID == "":
+		return fmt.Errorf("%w: account id is required", core.ErrInvalidWorksetScope)
+	case scope.ProjectID == "":
+		return fmt.Errorf("%w: project id is required", core.ErrInvalidWorksetScope)
+	case scope.Limit < 0:
+		return fmt.Errorf("%w: limit must be non-negative", core.ErrInvalidWorksetScope)
+	default:
+		return validateWorksetResource(scope.AccountID, scope.ProjectID, scope.Resource, core.ErrInvalidWorksetScope)
+	}
+}
+// ValidateWorksetSpec validates a batch workset request.
+func ValidateWorksetSpec(spec *WorksetSpec) error {
+	if spec == nil {
+		return fmt.Errorf("%w: workset spec is required", core.ErrInvalidWorkset)
+	}
+
+	if err := validateWorksetIdentity(spec); err != nil {
+		return err
+	}
+
+	if err := validateWorksetScope(spec.AccountID, spec.ProjectID, spec.ProcessID, spec.Resource, core.ErrInvalidWorkset); err != nil {
+		return err
+	}
+
+	if err := validateWorksetItemsRef(&spec.ItemsRef); err != nil {
+		return err
+	}
+
+	return validateWorksetChunks(spec.Chunks, spec.Policy)
+}

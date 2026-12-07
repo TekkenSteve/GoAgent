@@ -1,24 +1,26 @@
-# AgentOS 流式数据面：Centrifugo + AG-UI + 投影消费
+# AgentOS 流式数据面：Centrifugo + AG-UI + 事实日志
 
 > 定位：本项目的流式传输层设计。它回答一个悬而未决的问题——**AI 的流式返回（thinking / 过程 / 逐字 token）该不该经过控制平面？**
 >
 > 结论先行：**不该。** token 流是数据面字节，不是控制面状态。控制面只发牌（频道 + 令牌）、投影（里程碑 + 引用）、治理（审批 / 账本 / 预算）。字节走一条独立、可横向扩容的数据面总线，前端与后端各连总线一端，GoAgent 不在字节路径上。
 >
-> 设计不发明新轮子：总线用 Centrifugo（成熟、开源、Redis broker 复用现有 Redis），词汇用 AG-UI（成熟、多端实现的 agent↔UI 事件协议），投影消费采用 LangGraph「一条流两个消费者」与 AgentScope「持久化事件才是真相」的成熟原则。所有细节均对照成熟参考，见文末。
+> 设计不发明新轮子：总线用 Centrifugo（成熟、开源、Redis broker 复用现有 Redis），词汇用 AG-UI（成熟、多端实现的 agent↔UI 事件协议），事实与字节的分工采用 AgentScope「持久化事件才是真相」的成熟原则。所有细节均对照成熟参考，见文末。
+>
+> **投影机制已由 [panorama](architecture/agentos-panorama.md) §3C/§3D 定案取代**（本文早期版本描述的是"控制面作为投影者消费同一条 UI 频道"）。定案是**双通道**：事实由**写入方**在发总线之前落 Postgres（`agentos_run_events` + outbox 同事务），读模型由**事实日志**分片消费重建（`runprojection.LogProjector`）；总线只镜像，挂了也不丢事实。因此：搭 Centrifugo 便车的旧 projector 与 `WithEnsure` 挂载钩子**已删除**，`agentos/stream.Projector` 只是"把任意 Subscriber 提升为频道归约器"的工具，不再承担耐久职责。
 
-## 1. 为什么是「Centrifugo + AG-UI + 投影消费」
+## 1. 为什么是「Centrifugo + AG-UI + 事实日志」
 
 用户上传文件 → 直接进 MinIO，通道里只走引用（claim-check）。AI 流式返回是**反过来**的 MinIO：字节是持续生成的。成熟业界对此的一致答案不是「控制面逐字中继」，而是三层：
 
 - **数据面总线**：一个可横向扩容的实时扇出服务，前端连它、后端推它，频道即会话，令牌控权限，历史窗口兜重连。这就是 Centrifugo（或同族 Mercure）在做的。
 - **归一化事件词汇**：所有 backend 往总线推同一套事件，前端 SDK 直接认。这就是 AG-UI。
-- **投影消费**：控制面以投影者身份消费同一条频道，落里程碑 / 引用 / 用量到耐久库；逐字字节在总线上是瞬态。这就是 LangGraph「驾驶舱 vs 塔台」、AgentScope「SSE 只是即时体验，落库事件才是真相」、Temporal「chunk 走 side-channel，history 只留结果」。
+- **事实与字节分开**：写入方把里程碑 / 引用 / 用量**在发总线之前**落 Postgres（facts-first），逐字字节只走总线（瞬态）；读模型由事实日志消费重建。对应用户断言：AgentScope「SSE 只是即时体验，落库事件才是真相」、Temporal「chunk 走 side-channel，history 只留结果」。
 
 | 要解决的事 | 采纳的成熟方案 |
 |---|---|
 | 数据面总线 + 会话频道 + JWT 授权 + 重连 | **Centrifugo**（Redis broker，复用现有 Redis） |
 | 跨 backend 统一事件词汇 | **AG-UI**（CopilotKit / AG2 / Atmosphere 多端实现） |
-| 控制面不碰字节、只投影 | AgentScope「控制面不跑 Turn」+ LangGraph「一条流两个消费者」 |
+| 控制面不碰字节；事实在写入方落库 | AgentScope「控制面不跑 Turn」+「持久化事件才是真相」 |
 | 逐字不落控制面耐久库 | 字节落总线历史窗口；耐久层只存里程碑 + 引用 |
 
 ## 2. 目标拓扑
@@ -30,7 +32,7 @@
 │  订 sub JWT  │   sub   │  · history+recovery（offset 重放断线窗口）       │
 └──────┬───────┘          │  · Redis broker（横向扩容）                    │
        │                  └──────▲───────────────────┬───────────────────┘
-       │ POST /runs        pub   │                   │ 投影（消费同一频道）
+       │ POST /runs        pub   │                   │ 事实日志（JetStream）
        ▼                server  API                 ▼
 ┌─────────────┐         ┌───────┴───────────────────▼───────────────────┐
 │ GoAgent      │───────►│  任意 backend：native / LangGraph / OpenCode    │
@@ -48,7 +50,7 @@
 1. 前端 `POST /agentos/runs` → GoAgent 建 run，签发 **Handle**（频道名 + 词汇 + 分批提示）给 backend，同时给前端签发 **订阅 JWT**。
 2. backend 拿到 Handle，把内部事件映射成 AG-UI，经 Centrifugo **server API**（`X-API-Key`）`publish` 到频道——**不经过 GoAgent 进程**。
 3. 前端用订阅 JWT 订频道；Centrifugo 按频道精确投递；断线由 history+recovery 补。
-4. GoAgent 以**投影者**身份消费同一频道，过滤出里程碑事件，写入 Postgres（权威事件），并驱动审批 / 账本 / 生命周期 / search attribute。逐字不落库。
+4. 写入方在**发布之前**把里程碑写进 Postgres（`agentos_run_events` + outbox 同一事务）——这是事实、是权威；outbox 由 drainer 送上 JetStream，读模型（`runprojection.LogProjector`）分片消费重建。总线上的逐字字节不落库，只是即时体验。
 
 ## 3. 频道模型
 
@@ -141,7 +143,7 @@ Payload 字段名与 AG-UI 线格式逐字对齐（`agentos/stream` 的 `Field*`
 - **协议层只放通用词**：文本 / 推理 / 工具 / 生命周期 / 状态——所有 backend 都表达得了的。
 - **领域词走 `CUSTOM` + 命名空间**：控制面自有事件用 `name: "agentos.*"`（审批门、账本、plan 状态）；backend 专属语义用 `name: "<backend>.*"`。前端对未知 `CUSTOM` 可安全忽略或降级渲染，不破坏兼容。
 - **丰富模型留在 backend 内部**：dsh 的 SessionEventMap（turn/step、工具 meta、chunk 关联）这类丰富模型是 backend 自己的源模型，adapter 投影成 AG-UI 上总线——总线保持薄，backend 保持强。
-- **投影者与前端看到同一条时间线**：控制面治理事件以 `CUSTOM` 发布进频道，前端在同一条流里看到「模型说了什么 + 系统批准了什么」，无需第二条连接。
+- **前端与控制面看到同一条时间线**：控制面治理事件以 `CUSTOM` 发布进频道，前端在同一条流里看到「模型说了什么 + 系统批准了什么」，无需第二条连接。
 
 ## 6. 引擎中立契约：`agentos/stream`
 
@@ -160,13 +162,14 @@ type Publisher interface {
     Publish(ctx context.Context, handle *Handle, ev *Event) error
 }
 
-// Subscriber 是读侧：前端网关与投影者都经它消费；after 是重连游标
+// Subscriber 是读侧：前端网关与任何频道归约器都经它消费；after 是重连游标
 type Subscriber interface {
     Subscribe(ctx context.Context, handle *Handle, after int64) (*Subscription, error)
 }
 
-// Projector 是控制面的读角色：NewProjector 把任意 Subscriber 提升为投影者，
-// ProjectToCore 把里程碑归约成 agentos/core.Event，字节增量直接过滤
+// Projector 把任意 Subscriber 提升为频道归约器：ProjectToCore 把里程碑归约成
+// agentos/core.Event，字节增量直接过滤。它服务即时归约，不是耐久路径——事实由
+// 写入方落库、读模型由事实日志重建
 type Projector interface {
     Consume(ctx context.Context, handle *Handle, after int64) (*Subscription, error)
 }
@@ -182,7 +185,7 @@ type Projector interface {
 
 P1 已落地：内存实现 `internal/repo/stream/memstream`（ordered replay + LiveOnly 游标 + 慢消费者丢弃）服务测试 / dev；`internal/repo/stream/streamconformance` 的 `RunStreamConformance` 锁定「发布→订阅→投影」行为，任何总线通过即视为接入完成。
 
-`agentos/temporal` 是默认 adapter（native 的 Centrifugo 接入 + 投影者）。后端家族各一个薄适配器做「内部事件 → AG-UI」映射：native 走 `PublishWriter + MapEvent` 逐字流；HTTP / gRPC / temporal_external 是 one-shot（字节流在远端、经 ingest 端点回流），共享 `streamadapter.RunLifecycle` 参考实现做「可观测生命周期 → AG-UI 里程碑」映射（详见 §7 与 §12 P3）。
+`agentos/temporal` 是默认 adapter（native 的 Centrifugo 接入 + 写入方的事实记录）。后端家族各一个薄适配器做「内部事件 → AG-UI」映射：native 的两条执行路径都经 `PublishWriter` 出口——流式工作流逐字发 delta，step 工作流在整段回复落定后发一个 delta + flush（同一个 `TEXT_MESSAGE_END` 事实，携带完整 content），工具调用则成对发 `TOOL_CALL_START` / `TOOL_CALL_RESULT`；HTTP / gRPC / temporal_external 是 one-shot（字节流在远端、经 ingest 端点回流），共享 `streamadapter.RunLifecycle` 参考实现做「可观测生命周期 → AG-UI 里程碑」映射（详见 §7 与 §12 P3）。native backend 同样经 `LifecyclePublisher` 发布 `RUN_STARTED` 与终态里程碑，因此无论哪条路径，run 时间线都只有事实一个来源。
 
 ## 7. backend 接入契约（3 步，不用调试）
 
@@ -190,20 +193,23 @@ P1 已落地：内存实现 `internal/repo/stream/memstream`（ordered replay + 
 
 1. **映射**：把自家输出映射成 AG-UI（文本 / 推理 / 工具 / 生命周期 / 状态）。
 2. **发布**：热路径上按 `BatchMs` 分批 `Publish` chunk；里程碑处发生命周期事件。
-3. **上报用量**：`RUN_FINISHED` 上带 `usage`（供投影者计费，不逐字）。
+3. **上报用量**：`RUN_FINISHED` 上带 `usage`（供控制面计费，不逐字）。
 
 不需要知道 GoAgent 的鉴权、持久化、SSE、重连——总线全包了。这正对应 AgentScope「Managed 与 BYO 共用舰队契约，框架差异收敛在适配器」。
 
-## 8. 投影消费与耐久
+## 8. 事实落库与读模型重建
 
-- **权威真相**：Postgres 里的投影事件（plan / run 里程碑、审批、账本、usage）带会话单调序号。前端需要权威历史时走 `GET /agentos/{scope}/events?after={seq}`（复用现有 `after_sequence`）。
-- **即时体验**：token 增量只在 Centrifugo 历史窗口（瞬态），不落 Postgres。对应用户断言：AgentScope「SSE 可推送 event_delta 获得即时体验，但最终以落库事件为准」。
-- **重连**：Centrifugo recovery 补窗口内；窗口外走 Postgres 投影 + blob 快照。
+两条通道各司其职（panorama §3C/§3D）：
+
+- **事实（写入方）**：里程碑在**发布之前**写 Postgres——`agentos_run_events` 与 run outbox 在同一事务里落，`(run_id, sequence)` 是幂等键。Centrifugo 挂了事实照样在。**已完成的消息正文随事实走**：写入方累计 delta，`TEXT_MESSAGE_END` 事实带完整文本（与 `TOOL_CALL_RESULT` 带全量结果对称），时间线回答"说了什么"而不只是"某条消息完成了"。
+- **字节（总线）**：token 增量只在 Centrifugo 历史窗口（瞬态），不落 Postgres，也不进事实日志；总线上的 END 副本保持零字节（正文已经以 delta 形式过境，不重发）。对应用户断言：AgentScope「SSE 可推送 event_delta 获得即时体验，但最终以落库事件为准」。
+- **读模型（日志消费者）**：drainer 把 outbox 送上事实日志（JetStream），`runprojection.LogProjector` 分片消费、解码信封、幂等落库、**落库之后才 ack**；读模型可重建（删表 → 重建 consumer → 重放）。幂等键来自信封的 `event_id`，不是日志序号。
+- **权威历史**：前端需要权威历史时走 `GET /agentos/{scope}/events?after={seq}`（复用现有 `after_sequence`）。重连：Centrifugo recovery 补窗口内；窗口外走 Postgres 事实 + blob 快照。
 - **审计**：模型原始输出不进控制面历史（愿景文档既定原则）；引用 + 里程碑 + usage 汇总进账本。
 
 ## 9. 与现有代码的关系
 
-现状澄清：**运行时传输就是统一总线。** `agentos/stream` 契约（`Publisher` / `Subscriber` / `Projector`）由 Centrifugo（默认传输，以 Redis 为 broker）实现；未配置 Centrifugo 时降级为进程内 `memstream`（单机兜底，装配时打 WARN）。activities 把逐字事件**纯发布**到 AG-UI 频道；run 订阅、plan SSE、run 里程碑投影全部从总线读取，PG 是权威历史。旧 Redis 扇出（`RedisEventStore` / `RedisSequencer` / `RedisSubscriber` / `RedisPlanEventStream` / `redis.StreamHub`）与死代码 `WebSocketHub` 已删除。「不重复造轮子」的含义没变：别再造一个 Centrifugo。
+现状澄清：**运行时传输就是统一总线，事实另有耐久路径。** `agentos/stream` 契约（`Publisher` / `Subscriber` / `Projector`）由 Centrifugo（默认传输，以 Redis 为 broker）实现；未配置 Centrifugo 时降级为进程内 `memstream`（单机兜底，装配时打 WARN）。activities 把事件发到 AG-UI 频道，其中里程碑**先经写入方落 Postgres**（`streamadapter.MilestoneRecorder` → `agentos_run_events` + outbox）；run 订阅与 plan SSE 从总线读，run 里程碑的耐久读模型则由事实日志消费重建。旧 Redis 扇出（`RedisEventStore` / `RedisSequencer` / `RedisSubscriber` / `RedisPlanEventStream` / `redis.StreamHub`）与死代码 `WebSocketHub` 已删除。「不重复造轮子」的含义没变：别再造一个 Centrifugo。
 
 | 组件 | 现状 |
 |---|---|
@@ -211,10 +217,10 @@ P1 已落地：内存实现 `internal/repo/stream/memstream`（ordered replay + 
 | 手搓 Redis Stream 扇出（RedisEventStore / RedisSequencer / RedisSubscriber / RedisPlanEventStream / `redis.StreamHub`） | **已删除**，由总线取代 |
 | `WebSocketHub` | 已删除（死代码，不在运行时路径上） |
 | `LLMStreamActivity` 逐字事件（[activity.go](internal/agentfw/orchestration/activity.go)） | 纯 Publish AG-UI 到频道；workflow history 只留里程碑 + 引用 |
-| run 里程碑投影 | `runprojection` 消费总线 → 持久化 PG（shipped app 接线） |
+| run 里程碑 | 写入方先落 PG（`streamadapter.MilestoneRecorder`，facts-first）→ outbox → JetStream；读侧 `runprojection.LogProjector` 消费日志重建 |
 | plan 事件 | 双写 PG + 总线 plan 频道（`planstream`）推 SSE |
 | `agentos/conversation` | example-only，退化为**纯 PG 轮询**订阅（无 live 传输） |
-| Redis 本体 | 保留：Centrifugo 以 Redis 为 broker；WAL / DLQ（pipeline）+ `EventDedupeStore` 仍用 Redis |
+| Redis 本体 | 保留：Centrifugo 以 Redis 为 broker + `EventDedupeStore`（幂等去重）。WAL / DLQ 的 pipeline 已删除，无补位 |
 
 **灵活性：传输可换。** 契约只依赖 `Publisher` / `Subscriber` / `Projector` 接口，Centrifugo 是默认实现，memstream 是未配置时的单机兜底；NATS JetStream / Mercure 随时可作替换实现，后端与前端无感。docker-compose 默认起 Centrifugo（app 直连）；本地 `go run` 未配 `CENTRIFUGO_BASE_URL` 时自动降级 `memstream`。
 
@@ -226,9 +232,9 @@ shipped app（`cmd/app → app.Run`）在 `initInfrastructure` 里经 [`agentos/
 
 - **`StreamCentrifugo.BaseURL` 非空**（默认路径）：`centrifugo.NewPublisher` + `centrifugo.NewSubscriber`，读写真实 Centrifugo。
 - **为空**：降级到进程内 `memstream.New()`，Publisher 与 Subscriber 是**同一个 bus 实例**（单进程内必须共享，否则 run 订阅 / plan SSE 看不到 activities 的发布），装配时打一条 WARN。
-- **Projector 总是创建**：`runprojection.RunEventProjector` 消费 Subscriber → 落 PG（`agentos_run_events`）。activities 纯发布，run 订阅 / plan SSE / 里程碑投影都从总线读，PG 是权威历史。
+- **事实记录器总是创建**：`streamadapter.MilestoneRecorder` 在写入方把每个里程碑落 PG（`agentos_run_events` + outbox 同事务）。activities 发布到总线，run 订阅 / plan SSE 从总线读，里程碑的耐久读模型由日志消费者重建。
 
-库入口 `agentos/temporal/worker_builder.go` 的 `configureStreamingProjection` 走同一装配（Temporal worker 独立进程时用它）。
+库入口 `agentos/temporal/worker_builder.go` 的 `configureStreamingProjection` 走同一装配（Temporal worker 独立进程时用它）；`StreamingDataPlane{Publisher, Subscriber, Facts}` 就是这三件套。
 
 ### 配置与部署
 
@@ -237,7 +243,7 @@ shipped app（`cmd/app → app.Run`）在 `initInfrastructure` 里经 [`agentos/
 | env `CENTRIFUGO_BASE_URL` | `http://centrifugo:8000`（compose） | 空 = memstream 兜底 |
 | env `CENTRIFUGO_API_KEY` | `dev-api-key` | server API 发布凭据 |
 | 服务端配置 | [configs/centrifugo/config.json](configs/centrifugo/config.json) | v5，Redis broker，`agentos` 命名空间 |
-| docker-compose | [docker-compose.yml](docker-compose.yml) `centrifugo` 服务 | v5 镜像，8000：client WS + server API + admin 面板（`/`，admin 密码 `password`） |
+| docker-compose | [docker-compose.dev.yml](docker-compose.dev.yml) `centrifugo` 服务 | v5 镜像，8000：client WS + server API + admin 面板（`/`，admin 密码 `password`） |
 
 发布走 **server API**：`POST {base}/api/publish`，同时带 `X-API-Key` 与 `Authorization: apikey <key>`（v5/v6 都认），事件 JSON 直接是 AG-UI 线格式。
 
@@ -262,8 +268,8 @@ P4 收尾时对真实 Centrifugo **v5.4.9** 做了端到端验证（非 httptest
 
 - **P1 契约 + 一致性测试** ✅：`agentos/stream` 包（`Handle` + AG-UI 事件类型 + `Publisher`/`Subscriber`/`Projector`）+ 内存实现 `memstream`（测试 / dev）+ `streamconformance` suite 锁定「发布→订阅→投影」行为。
 - **P2 任一真实 backend 接入** ✅（native）：native 已跑通契约；其余 backend 未铺开。
-- **P3 其余 backend 铺开** ✅：HTTP / gRPC / temporal_external 各一薄适配器 + 一个参考实现。薄适配器即共享的 [`streamadapter.RunLifecycle`](internal/repo/agentos/streamadapter/run_lifecycle.go)——外部 backend 不拥有本地字节流，控制面可观测的「自家输出」就是 run 生命周期：`Start` 成功 → `RUN_STARTED`，终态 `Status` → `RUN_FINISHED` / `RUN_ERROR` / `RUN_CANCELLED`（终态拼写归一：completed / succeeded → finished，failed → error，canceled / cancelled → cancelled）。三个 backend 经 `agentosruntime.LifecyclePublisher` 端口接入（Start / Status 各发布一次）；per-run scope 终态发布即删（重复终态去重）、nil 发布器降级 no-op、`WithEnsure` 钩子让投影者在首发布时挂载（run 里程碑落 PG 与 native 一致）。用量不上里程碑——远程 token 流走既有 ingest 端点。验收：`RunLifecycle` 单测（真实 memstream）+ 三 backend 接线测试（`LifecycleProbe`）+ HTTP 端到端 bus 验收（`Start` → `RUN_STARTED`，终态 `Status` → `RUN_FINISHED` 落到 run 频道）。
-- **P4 重连与收尾**：Centrifugo recovery + PG `after_sequence` 双通道重连；删除死代码（WebSocketHub）与旧 Redis 扇出。✅ **完成**：总线（Centrifugo 默认传输 / 未配置时 memstream 单机兜底）已是 shipped app 的默认 live 传输——activities 纯发布，run 订阅、plan SSE、run 里程碑投影都从总线读；PG 是权威历史（run 里程碑投影 + plan 事件双写）。docker-compose 已内置 Centrifugo 服务（`configs/centrifugo/config.json`，app 默认指向 `CENTRIFUGO_BASE_URL`）。旧 Redis 扇出四件套与 `WebSocketHub` 已删除，`agentos/conversation` 退化为纯 PG 轮询；Redis 本体保留（Centrifugo broker / WAL / DLQ / 事件去重）。
+- **P3 其余 backend 铺开** ✅：HTTP / gRPC / temporal_external 各一薄适配器 + 一个参考实现。薄适配器即共享的 [`streamadapter.RunLifecycle`](internal/repo/agentos/streamadapter/run_lifecycle.go)——外部 backend 不拥有本地字节流，控制面可观测的「自家输出」就是 run 生命周期：`Start` 成功 → `RUN_STARTED`，终态 `Status` → `RUN_FINISHED` / `RUN_ERROR` / `RUN_CANCELLED`（终态拼写归一：completed / succeeded → finished，failed → error，canceled / cancelled → cancelled）。三个外部 backend 经 `agentosruntime.LifecyclePublisher` 端口接入（Start / Status 各发布一次），native backend 走同一端口（`Start` → `RUN_STARTED`，`Status` 轮询 → 终态），因此「谁拥有字节流」不再决定时间线是否完整；per-run scope 终态发布即删（重复终态去重）、nil 发布器降级 no-op、`WithFacts` 让写入方在发布前把里程碑落 PG（记录失败即操作失败，Temporal 重试幂等 append）。native 的消息 / 工具里程碑则由两条执行路径的 `PublishWriter` 出口发出：流式工作流逐字 delta，step 工作流整段 delta + flush（`TEXT_MESSAGE_END` 事实携带完整 content）。用量不上里程碑——远程 token 流走既有 ingest 端点。验收：`RunLifecycle` 单测（真实 memstream + facts 失败回退 scope）+ 四 backend 接线测试（`LifecycleProbe`，含 native 的 `Start` / `Status` 与写入失败即失败）+ HTTP 端到端 bus 验收（`Start` → `RUN_STARTED`，终态 `Status` → `RUN_FINISHED` 落到 run 频道）+ native run 时间线事实的端到端核对（`run.started` → `agent.message.completed` 带 content）。
+- **P4 重连与收尾**：Centrifugo recovery + PG `after_sequence` 双通道重连；删除死代码（WebSocketHub）与旧 Redis 扇出。✅ **完成**：总线（Centrifugo 默认传输 / 未配置时 memstream 单机兜底）已是 shipped app 的默认 live 传输——activities 发布事件，其中里程碑先在写入方落 PG；run 订阅与 plan SSE 从总线读，里程碑的耐久读模型由事实日志消费重建。docker-compose 已内置 Centrifugo 服务（`configs/centrifugo/config.json`，app 默认指向 `CENTRIFUGO_BASE_URL`）。旧 Redis 扇出四件套与 `WebSocketHub` 已删除，`agentos/conversation` 退化为纯 PG 轮询；Redis 本体保留（Centrifugo broker / 事件去重），WAL / DLQ 的 pipeline 已删除且无补位。
 
 ## 13. 成熟参考
 

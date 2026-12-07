@@ -1,0 +1,861 @@
+# github.com/TekkenSteve/GoAgent/agentos/control — exported surface snapshot
+# Regenerate with `make api-surface`. Do not edit by hand.
+
+// constants
+
+// BackendKind values identifying the execution substrate used by an agent backend.
+const (
+	BackendKindNative           BackendKind = "native"
+	BackendKindTemporalExternal BackendKind = "temporal_external"
+	BackendKindHTTP             BackendKind = "http"
+	BackendKindGRPC             BackendKind = "grpc"
+	BackendKindDSH              BackendKind = "dsh"
+)
+const (
+	// BackendNameGoAgentNative is the built-in GoAgent native backend.
+	BackendNameGoAgentNative = "goagent-native"
+)
+const (
+	// CapabilityRun is the standard capability for starting one backend-owned run.
+	CapabilityRun = "run"
+	// CapabilityRunBatch is the standard capability for starting one backend-owned
+	// run that internally owns a bounded batch.
+	CapabilityRunBatch = "run.batch"
+)
+// Conversation event type constants emitted for a conversation run.
+const (
+	ConversationEventRunStarted         core.EventType = "RUN_STARTED"
+	ConversationEventTextMessageStart   core.EventType = "TEXT_MESSAGE_START"
+	ConversationEventTextMessageContent core.EventType = "TEXT_MESSAGE_CONTENT"
+	ConversationEventTextMessageEnd     core.EventType = "TEXT_MESSAGE_END"
+	ConversationEventRunFinished        core.EventType = "RUN_FINISHED"
+	ConversationEventRunError           core.EventType = "RUN_ERROR"
+)
+// Conversation run outcome constants.
+const (
+	ConversationOutcomeNormal    = "normal"
+	ConversationOutcomeInterrupt = "interrupt"
+	ConversationOutcomeCanceled  = "canceled"
+	// ConversationOutcomeAbandoned records a run the platform terminated
+	// because it stopped producing facts: the backend that owned it died, or
+	// its terminal event was lost. It is distinct from canceled (nobody asked
+	// for it to stop) and from interrupt (nobody is waiting for input), and
+	// naming it is what lets an operator tell a dead run from a slow one.
+	ConversationOutcomeAbandoned = "abandoned"
+)
+// Conversation run lifecycle state constants.
+const (
+	ConversationRunPending     = "pending"
+	ConversationRunRunning     = "running"
+	ConversationRunCompleted   = "completed"
+	ConversationRunInterrupted = "interrupted"
+	ConversationRunCanceled    = "canceled"
+	ConversationRunError       = "error"
+)
+// ConversationSchemaVersion is the schema version of conversation artifacts.
+const ConversationSchemaVersion = "agentos.conversation.v1"
+// EdgeTrigger values selecting the upstream terminal state that activates an edge.
+const (
+	EdgeOnSuccess  EdgeTrigger = "success"
+	EdgeOnError    EdgeTrigger = "error"
+	EdgeOnComplete EdgeTrigger = "complete"
+	EdgeOnAlways   EdgeTrigger = "always"
+)
+// Plan approval gate lifecycle constants. "stale" marks a gate whose policy
+// version no longer matches the active topology (the plan was replanned), so a
+// fresh gate is required before the plan may resume.
+const (
+	PlanApprovalPending  = "pending"
+	PlanApprovalApproved = "approved"
+	PlanApprovalRejected = "rejected"
+	PlanApprovalStale    = "stale"
+)
+// PlanAuditAction values identifying durable control-plane actions.
+const (
+	PlanAuditActionStart   PlanAuditAction = "plan.start"
+	PlanAuditActionSignal  PlanAuditAction = "plan.signal"
+	PlanAuditActionControl PlanAuditAction = "plan.control"
+)
+// PlanJoinStrategy values controlling how converging dependencies unblock a node.
+const (
+	PlanJoinAll   PlanJoinStrategy = "all"
+	PlanJoinAny   PlanJoinStrategy = "any"
+	PlanJoinFirst PlanJoinStrategy = "first"
+)
+// Plan lifecycle constants.
+const (
+	PlanLifecyclePending   = "pending"
+	PlanLifecycleRunning   = "running"
+	PlanLifecycleBlocked   = "blocked"
+	PlanLifecycleSucceeded = "succeeded"
+	PlanLifecycleFailed    = "failed"
+	PlanLifecycleCanceled  = "canceled"
+)
+// Plan node lifecycle constants.
+const (
+	PlanNodePending   = "pending"
+	PlanNodeReady     = "ready"
+	PlanNodeRunning   = "running"
+	PlanNodeBlocked   = "blocked"
+	PlanNodeSkipped   = "skipped"
+	PlanNodeSucceeded = "succeeded"
+	PlanNodeFailed    = "failed"
+	PlanNodeCanceled  = "canceled"
+)
+// PlanSchemaKind values identifying public RunPlan authoring schemas.
+const (
+	PlanSchemaKindRunPlan               PlanSchemaKind = "run-plan"
+	PlanSchemaKindPlanDelta             PlanSchemaKind = "plan-delta"
+	PlanSchemaKindCapabilityCatalog     PlanSchemaKind = "capability-catalog"
+	PlanSchemaKindArtifactSchemaCatalog PlanSchemaKind = "artifact-schema-catalog"
+)
+// ArtifactSchema declares a JSON Schema document addressable by ArtifactSpec.SchemaRef.
+type ArtifactSchema struct {
+	Ref         string          `json:"ref"`
+	Description string          `json:"description,omitempty"`
+	Schema      json.RawMessage `json:"schema"`
+}
+// ArtifactSchemaCatalogSpec is the public wire format for schema declarations
+// referenced by ArtifactSpec.SchemaRef.
+type ArtifactSchemaCatalogSpec struct {
+	ArtifactSchemas []ArtifactSchema `json:"artifact_schemas"`
+}
+// ArtifactSpec describes an output artifact contract for a plan node.
+type ArtifactSpec struct {
+	Name      string            `json:"name"`
+	Kind      core.ArtifactKind `json:"kind"`
+	MediaType string            `json:"media_type,omitempty"`
+	SchemaRef string            `json:"schema_ref,omitempty"`
+	Required  bool              `json:"required,omitempty"`
+}
+// Attachment describes a file attached to a conversation message.
+type Attachment struct {
+	FileID   string         `json:"file_id"`
+	Filename string         `json:"filename"`
+	Size     int64          `json:"size,omitempty"`
+	MIMEType string         `json:"mime_type,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+}
+// BackendKind identifies the execution substrate used by an agent backend.
+type BackendKind string
+// BackendRef selects the backend that owns a run.
+type BackendRef struct {
+	Kind BackendKind `json:"kind"`
+	Name string      `json:"name"`
+}
+// Capability describes a backend-owned execution capability.
+type Capability struct {
+	Backend      BackendRef              `json:"backend"`
+	Name         string                  `json:"name"`
+	Description  string                  `json:"description,omitempty"`
+	InputSchema  json.RawMessage         `json:"input_schema,omitempty"`
+	OutputSchema json.RawMessage         `json:"output_schema,omitempty"`
+	Signals      []core.SignalType       `json:"signals,omitempty"`
+	Controls     []core.ControlOperation `json:"controls,omitempty"`
+	Streaming    bool                    `json:"streaming,omitempty"`
+	Artifacts    []core.ArtifactKind     `json:"artifacts,omitempty"`
+	Limits       CapabilityLimits        `json:"limits,omitzero" schema:"optional"`
+}
+// CapabilityCatalogSpec is the public wire format for backend capability
+// declarations used by RunPlan validation.
+type CapabilityCatalogSpec struct {
+	Capabilities []Capability `json:"capabilities"`
+}
+// CapabilityLimits describes control-plane limits for one backend-owned
+// capability. Batch limits constrain one coarse-grained backend run; AgentOS
+// does not expand batch items into PlanNodeSpec values.
+type CapabilityLimits struct {
+	MaxBatchItems   int32  `json:"max_batch_items,omitempty"`
+	MaxParallelRuns int32  `json:"max_parallel_runs,omitempty"`
+	BatchInputKey   string `json:"batch_input_key,omitempty"`
+}
+// ConversationEvent is a durable event in a conversation thread.
+type ConversationEvent struct {
+	SchemaVersion  string         `json:"schema_version"`
+	EventID        string         `json:"event_id"`
+	ThreadID       string         `json:"thread_id"`
+	RunID          string         `json:"run_id"`
+	ProcessID      string         `json:"process_id,omitempty"`
+	Sequence       int64          `json:"sequence"`
+	SourceEventID  string         `json:"source_event_id,omitempty"`
+	SourceSequence int64          `json:"source_sequence,omitempty"`
+	EventType      core.EventType `json:"event_type"`
+	OccurredAt     time.Time      `json:"occurred_at"`
+	Payload        map[string]any `json:"payload,omitempty"`
+}
+// ConversationInterrupt requests operator input during a conversation run.
+type ConversationInterrupt struct {
+	InterruptID string         `json:"interrupt_id"`
+	Type        string         `json:"type"`
+	Prompt      string         `json:"prompt"`
+	InputSchema map[string]any `json:"input_schema,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+// ConversationMessage is a durable message in a conversation thread.
+type ConversationMessage struct {
+	MessageID   string         `json:"message_id"`
+	ThreadID    string         `json:"thread_id"`
+	RunID       string         `json:"run_id"`
+	ProcessID   string         `json:"process_id,omitempty"`
+	Role        string         `json:"role"`
+	Content     string         `json:"content,omitempty"`
+	Status      string         `json:"status"`
+	Attachments []Attachment   `json:"attachments,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
+	CompletedAt time.Time      `json:"completed_at,omitzero" schema:"optional"`
+}
+// ConversationResume carries the operator response to a ConversationInterrupt.
+type ConversationResume struct {
+	InterruptID string `json:"interrupt_id"`
+	Response    any    `json:"response"`
+}
+// ConversationRun is the durable lifecycle view of one conversation run.
+type ConversationRun struct {
+	RunID       string                 `json:"run_id"`
+	ThreadID    string                 `json:"thread_id"`
+	ProcessID   string                 `json:"process_id,omitempty"`
+	AccountID   string                 `json:"account_id"`
+	ProjectID   string                 `json:"project_id"`
+	Status      string                 `json:"status"`
+	Outcome     string                 `json:"outcome,omitempty"`
+	Interrupt   *ConversationInterrupt `json:"interrupt,omitempty"`
+	ErrorCode   string                 `json:"error_code,omitempty"`
+	Error       string                 `json:"error,omitempty"`
+	CreatedAt   time.Time              `json:"created_at"`
+	StartedAt   time.Time              `json:"started_at,omitzero" schema:"optional"`
+	CompletedAt time.Time              `json:"completed_at,omitzero" schema:"optional"`
+}
+// ConversationRuntime manages durable conversation runs, events, and threads.
+type ConversationRuntime interface {
+	StartRun(context.Context, *StartConversationRunSpec) (ConversationRun, error)
+	IngestEvent(context.Context, *ExternalConversationEvent) (ConversationEvent, error)
+	GetThreadSnapshot(context.Context, ThreadScope) (ThreadSnapshot, error)
+	SubscribeThread(context.Context, ThreadStreamScope) (core.Subscription, error)
+	Close() error
+}
+// EdgeTrigger selects which upstream node terminal state activates an edge.
+type EdgeTrigger string
+// ExternalConversationEvent is a conversation event reported from outside AgentOS.
+type ExternalConversationEvent struct {
+	ThreadID       string         `json:"thread_id"`
+	RunID          string         `json:"run_id"`
+	ProcessID      string         `json:"process_id,omitempty"`
+	AccountID      string         `json:"account_id"`
+	ProjectID      string         `json:"project_id"`
+	SourceEventID  string         `json:"source_event_id"`
+	SourceSequence int64          `json:"source_sequence"`
+	EventType      core.EventType `json:"event_type"`
+	OccurredAt     time.Time      `json:"occurred_at"`
+	Payload        map[string]any `json:"payload,omitempty"`
+}
+// ExternalPlanEvent is an event reported by a backend that executes a plan
+// node outside the AgentOS process. Event.EventID is the backend's stable
+// delivery identity and is used as the durable idempotency key.
+type ExternalPlanEvent struct {
+	Event  core.Event `json:"event"`
+	Plan   PlanRef    `json:"plan"`
+	NodeID string     `json:"node_id"`
+}
+// InputMapping maps plan inputs or upstream artifacts into a node input.
+type InputMapping struct {
+	Target         string `json:"target"`
+	SourceNodeID   string `json:"source_node_id,omitempty"`
+	SourceArtifact string `json:"source_artifact,omitempty"`
+	SourcePath     string `json:"source_path,omitempty"`
+	Expression     string `json:"expression,omitempty"`
+	Required       bool   `json:"required,omitempty"`
+}
+// NodePolicy constrains one plan node.
+type NodePolicy struct {
+	MaxAttempts    int32            `json:"max_attempts,omitempty"`
+	TimeoutSeconds int64            `json:"timeout_seconds,omitempty"`
+	Join           PlanJoinStrategy `json:"join,omitempty"`
+}
+// PlanApprovalDecision records an approver's decision for one approval gate.
+// It follows the GovernedAction decision shape (approved/actor/reason/decided
+// at) and additionally records which policy version the decision validated.
+type PlanApprovalDecision struct {
+	Approved      bool      `json:"approved"`
+	ActorID       string    `json:"actor_id,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	PolicyVersion string    `json:"policy_version,omitempty"`
+	DecidedAt     time.Time `json:"decided_at,omitzero" schema:"optional"`
+}
+// PlanApprovalGate snapshots what a plan approval gate covers when the plan
+// enters the blocked lifecycle. It is derived deterministically from the plan
+// topology and policy so a later decision can be validated against the exact
+// scope that was gated. The semantics mirror GovernedAction approval, extended
+// with the plan-level policy version and expiry.
+type PlanApprovalGate struct {
+	// Summary describes what the gate covers (gated node count and plan id).
+	Summary string `json:"summary,omitempty"`
+	// NodeIDs are the precise plan-node references the gate covers: the nodes
+	// that resume or start once the gate is approved.
+	NodeIDs []string `json:"node_ids,omitempty"`
+	// RiskReason is the rationale for requiring approval (why the plan paused).
+	RiskReason string `json:"risk_reason,omitempty"`
+	// PolicyVersion is a deterministic fingerprint of the plan policy and node
+	// set at gate creation. It changes when the topology is replanned
+	// (PlanDelta), which invalidates an existing decision.
+	PolicyVersion string `json:"policy_version,omitempty"`
+	// RequestedAt is when the gate was created (plan entered blocked).
+	RequestedAt time.Time `json:"requested_at,omitzero" schema:"optional"`
+	// ExpiresAt is when the gate auto-rejects. Zero means no expiry
+	// (ApprovalTimeoutSeconds == 0).
+	ExpiresAt time.Time `json:"expires_at,omitzero" schema:"optional"`
+}
+// PlanApprovalStatus is the live projection of a plan's approval gate.
+// LifecycleState is empty only when Approval is nil (no gate active).
+type PlanApprovalStatus struct {
+	LifecycleState string                `json:"lifecycle_state,omitempty"`
+	Gate           PlanApprovalGate      `json:"gate,omitzero" schema:"optional"`
+	Decision       *PlanApprovalDecision `json:"decision,omitempty"`
+}
+// PlanArtifactScope selects artifacts inside a tenant-scoped RunPlan.
+type PlanArtifactScope struct {
+	PlanID     string `json:"plan_id"`
+	AccountID  string `json:"account_id"`
+	ProjectID  string `json:"project_id"`
+	NodeID     string `json:"node_id,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
+	ArtifactID string `json:"artifact_id,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
+}
+// PlanAuditAction identifies durable control-plane actions.
+type PlanAuditAction string
+// PlanAuditRecord is a durable audit entry for plan control-plane actions.
+type PlanAuditRecord struct {
+	AuditID        string          `json:"audit_id"`
+	PlanID         string          `json:"plan_id"`
+	AccountID      string          `json:"account_id,omitempty"`
+	ProjectID      string          `json:"project_id,omitempty"`
+	RunID          string          `json:"run_id,omitempty"`
+	NodeID         string          `json:"node_id,omitempty"`
+	ActorID        string          `json:"actor_id,omitempty"`
+	Action         PlanAuditAction `json:"action"`
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	Payload        map[string]any  `json:"payload,omitempty"`
+	CreatedAt      time.Time       `json:"created_at,omitzero" schema:"optional"`
+}
+// PlanAuditScope selects durable audit records for a plan.
+type PlanAuditScope struct {
+	PlanID    string          `json:"plan_id"`
+	AccountID string          `json:"account_id"`
+	ProjectID string          `json:"project_id"`
+	NodeID    string          `json:"node_id,omitempty"`
+	RunID     string          `json:"run_id,omitempty"`
+	Action    PlanAuditAction `json:"action,omitempty"`
+	Limit     int             `json:"limit,omitempty"`
+}
+// PlanBudgetUsage reports plan-level resource consumption.
+type PlanBudgetUsage struct {
+	SpentCents int64 `json:"spent_cents,omitempty"`
+}
+// PlanCapabilityTrace records backend capability selected for one node.
+type PlanCapabilityTrace struct {
+	Backend         BackendRef              `json:"backend"`
+	Capability      string                  `json:"capability"`
+	Signals         []core.SignalType       `json:"signals,omitempty"`
+	Controls        []core.ControlOperation `json:"controls,omitempty"`
+	HasInputSchema  bool                    `json:"has_input_schema,omitempty"`
+	HasOutputSchema bool                    `json:"has_output_schema,omitempty"`
+}
+// PlanConditionTrace records one deterministic condition evaluation result.
+type PlanConditionTrace struct {
+	Scope       string      `json:"scope"`
+	NodeID      string      `json:"node_id,omitempty"`
+	EdgeID      string      `json:"edge_id,omitempty"`
+	From        string      `json:"from,omitempty"`
+	To          string      `json:"to,omitempty"`
+	Expression  string      `json:"expression"`
+	Result      bool        `json:"result"`
+	On          EdgeTrigger `json:"on,omitempty"`
+	ParentState string      `json:"parent_state,omitempty"`
+}
+// PlanDebugTrace is a typed debug projection over durable plan events. It keeps
+// UI/debug clients away from raw event payload parsing.
+type PlanDebugTrace struct {
+	EventID         string                    `json:"event_id"`
+	EventType       core.EventType            `json:"event_type"`
+	PlanID          string                    `json:"plan_id"`
+	NodeID          string                    `json:"node_id,omitempty"`
+	RunID           string                    `json:"run_id,omitempty"`
+	ThreadID        string                    `json:"thread_id,omitempty"`
+	Sequence        int64                     `json:"sequence,omitempty"`
+	Timestamp       time.Time                 `json:"timestamp"`
+	Transition      *PlanStateTransition      `json:"transition,omitempty"`
+	Capability      *PlanCapabilityTrace      `json:"capability,omitempty"`
+	InputResolution *PlanInputResolutionTrace `json:"input_resolution,omitempty"`
+	Conditions      []PlanConditionTrace      `json:"conditions,omitempty"`
+}
+// PlanDebugTraceScope selects durable debug traces projected from PlanEvents.
+type PlanDebugTraceScope struct {
+	PlanID        string `json:"plan_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	NodeID        string `json:"node_id,omitempty"`
+	RunID         string `json:"run_id,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
+}
+// PlanDeltaSpec is the public wire contract for workflow-owned dynamic
+// expansion proposals. External callers may author or validate this artifact,
+// but only PlanWorkflow may apply it to a running topology.
+type PlanDeltaSpec struct {
+	Nodes []PlanNodeSpec `json:"nodes,omitempty"`
+	Edges []PlanEdgeSpec `json:"edges,omitempty"`
+}
+// PlanEdgeSpec describes data/control dependency between backend-owned runs.
+type PlanEdgeSpec struct {
+	EdgeID       string         `json:"edge_id"`
+	From         string         `json:"from"`
+	To           string         `json:"to"`
+	On           EdgeTrigger    `json:"on,omitempty"`
+	Condition    string         `json:"condition,omitempty"`
+	InputMapping []InputMapping `json:"input_mapping,omitempty"`
+}
+// PlanEvent is the public event envelope for plan-level events.
+type PlanEvent struct {
+	core.Event
+	PlanID          string `json:"plan_id"`
+	AccountID       string `json:"account_id"`
+	ProjectID       string `json:"project_id"`
+	NodeID          string `json:"node_id,omitempty"`
+	ExternalEventID string `json:"external_event_id,omitempty"`
+}
+// ToEvent projects the plan-scoped event into the generic stream envelope used
+// by Subscription. The plan scope remains available in Payload so subscribers
+// do not need an out-of-band lookup to identify the event boundary.
+func (event *PlanEvent) ToEvent() core.Event {
+	if event == nil {
+		return core.Event{}
+	}
+
+	generic := event.Event
+
+	payload := make(map[string]any, len(generic.Payload)+planEventExtraFields)
+	maps.Copy(payload, generic.Payload)
+
+	payload["plan_id"] = event.PlanID
+	payload["account_id"] = event.AccountID
+
+	payload["project_id"] = event.ProjectID
+	if event.NodeID != "" {
+		payload["node_id"] = event.NodeID
+	}
+
+	generic.Payload = payload
+
+	return generic
+}
+// PlanEventScope selects durable plan events for timeline/debug queries.
+type PlanEventScope struct {
+	PlanID        string `json:"plan_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	NodeID        string `json:"node_id,omitempty"`
+	RunID         string `json:"run_id,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
+}
+// PlanInputMappingTrace records one input mapping rule without payload values.
+type PlanInputMappingTrace struct {
+	Target         string `json:"target"`
+	SourceNodeID   string `json:"source_node_id,omitempty"`
+	SourceArtifact string `json:"source_artifact,omitempty"`
+	SourcePath     string `json:"source_path,omitempty"`
+	Expression     string `json:"expression,omitempty"`
+	Required       bool   `json:"required,omitempty"`
+}
+// PlanInputResolutionTrace records redacted input mapping details.
+type PlanInputResolutionTrace struct {
+	InputDigest  string                  `json:"input_digest,omitempty"`
+	InputKeys    []string                `json:"input_keys,omitempty"`
+	MappingCount int                     `json:"mapping_count,omitempty"`
+	Mappings     []PlanInputMappingTrace `json:"mappings,omitempty"`
+}
+// PlanJoinStrategy controls how converging dependencies unblock a node.
+type PlanJoinStrategy string
+// PlanNodeSpec describes one backend-owned child run in a RunPlan.
+type PlanNodeSpec struct {
+	NodeID     string `json:"node_id"`
+	Capability string `json:"capability,omitempty"`
+	// Peer names the town this node's run happens in, resolved through the
+	// deployment's peer → Nexus endpoint map. Empty runs it here.
+	Peer       string         `json:"peer,omitempty"`
+	Run        RunSpec        `json:"run"`
+	Inputs     []InputMapping `json:"inputs,omitempty"`
+	Outputs    []ArtifactSpec `json:"outputs,omitempty"`
+	Conditions []string       `json:"conditions,omitempty"`
+	Policy     NodePolicy     `json:"policy,omitzero" schema:"optional"`
+}
+// PlanNodeStatus is the public lifecycle view for one plan node.
+type PlanNodeStatus struct {
+	NodeID         string             `json:"node_id"`
+	RunID          string             `json:"run_id,omitempty"`
+	Backend        BackendRef         `json:"backend"`
+	LifecycleState string             `json:"lifecycle_state"`
+	Attempts       int32              `json:"attempts,omitempty"`
+	BudgetUsage    PlanBudgetUsage    `json:"budget_usage,omitzero" schema:"optional"`
+	Reason         string             `json:"reason,omitempty"`
+	Artifacts      []core.ArtifactRef `json:"artifacts,omitempty"`
+	StartedAt      time.Time          `json:"started_at,omitzero" schema:"optional"`
+	CompletedAt    time.Time          `json:"completed_at,omitzero" schema:"optional"`
+	UpdatedAt      time.Time          `json:"updated_at,omitzero" schema:"optional"`
+}
+// PlanPolicy constrains global plan execution and bounded expansion.
+type PlanPolicy struct {
+	MaxNodes            int32 `json:"max_nodes,omitempty"`
+	MaxDepth            int32 `json:"max_depth,omitempty"`
+	MaxExpansions       int32 `json:"max_expansions,omitempty"`
+	MaxIterations       int32 `json:"max_iterations,omitempty"`
+	MaxHistoryEvents    int32 `json:"max_history_events,omitempty"`
+	ContinueAsNewEvents int32 `json:"continue_as_new_events,omitempty"`
+	MaxParallelNodes    int32 `json:"max_parallel_nodes,omitempty"`
+	BudgetCents         int64 `json:"budget_cents,omitempty"`
+	TimeoutSeconds      int64 `json:"timeout_seconds,omitempty"`
+	// ApprovalTimeoutSeconds bounds how long a plan may stay blocked waiting
+	// for human approval (approve/reject signal). When it elapses the plan is
+	// auto-rejected. 0 disables the gate (plan waits indefinitely).
+	ApprovalTimeoutSeconds int64 `json:"approval_timeout_seconds,omitempty"`
+}
+// PlanRef identifies a plan inside an account/project boundary.
+type PlanRef struct {
+	PlanID    string `json:"plan_id"`
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// PlanRuntime is the durable cross-backend AgentOS planning boundary.
+type PlanRuntime interface {
+	StartPlan(ctx context.Context, spec *RunPlanSpec) (RunPlanStatus, error)
+	StatusPlan(ctx context.Context, ref PlanRef) (RunPlanStatus, error)
+	DescribePlan(ctx context.Context, ref PlanRef) (RunPlanDescription, error)
+	SignalPlan(ctx context.Context, ref PlanRef, signal *core.Signal) error
+	ControlPlan(ctx context.Context, ref PlanRef, control *core.ControlRequest) error
+	IngestExternalPlanEvent(ctx context.Context, event *ExternalPlanEvent) (PlanEvent, error)
+	SubscribePlan(ctx context.Context, scope *PlanStreamScope) (core.Subscription, error)
+	ListPlanEvents(ctx context.Context, scope *PlanEventScope) ([]PlanEvent, error)
+	ListPlanDebugTraces(ctx context.Context, scope *PlanDebugTraceScope) ([]PlanDebugTrace, error)
+	ListPlanArtifacts(ctx context.Context, scope *PlanArtifactScope) ([]core.ArtifactRef, error)
+	GetPlanArtifact(ctx context.Context, scope *PlanArtifactScope) (core.Artifact, error)
+	ListPlanAudits(ctx context.Context, scope *PlanAuditScope) ([]PlanAuditRecord, error)
+}
+// PlanSchemaKind identifies a public RunPlan authoring schema.
+type PlanSchemaKind string
+// PlanStateTransition records a reducer lifecycle transition.
+type PlanStateTransition struct {
+	PreviousLifecycleState string `json:"previous_lifecycle_state,omitempty"`
+	NextLifecycleState     string `json:"next_lifecycle_state,omitempty"`
+}
+// PlanStreamScope selects events for a plan, node, or child run.
+type PlanStreamScope struct {
+	PlanID        string `json:"plan_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	NodeID        string `json:"node_id,omitempty"`
+	RunID         string `json:"run_id,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+}
+// PlanTopology is a public graph view where each node is one backend-owned
+// child run. Backend-internal steps or framework graph nodes are intentionally
+// not represented here.
+type PlanTopology struct {
+	Nodes []PlanTopologyNode `json:"nodes"`
+	Edges []PlanTopologyEdge `json:"edges,omitempty"`
+	Order []string           `json:"order,omitempty"`
+}
+// PlanTopologyEdge describes a dependency between backend-owned child runs.
+type PlanTopologyEdge struct {
+	EdgeID       string         `json:"edge_id,omitempty"`
+	From         string         `json:"from"`
+	To           string         `json:"to"`
+	On           EdgeTrigger    `json:"on,omitempty"`
+	Condition    string         `json:"condition,omitempty"`
+	InputMapping []InputMapping `json:"input_mapping,omitempty"`
+}
+// PlanTopologyNode describes one backend-owned child run in the public graph.
+type PlanTopologyNode struct {
+	NodeID     string         `json:"node_id"`
+	RunID      string         `json:"run_id,omitempty"`
+	Backend    BackendRef     `json:"backend"`
+	Capability string         `json:"capability,omitempty"`
+	Conditions []string       `json:"conditions,omitempty"`
+	Inputs     []InputMapping `json:"inputs,omitempty"`
+	Outputs    []ArtifactSpec `json:"outputs,omitempty"`
+	Policy     NodePolicy     `json:"policy,omitzero" schema:"optional"`
+	Status     PlanNodeStatus `json:"status"`
+}
+// RunBackendOwnership is the durable routing record for a backend-owned run.
+type RunBackendOwnership struct {
+	RunID          string     `json:"run_id"`
+	PlanID         string     `json:"plan_id,omitempty"`
+	NodeID         string     `json:"node_id,omitempty"`
+	ThreadID       string     `json:"thread_id,omitempty"`
+	AccountID      string     `json:"account_id,omitempty"`
+	ProjectID      string     `json:"project_id,omitempty"`
+	Backend        BackendRef `json:"backend"`
+	IdempotencyKey string     `json:"idempotency_key,omitempty"`
+	LifecycleState string     `json:"lifecycle_state,omitempty"`
+	CreatedAt      time.Time  `json:"created_at,omitzero" schema:"optional"`
+	UpdatedAt      time.Time  `json:"updated_at,omitzero" schema:"optional"`
+}
+// RunPlanDescription is the public, read-oriented view of a RunPlan. Topology
+// is built from the latest durable plan snapshot, including workflow-owned
+// dynamic expansion that has already been validated and persisted.
+type RunPlanDescription struct {
+	PlanID    string            `json:"plan_id"`
+	ThreadID  string            `json:"thread_id,omitempty"`
+	AccountID string            `json:"account_id,omitempty"`
+	ProjectID string            `json:"project_id,omitempty"`
+	Status    RunPlanStatus     `json:"status"`
+	Topology  PlanTopology      `json:"topology"`
+	Policy    PlanPolicy        `json:"policy,omitzero" schema:"optional"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	UpdatedAt time.Time         `json:"updated_at,omitzero" schema:"optional"`
+}
+// RunPlanSpec describes a cross-backend execution plan. Each node is a
+// backend-owned RunSpec; backend-internal step/graph concepts are not public
+// AgentOS contract.
+type RunPlanSpec struct {
+	PlanID         string            `json:"plan_id"`
+	ThreadID       string            `json:"thread_id,omitempty"`
+	AccountID      string            `json:"account_id"`
+	ProjectID      string            `json:"project_id"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	RequestedAt    time.Time         `json:"requested_at,omitzero" schema:"optional"`
+	Inputs         map[string]any    `json:"inputs,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	Nodes          []PlanNodeSpec    `json:"nodes"`
+	Edges          []PlanEdgeSpec    `json:"edges,omitempty"`
+	Policy         PlanPolicy        `json:"policy,omitzero" schema:"optional"`
+}
+// RunPlanStatus is the public aggregate lifecycle view for a RunPlan.
+type RunPlanStatus struct {
+	PlanID         string             `json:"plan_id"`
+	LifecycleState string             `json:"lifecycle_state"`
+	Nodes          []PlanNodeStatus   `json:"nodes,omitempty"`
+	ActiveRunIDs   []string           `json:"active_run_ids,omitempty"`
+	Artifacts      []core.ArtifactRef `json:"artifacts,omitempty"`
+	Reason         string             `json:"reason,omitempty"`
+	BudgetUsage    PlanBudgetUsage    `json:"budget_usage,omitzero" schema:"optional"`
+	Metadata       map[string]string  `json:"metadata,omitempty"`
+	StartedAt      time.Time          `json:"started_at,omitzero" schema:"optional"`
+	UpdatedAt      time.Time          `json:"updated_at,omitzero" schema:"optional"`
+	// BlockedAt records when the plan entered the blocked (awaiting-approval)
+	// lifecycle state. It is zero outside the blocked state and anchors the
+	// ApprovalTimeoutSeconds gate.
+	BlockedAt time.Time `json:"blocked_at,omitzero" schema:"optional"`
+	// Approval is the live approval-gate projection. It is nil while no gate
+	// is active: a plan that is not blocked, or a blocked plan persisted before
+	// the auditable-approval feature (the decision is then derived lazily).
+	Approval *PlanApprovalStatus `json:"approval,omitempty"`
+}
+// RunRef addresses one run on behalf of a caller: the run, and the tenant the
+// caller may reach it through.
+//
+// Operations that name a run by id cannot take a scope from a request — the
+// request does not carry one — so they carry the caller's account instead and
+// the runtime enforces it against the run's recorded ownership. A mismatch is
+// reported as ErrRunRouteNotFound, not as a permission error: whether another
+// account's run exists is not a caller's business.
+//
+// AccountID is the authenticated account. It is empty only for in-process
+// components that already resolved ownership themselves, never for anything
+// reachable from a request — core.Principal.RunRef is how a request-derived
+// reference is built.
+type RunRef struct {
+	RunID     string `json:"run_id"`
+	AccountID string `json:"account_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
+}
+// Matches reports whether the reference may reach the recorded ownership.
+//
+// An empty AccountID is the in-process case: the caller has no request-derived
+// identity to enforce, and says so rather than asserting one. A named account
+// must match, and a named project must match as well — a caller that knows the
+// project narrows what it can reach.
+func (r RunRef) Matches(ownership *RunBackendOwnership) bool {
+	accountID := strings.TrimSpace(r.AccountID)
+	if accountID != "" && accountID != strings.TrimSpace(ownership.AccountID) {
+		return false
+	}
+
+	projectID := strings.TrimSpace(r.ProjectID)
+	if projectID != "" && projectID != strings.TrimSpace(ownership.ProjectID) {
+		return false
+	}
+
+	return true
+}
+// Validate reports whether the reference names a run.
+func (r RunRef) Validate() error {
+	if strings.TrimSpace(r.RunID) == "" {
+		return fmt.Errorf("%w: run id is required", core.ErrInvalidRunSpec)
+	}
+
+	return nil
+}
+// RunSpec describes a generic agent run without binding callers to GoAgent internals.
+type RunSpec struct {
+	RunID          string            `json:"run_id"`
+	ThreadID       string            `json:"thread_id,omitempty"`
+	AccountID      string            `json:"account_id,omitempty"`
+	ProjectID      string            `json:"project_id,omitempty"`
+	AgentID        string            `json:"agent_id,omitempty"`
+	ModelRef       string            `json:"model_ref,omitempty"`
+	SystemPrompt   string            `json:"system_prompt,omitempty"`
+	UserMessage    string            `json:"user_message,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	RequestedAt    time.Time         `json:"requested_at,omitzero" schema:"optional"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	Backend        BackendRef        `json:"backend"`
+	// Input is backend-owned and carried opaquely: each backend reads the key
+	// it owns (the native backend reads "native") and ignores the rest, so a
+	// caller may keep its own metadata here without a backend tripping over it.
+	Input map[string]any `json:"input,omitempty"`
+}
+// RunStatus is the public lifecycle view for a run.
+type RunStatus struct {
+	RunID          string             `json:"run_id"`
+	LifecycleState string             `json:"lifecycle_state"`
+	Progress       *core.RunProgress  `json:"progress,omitempty"`
+	Artifacts      []core.ArtifactRef `json:"artifacts,omitempty"`
+	BudgetUsage    PlanBudgetUsage    `json:"budget_usage,omitzero" schema:"optional"`
+	Reason         string             `json:"reason,omitempty"`
+	UpdatedAt      time.Time          `json:"updated_at,omitzero" schema:"optional"`
+}
+// Runtime is the stable embedded AgentOS run-control boundary.
+type Runtime interface {
+	Start(ctx context.Context, spec *RunSpec) (RunStatus, error)
+	Signal(ctx context.Context, ref RunRef, signal *core.Signal) error
+	Status(ctx context.Context, ref RunRef) (RunStatus, error)
+	Control(ctx context.Context, ref RunRef, control *core.ControlRequest) error
+	Subscribe(ctx context.Context, scope core.StreamScope) (core.Subscription, error)
+	Close() error
+}
+// StartConversationRunSpec requests the start of a conversation run.
+type StartConversationRunSpec struct {
+	RunID           string              `json:"run_id"`
+	ThreadID        string              `json:"thread_id"`
+	ProcessID       string              `json:"process_id,omitempty"`
+	AccountID       string              `json:"account_id"`
+	ProjectID       string              `json:"project_id"`
+	MessageID       string              `json:"message_id"`
+	UserMessage     string              `json:"user_message"`
+	Attachments     []Attachment        `json:"attachments,omitempty"`
+	MessageMetadata map[string]any      `json:"message_metadata,omitempty"`
+	RunMetadata     map[string]any      `json:"run_metadata,omitempty"`
+	Resume          *ConversationResume `json:"resume,omitempty"`
+	IdempotencyKey  string              `json:"idempotency_key"`
+	RequestedAt     time.Time           `json:"requested_at,omitzero" schema:"optional"`
+}
+// ThreadScope selects a conversation thread for queries and subscriptions.
+type ThreadScope struct {
+	ThreadID   string `json:"thread_id"`
+	AccountID  string `json:"account_id"`
+	ProjectID  string `json:"project_id"`
+	EventLimit int    `json:"event_limit,omitempty"`
+}
+// ThreadSnapshot is a point-in-time read view of a conversation thread.
+type ThreadSnapshot struct {
+	SchemaVersion string                `json:"schema_version"`
+	ThreadID      string                `json:"thread_id"`
+	AccountID     string                `json:"account_id"`
+	ProjectID     string                `json:"project_id"`
+	Messages      []ConversationMessage `json:"messages"`
+	Runs          []ConversationRun     `json:"runs"`
+	Events        []ConversationEvent   `json:"events,omitempty"`
+	Cursor        int64                 `json:"cursor"`
+	UpdatedAt     time.Time             `json:"updated_at"`
+}
+// ThreadStreamScope selects the events to stream from a conversation thread.
+type ThreadStreamScope struct {
+	ThreadID      string `json:"thread_id"`
+	AccountID     string `json:"account_id"`
+	ProjectID     string `json:"project_id"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+}
+// functions
+
+// ArtifactSchemaCatalogSpecJSONSchema returns a JSON Schema inferred from
+// ArtifactSchemaCatalogSpec.
+func ArtifactSchemaCatalogSpecJSONSchema() ([]byte, error) {
+	return core.JSONSchemaFor[ArtifactSchemaCatalogSpec]()
+}
+// CapabilityCatalogSpecJSONSchema returns a JSON Schema inferred from
+// CapabilityCatalogSpec.
+func CapabilityCatalogSpecJSONSchema() ([]byte, error) {
+	return core.JSONSchemaFor[CapabilityCatalogSpec]()
+}
+// MarshalPlanEvent serializes the public RunPlan event envelope.
+func MarshalPlanEvent(event *PlanEvent) ([]byte, error) {
+	if err := validatePlanEvent(event); err != nil {
+		return nil, err
+	}
+
+	return json.Marshal(event)
+}
+// NewRunRef pairs an authenticated principal's account with a run id. It is
+// the sanctioned way to build a reference for a request-addressed run: the
+// account half comes from the credential, so a caller cannot reach another
+// account's run by knowing its id.
+func NewRunRef(principal core.Principal, runID string) (RunRef, error) {
+	if err := principal.Validate(); err != nil {
+		return RunRef{}, err
+	}
+
+	ref := RunRef{RunID: strings.TrimSpace(runID), AccountID: principal.AccountID}
+	if err := ref.Validate(); err != nil {
+		return RunRef{}, err
+	}
+
+	return ref, nil
+}
+// PlanDeltaSpecJSONSchema returns a JSON Schema inferred from PlanDeltaSpec.
+func PlanDeltaSpecJSONSchema() ([]byte, error) {
+	return core.JSONSchemaFor[PlanDeltaSpec]()
+}
+// PlanJSONSchema returns the public JSON Schema for one RunPlan authoring
+// contract.
+func PlanJSONSchema(kind PlanSchemaKind) ([]byte, error) {
+	switch kind {
+	case PlanSchemaKindRunPlan:
+		return RunPlanSpecJSONSchema()
+	case PlanSchemaKindPlanDelta:
+		return PlanDeltaSpecJSONSchema()
+	case PlanSchemaKindCapabilityCatalog:
+		return CapabilityCatalogSpecJSONSchema()
+	case PlanSchemaKindArtifactSchemaCatalog:
+		return ArtifactSchemaCatalogSpecJSONSchema()
+	default:
+		return nil, fmt.Errorf("%w: unsupported plan schema kind %q", core.ErrInvalidRunPlan, kind)
+	}
+}
+// PlanSchemaKinds returns the complete set of public RunPlan authoring schema
+// identifiers.
+func PlanSchemaKinds() []PlanSchemaKind {
+	return []PlanSchemaKind{
+		PlanSchemaKindRunPlan,
+		PlanSchemaKindPlanDelta,
+		PlanSchemaKindCapabilityCatalog,
+		PlanSchemaKindArtifactSchemaCatalog,
+	}
+}
+// RunPlanSpecJSONSchema returns a JSON Schema inferred from RunPlanSpec.
+func RunPlanSpecJSONSchema() ([]byte, error) {
+	return core.JSONSchemaFor[RunPlanSpec]()
+}
+// UnmarshalPlanEvent deserializes the public RunPlan event envelope.
+func UnmarshalPlanEvent(data []byte) (PlanEvent, error) {
+	var event PlanEvent
+	if err := json.Unmarshal(data, &event); err != nil {
+		return PlanEvent{}, fmt.Errorf("%w: decode plan event: %w", core.ErrInvalidPlanEvent, err)
+	}
+
+	if err := validatePlanEvent(&event); err != nil {
+		return PlanEvent{}, err
+	}
+
+	return event, nil
+}

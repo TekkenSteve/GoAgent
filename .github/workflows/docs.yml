@@ -1,0 +1,18 @@
+name: docs
+
+# The main CI workflow skips markdown-only changes; this one exists precisely
+# for them. The contributor docs make verifiable claims (paths exist, make
+# targets exist), and a gate that never runs on doc changes would let them
+# drift silently — the exact failure mode check-docs exists to prevent.
+on:
+  pull_request:
+  push:
+
+jobs:
+  check-docs:
+    name: runner / check-docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Contributor docs reference real paths and targets
+        run: "make check-docs"

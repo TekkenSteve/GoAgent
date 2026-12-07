@@ -1,0 +1,14 @@
+# github.com/TekkenSteve/GoAgent/agentos/platform — exported surface snapshot
+# Regenerate with `make api-surface`. Do not edit by hand.
+
+// Runtime is the AgentOS platform facade for applications that need both the
+// agent control plane and the durable process platform.
+type Runtime interface {
+	control.Runtime
+	control.PlanRuntime
+	process.Runtime
+	process.LedgerRuntime
+	process.GovernedActionRuntime
+	process.BatchRuntime
+	process.ProjectionRuntime
+}
