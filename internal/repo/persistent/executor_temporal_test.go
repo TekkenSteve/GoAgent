@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	"github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/stretchr/testify/require"

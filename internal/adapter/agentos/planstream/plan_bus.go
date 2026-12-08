@@ -8,7 +8,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 )
 

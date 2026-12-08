@@ -6,7 +6,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
 	mcp "github.com/TekkenSteve/GoAgent/internal/repo/mcp"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"

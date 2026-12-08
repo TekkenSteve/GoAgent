@@ -6,7 +6,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosplatform "github.com/TekkenSteve/GoAgent/agentos/platform"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/eventing"
+	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/go-playground/validator/v10"
 )

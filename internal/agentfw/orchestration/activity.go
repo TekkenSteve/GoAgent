@@ -12,8 +12,8 @@ import (
 
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
 	"github.com/TekkenSteve/GoAgent/internal/entity"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
-	"github.com/TekkenSteve/GoAgent/internal/repo/artifact"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	agentuc "github.com/TekkenSteve/GoAgent/internal/usecase/agent"
 	billinguc "github.com/TekkenSteve/GoAgent/internal/usecase/billing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"

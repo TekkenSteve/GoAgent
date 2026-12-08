@@ -162,10 +162,11 @@ func TestBackendAdaptersDoNotImportProcessLayer(t *testing.T) {
 
 	repoRoot := testRepoRoot(t)
 	for _, dir := range []string{
-		"internal/repo/agentos/httpbackend",
-		"internal/repo/agentos/grpcbackend",
-		"internal/repo/agentos/temporalexternal",
-		"internal/repo/agentos/streamadapter",
+		"internal/adapter/agentos/httpbackend",
+		"internal/adapter/agentos/grpcbackend",
+		"internal/adapter/agentos/dshbackend",
+		"internal/adapter/agentos/temporalexternal",
+		"internal/adapter/agentos/streamadapter",
 	} {
 		t.Run(dir, func(t *testing.T) {
 			t.Parallel()

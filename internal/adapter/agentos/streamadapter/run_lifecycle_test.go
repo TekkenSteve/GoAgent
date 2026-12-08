@@ -7,7 +7,7 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
 	"github.com/stretchr/testify/require"
 )
 

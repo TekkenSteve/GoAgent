@@ -7,8 +7,8 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
 )
 
 // TestSubscribeAgentOSReducesToMilestones locks the run-subscribe reduction: a

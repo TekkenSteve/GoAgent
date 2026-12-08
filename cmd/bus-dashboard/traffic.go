@@ -19,7 +19,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
 	"github.com/TekkenSteve/GoAgent/internal/entity"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
 )
 
 // terminalKind is the synthetic outcome a generated run ends with. It is the

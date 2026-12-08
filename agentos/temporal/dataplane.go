@@ -5,10 +5,10 @@ import (
 
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/centrifugo"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/centrifugo"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 )
 

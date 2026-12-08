@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/streamconformance"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/streamconformance"
 )
 
 func TestBusConformance(t *testing.T) {

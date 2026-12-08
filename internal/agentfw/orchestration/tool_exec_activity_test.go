@@ -9,7 +9,7 @@ import (
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
 	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/TekkenSteve/GoAgent/internal/repo"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agent"
 	"go.temporal.io/sdk/temporal"
 )

@@ -14,9 +14,9 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/grpcbackend"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/httpbackend"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/temporalexternal"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/grpcbackend"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/httpbackend"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/temporalexternal"
 	"github.com/TekkenSteve/GoAgent/internal/repo/memory"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 )
 
 // TaskQueues names the Temporal queues used by the default AgentOS Temporal implementation.

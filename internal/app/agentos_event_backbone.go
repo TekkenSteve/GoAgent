@@ -8,7 +8,7 @@ import (
 
 	"github.com/TekkenSteve/GoAgent/config"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/runprojection"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/runprojection"
 	"github.com/TekkenSteve/GoAgent/internal/repo/outbox"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"

@@ -1,7 +1,7 @@
 package temporal
 
 import (
-	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"go.temporal.io/sdk/client"
 )
 

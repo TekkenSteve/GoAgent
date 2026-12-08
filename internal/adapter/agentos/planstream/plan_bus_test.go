@@ -7,7 +7,7 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
 )
 
 // TestPlanEventStreamRoundTrip locks the bus publish→subscribe→decode path: a

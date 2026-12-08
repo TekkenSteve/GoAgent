@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TekkenSteve/GoAgent/internal/agentfw/agent"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	"github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/TekkenSteve/GoAgent/internal/agentfw/team"
 	"github.com/TekkenSteve/GoAgent/internal/entity"

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/repo/stream/streamconformance"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/streamconformance"
 	"github.com/stretchr/testify/require"
 )
 

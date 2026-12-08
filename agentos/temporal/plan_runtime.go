@@ -11,7 +11,7 @@ import (
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	artifactrepo "github.com/TekkenSteve/GoAgent/internal/repo/artifact"
+	artifactrepo "github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	"go.temporal.io/sdk/client"
