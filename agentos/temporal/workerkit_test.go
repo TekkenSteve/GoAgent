@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	agentosproc "github.com/TekkenSteve/GoAgent/agentos/process"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosprocess"
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"go.temporal.io/sdk/activity"
@@ -107,10 +106,6 @@ func TestWorkerKitRegistersPlanWorkflowAndActivities(t *testing.T) {
 			t.Fatalf("activity %q was not registered on plan activity; got %#v", name, workers.planActivity.activities)
 		}
 	}
-
-	if len(workers.nativeControl.workflows) != 0 || len(workers.nativeLLM.activities) != 0 || len(workers.nativeTool.activities) != 0 {
-		t.Fatalf("native workers should not receive registrations for a plan-only kit: %#v %#v %#v", workers.nativeControl, workers.nativeLLM, workers.nativeTool)
-	}
 }
 
 func TestPlanWorkerKitRegistersOnlyPlanWorkloads(t *testing.T) {
@@ -201,73 +196,6 @@ func TestAgentOSOwnedWorkflowRegistrationsHaveVersionPins(t *testing.T) {
 	}
 }
 
-func TestWorkerKitRegistersNativeWorkloadsOnDedicatedWorkers(t *testing.T) {
-	t.Parallel()
-
-	kit := &WorkerKit{
-		activities:        &orchestration.AgentActivities{},
-		planActivities:    newTestPlanActivities(t, &fakePlanRuntime{}),
-		processActivities: newTestProcessActivities(t),
-	}
-	workers := fakeWorkerSet()
-
-	if err := kit.Register(workers.workerSet()); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-
-	assertNativeControlRegistrations(t, workers.nativeControl)
-	assertNativeActivityRegistrations(t, workers.nativeLLM, workers.nativeTool)
-	assertStreamRegistrations(t, workers.stream)
-}
-
-func assertNativeControlRegistrations(t *testing.T, worker *fakeWorker) {
-	t.Helper()
-
-	for _, name := range []string{
-		orchestration.AgentWorkflowName,
-		orchestration.OrchestrationWorkflowName,
-	} {
-		if !worker.workflowRegistered(name) {
-			t.Fatalf("workflow %q was not registered on native control; got %#v", name, worker.workflows)
-		}
-	}
-
-	if !worker.activityRegistered(orchestration.PrepareActivityName) {
-		t.Fatalf("prepare activity was not registered on native control; got %#v", worker.activities)
-	}
-}
-
-func assertNativeActivityRegistrations(t *testing.T, llmWorker, toolWorker *fakeWorker) {
-	t.Helper()
-
-	if !llmWorker.activityRegistered(orchestration.LLMStepActivityName) {
-		t.Fatalf("llm activity was not registered on native llm worker; got %#v", llmWorker.activities)
-	}
-
-	if !toolWorker.activityRegistered(orchestration.ToolExecActivityName) {
-		t.Fatalf("tool activity was not registered on native tool worker; got %#v", toolWorker.activities)
-	}
-}
-
-func assertStreamRegistrations(t *testing.T, worker *fakeWorker) {
-	t.Helper()
-
-	if !worker.workflowRegistered(orchestration.StreamWorkflowName) {
-		t.Fatalf("stream workflow was not isolated on stream worker; got %#v", worker.workflows)
-	}
-
-	for _, name := range []string{
-		orchestration.InitStreamActivityName,
-		orchestration.LLMStreamActivityName,
-		orchestration.ToolExecStreamActivityName,
-		orchestration.FinishStreamActivityName,
-	} {
-		if !worker.activityRegistered(name) {
-			t.Fatalf("stream activity %q was not isolated on stream worker; got %#v", name, worker.activities)
-		}
-	}
-}
-
 func newTestProcessActivities(t *testing.T) *ProcessActivities {
 	t.Helper()
 
@@ -326,10 +254,6 @@ type fakeWorkers struct {
 	planActivity    *fakeWorker
 	processControl  *fakeWorker
 	processActivity *fakeWorker
-	nativeControl   *fakeWorker
-	nativeLLM       *fakeWorker
-	nativeTool      *fakeWorker
-	stream          *fakeWorker
 }
 
 func fakeWorkerSet() fakeWorkers {
@@ -338,10 +262,6 @@ func fakeWorkerSet() fakeWorkers {
 		planActivity:    &fakeWorker{},
 		processControl:  &fakeWorker{},
 		processActivity: &fakeWorker{},
-		nativeControl:   &fakeWorker{},
-		nativeLLM:       &fakeWorker{},
-		nativeTool:      &fakeWorker{},
-		stream:          &fakeWorker{},
 	}
 }
 
@@ -351,9 +271,5 @@ func (w fakeWorkers) workerSet() *WorkerSet {
 		PlanActivity:    w.planActivity,
 		ProcessControl:  w.processControl,
 		ProcessActivity: w.processActivity,
-		NativeControl:   w.nativeControl,
-		NativeLLM:       w.nativeLLM,
-		NativeTool:      w.nativeTool,
-		Stream:          w.stream,
 	}
 }

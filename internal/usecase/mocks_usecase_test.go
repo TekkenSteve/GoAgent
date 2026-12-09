@@ -55,44 +55,6 @@ func (mr *MockStreamEventWriterMockRecorder) WriteEvent(ctx, event any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteEvent", reflect.TypeOf((*MockStreamEventWriter)(nil).WriteEvent), ctx, event)
 }
 
-// MockToolDefProvider is a mock of ToolDefProvider interface.
-type MockToolDefProvider struct {
-	ctrl     *gomock.Controller
-	recorder *MockToolDefProviderMockRecorder
-	isgomock struct{}
-}
-
-// MockToolDefProviderMockRecorder is the mock recorder for MockToolDefProvider.
-type MockToolDefProviderMockRecorder struct {
-	mock *MockToolDefProvider
-}
-
-// NewMockToolDefProvider creates a new mock instance.
-func NewMockToolDefProvider(ctrl *gomock.Controller) *MockToolDefProvider {
-	mock := &MockToolDefProvider{ctrl: ctrl}
-	mock.recorder = &MockToolDefProviderMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockToolDefProvider) EXPECT() *MockToolDefProviderMockRecorder {
-	return m.recorder
-}
-
-// Definitions mocks base method.
-func (m *MockToolDefProvider) Definitions() []entity.ToolDef {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Definitions")
-	ret0, _ := ret[0].([]entity.ToolDef)
-	return ret0
-}
-
-// Definitions indicates an expected call of Definitions.
-func (mr *MockToolDefProviderMockRecorder) Definitions() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Definitions", reflect.TypeOf((*MockToolDefProvider)(nil).Definitions))
-}
-
 // MockTemplateManager is a mock of TemplateManager interface.
 type MockTemplateManager struct {
 	ctrl     *gomock.Controller

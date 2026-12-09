@@ -78,10 +78,6 @@ type Querier interface {
 	// plus RETURNING means no row comes back when the key already exists, and
 	// the caller then reads the stored status instead.
 	ClaimWorksetStatusUpdate(ctx context.Context, arg ClaimWorksetStatusUpdateParams) ([]byte, error)
-	// DeductCreditBalance decrements the balance under its own guard: the WHERE
-	// clause is the sufficiency check, so zero affected rows means the balance
-	// was too low. The version bump keeps optimistic locking honest for readers.
-	DeductCreditBalance(ctx context.Context, arg DeductCreditBalanceParams) (int64, error)
 	// DeleteAgent removes an agent and, by foreign key, its versions.
 	DeleteAgent(ctx context.Context, agentID string) error
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
@@ -134,12 +130,6 @@ type Querier interface {
 	// GetCapabilityByName loads the declaration registered for a backend and
 	// capability name.
 	GetCapabilityByName(ctx context.Context, arg GetCapabilityByNameParams) ([]byte, error)
-	// Prepaid credit accounts and their ledger. Money moves in whole
-	// transactions: the balance changes and the ledger row is written by the same
-	// repo call, with the amount's sign carrying the direction.
-	// GetCreditAccount reads an account's balance. Absence is not an error: an
-	// account with no row has a zero balance.
-	GetCreditAccount(ctx context.Context, accountID string) (GetCreditAccountRow, error)
 	// GetGovernedActionByID loads an action's spec and status documents by id.
 	GetGovernedActionByID(ctx context.Context, actionID string) (GetGovernedActionByIDRow, error)
 	// GetGovernedActionByIdempotencyKey resolves an action through its
@@ -247,9 +237,6 @@ type Querier interface {
 	// caller's replay case, resolved through the idempotency key against the
 	// stored record.
 	InsertAuditRecord(ctx context.Context, arg InsertAuditRecordParams) error
-	// InsertCreditLedger records one money movement; the caller passes the amount
-	// with its sign (negative for usage, positive for top-up).
-	InsertCreditLedger(ctx context.Context, arg InsertCreditLedgerParams) (CreditLedger, error)
 	// Governed actions: spec and status projections with idempotent status
 	// updates, the same shape as worksets (see queries/workset.sql).
 	// InsertGovernedAction persists a new action projection and returns the
@@ -282,9 +269,6 @@ type Querier interface {
 	// same event, so a replay conflict is success rather than an error. :execrows
 	// distinguishes a stored row from a replayed one.
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (int64, error)
-	// InsertUsageRecord persists one LLM usage record for audit and billing
-	// history.
-	InsertUsageRecord(ctx context.Context, arg InsertUsageRecordParams) error
 	// Workflow templates: named team specs an account can instantiate.
 	// InsertWorkflowTemplate creates a template and returns the stored row.
 	InsertWorkflowTemplate(ctx context.Context, arg InsertWorkflowTemplateParams) (WorkflowTemplate, error)
@@ -318,8 +302,6 @@ type Querier interface {
 	// compares against the COALESCEd empty string so absent stays absent; a NULL
 	// row_limit is LIMIT ALL.
 	ListAuditRecords(ctx context.Context, arg ListAuditRecordsParams) ([]ListAuditRecordsRow, error)
-	// ListCreditHistory pages an account's ledger newest-first.
-	ListCreditHistory(ctx context.Context, arg ListCreditHistoryParams) ([]CreditLedger, error)
 	// ListGovernedActions pages action statuses newest-first inside a tenant,
 	// with the same empty-string-means-absent filters as ListWorksets.
 	ListGovernedActions(ctx context.Context, arg ListGovernedActionsParams) ([][]byte, error)
@@ -440,8 +422,6 @@ type Querier interface {
 	// updates nothing and returns no row — ErrNoRows to the caller, which turns
 	// it into an invalid-plan error naming the conflict.
 	UpsertCapability(ctx context.Context, arg UpsertCapabilityParams) ([]byte, error)
-	// UpsertCreditAccount adds credits, creating the account on first top-up.
-	UpsertCreditAccount(ctx context.Context, arg UpsertCreditAccountParams) error
 	// UpsertPlan writes a full plan state snapshot. A NULL requested_at is the
 	// zero domain time; identity columns (plan_id, idempotency_key, created_at)
 	// are never rewritten by the conflict branch.

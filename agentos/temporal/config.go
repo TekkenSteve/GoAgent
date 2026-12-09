@@ -7,7 +7,6 @@ import (
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
-	mcp "github.com/TekkenSteve/GoAgent/internal/repo/mcp"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
@@ -192,7 +191,6 @@ type WorkerConfig struct {
 	RunBackendResolver BackendResolver
 	PostgresURL        string
 	PostgresPoolMax    int
-	LLMConfigPath      string
 	LogLevel           string
 	ArtifactStore      ArtifactStoreConfig
 
@@ -202,14 +200,6 @@ type WorkerConfig struct {
 	DSHBackends              []DSHBackendConfig
 	Capabilities             []agentos.Capability
 	ArtifactSchemas          []agentos.ArtifactSchema
-
-	RegisterEnvTools      bool
-	EnsureDefaultTemplate bool
-	// MCPTransportPolicy governs what an MCP server configuration may make
-	// this host do: which executables launch, which environment keys a
-	// subprocess receives, and which hosts a network transport may reach.
-	// Nil is fail-closed — nothing launches, nothing dials anywhere private.
-	MCPTransportPolicy *mcp.TransportPolicy
 
 	// StreamCentrifugo configures the Centrifugo data-plane bus the streaming
 	// activities mirror their AG-UI timeline onto — the default transport. Leave

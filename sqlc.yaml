@@ -8,7 +8,6 @@ sql:
     queries:
       - "internal/repo/persistent/queries/run_outbox.sql"
       - "internal/repo/persistent/queries/conversation_outbox.sql"
-      - "internal/repo/persistent/queries/billing.sql"
       - "internal/repo/persistent/queries/run_backend_index.sql"
       - "internal/repo/persistent/queries/capability_catalog.sql"
       - "internal/repo/persistent/queries/artifact_schema_catalog.sql"

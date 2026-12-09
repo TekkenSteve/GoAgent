@@ -9,9 +9,8 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
-	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	artifactrepo "github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
+	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	"go.temporal.io/sdk/client"
@@ -832,7 +831,7 @@ func executePlanWorkflow(
 	options := client.StartWorkflowOptions{
 		ID:                    planWorkflowID(spec.PlanID),
 		TaskQueue:             taskQueue,
-		TypedSearchAttributes: orchestration.SearchAttributesForRun(spec.PlanID, "running"),
+		TypedSearchAttributes: SearchAttributesForRun(spec.PlanID, "running"),
 	}
 
 	_, err := temporalClient.ExecuteWorkflow(ctx, &options, PlanWorkflowName, &planWorkflowInput{

@@ -19,7 +19,6 @@ type (
 		PG               PG
 		Redis            Redis
 		Auth             Auth
-		MCP              MCP
 		AgentOS          AgentOS
 		AgentFW          AgentFW
 		StreamCentrifugo StreamCentrifugo
@@ -51,9 +50,11 @@ type (
 		URL     string `env:"PG_URL,required"`
 	}
 
-	// Redis -.
+	// Redis configures the shared Redis instance for cross-process event
+	// deduplication. Leaving REDIS_URL empty degrades to an in-process
+	// dedupe store (single-node dev/quickstart default).
 	Redis struct {
-		URL string `env:"REDIS_URL,required"`
+		URL string `env:"REDIS_URL" envDefault:""`
 	}
 
 	// Auth -.
@@ -108,29 +109,6 @@ type (
 		PlanMetricsExporterImmediateOnWorkerRun bool   `env:"AGENTOS_PLAN_METRICS_EXPORTER_IMMEDIATE_ON_WORKER_RUN" envDefault:"true"`
 	}
 
-	// MCP -.
-	//
-	// The MCP transport policy is the boundary between request-shaped
-	// server configs and this host: nothing launches or dials unless the
-	// operator declared it here.
-	MCP struct {
-		// AllowedCommands lists the exact executables a stdio server
-		// config may launch. Empty runs nothing — that is the posture.
-		AllowedCommands []string `env:"MCP_ALLOWED_COMMANDS" envSeparator:","`
-		// InheritedEnvKeys lists host environment keys a subprocess
-		// receives. PATH and HOME by default; never widen it to a key
-		// that carries a secret.
-		InheritedEnvKeys []string `env:"MCP_INHERITED_ENV" envSeparator:"," envDefault:"PATH,HOME"`
-		// ConfigEnvKeys lists environment keys a server config may set
-		// itself. None by default; a config can never override an
-		// inherited key such as PATH.
-		ConfigEnvKeys []string `env:"MCP_CONFIG_ENV" envSeparator:","`
-		// AllowedHTTPHosts lists hosts a network transport may reach
-		// regardless of address class — for MCP servers on the internal
-		// network. Everything else must resolve publicly.
-		AllowedHTTPHosts []string `env:"MCP_ALLOWED_HTTP_HOSTS" envSeparator:","`
-	}
-
 	// AgentFW -.
 	AgentFW struct {
 		Enabled bool `env:"AGENTFW_ENABLED" envDefault:"false"`
@@ -161,6 +139,12 @@ type (
 		// so a deployment without a fact log stays supported.
 		NatsURL           string `env:"AGENTFW_NATS_URL" envDefault:""`
 		NatsSubjectPrefix string `env:"AGENTFW_NATS_SUBJECT_PREFIX" envDefault:"agentos"`
+		// NatsMaxPayload is the broker's own max payload size in bytes. Facts
+		// larger than it are claim-checked: the body is stored in the blob
+		// store and the fact carries the reference. Zero (the default)
+		// disables externalization — an oversized fact then fails its publish
+		// — so set this to the value the broker actually enforces.
+		NatsMaxPayload int64 `env:"AGENTFW_NATS_MAX_PAYLOAD" envDefault:"0"`
 		// NatsShards is how many shards each domain is split into. It decides
 		// which consumer owns an entity's records, so changing it while
 		// writers run moves entities and breaks their ordering.
@@ -221,9 +205,6 @@ type (
 		ContinueAsNewStateSizeThreshold int   `env:"AGENTFW_CONTINUE_AS_NEW_STATE_SIZE_THRESHOLD_BYTES" envDefault:"524288"`
 		ContinueAsNewWallClockSeconds   int   `env:"AGENTFW_CONTINUE_AS_NEW_WALL_CLOCK_THRESHOLD_SECONDS" envDefault:"3000"`
 		ContinueAsNewMaxContinuations   int32 `env:"AGENTFW_CONTINUE_AS_NEW_MAX_CONTINUATIONS" envDefault:"1000"`
-
-		// LLM configuration — providers and scenarios in YAML (AGENTFW_LLM_CONFIG_PATH).
-		LLMConfigPath string `env:"AGENTFW_LLM_CONFIG_PATH" envDefault:""`
 	}
 
 	// StreamCentrifugo configures the external Centrifugo data-plane bus. When

@@ -1,10 +1,27 @@
 package temporal
 
 import (
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
+
+const (
+	// SearchAttrRunID is the Temporal keyword search attribute carrying the
+	// stable AgentOS run/plan/process identifier.
+	SearchAttrRunID = "goagent.run_id"
+	// SearchAttrLifecycleState is the Temporal keyword search attribute
+	// reflecting the current durable lifecycle state.
+	SearchAttrLifecycleState = "goagent.lifecycle_state"
+)
+
+// SearchAttributesForRun constructs the initial typed visibility attributes
+// attached when starting a durable plan or process workflow.
+func SearchAttributesForRun(runID, lifecycleState string) temporal.SearchAttributes {
+	return temporal.NewSearchAttributes(
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrRunID).ValueSet(runID),
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrLifecycleState).ValueSet(lifecycleState),
+	)
+}
 
 // lifecycleSearchAttributeSync keeps a workflow's visible lifecycle in sync with
 // its durable state, deduplicating consecutive transitions so per-iteration
@@ -33,9 +50,7 @@ func (s *lifecycleSearchAttributeSync) sync(ctx workflow.Context, lifecycle stri
 }
 
 // syncLifecycleSearchAttributes upserts the visibility attributes that keep a
-// durable plan/process observable by lifecycle state. Plans and processes reuse
-// the same registered keys as agent runs (goagent.run_id, goagent.lifecycle_state)
-// so one visibility query spans both execution families:
+// durable plan/process observable by lifecycle state:
 //
 //	temporal workflow list -q "goagent.run_id='plan-<id>' AND goagent.lifecycle_state='blocked'"
 //
@@ -50,8 +65,8 @@ func syncLifecycleSearchAttributes(ctx workflow.Context, enabled workflow.Versio
 	}
 
 	if err := workflow.UpsertTypedSearchAttributes(ctx,
-		temporal.NewSearchAttributeKeyKeyword(orchestration.SearchAttrRunID).ValueSet(runID),
-		temporal.NewSearchAttributeKeyKeyword(orchestration.SearchAttrLifecycleState).ValueSet(lifecycleState),
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrRunID).ValueSet(runID),
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrLifecycleState).ValueSet(lifecycleState),
 	); err != nil {
 		workflow.GetLogger(ctx).Warn("failed to upsert lifecycle search attributes", "error", err)
 	}

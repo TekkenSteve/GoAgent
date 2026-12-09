@@ -15,6 +15,7 @@ import (
 const (
 	Plan1    = "plan-1"
 	Node1    = "node-1"
+	Run1     = "run-1"
 	Expanded = "expanded"
 )
 

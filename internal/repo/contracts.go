@@ -1,6 +1,4 @@
-// Package repo defines output port interfaces and provides infrastructure adapters
-// that implement them. Output ports are called by use cases and implemented by
-// repo sub-packages (persistent, webapi, etc.).
+// Package repo defines output port interfaces for persistence adapters.
 package repo
 
 import (
@@ -21,22 +19,6 @@ type (
 		GetVersion(ctx context.Context, versionID string) (entity.AgentVersionRecord, bool, error)
 		ListVersions(ctx context.Context, agentID string) ([]entity.AgentVersionRecord, error)
 	}
-	// LLMProvider performs LLM inference.
-	LLMProvider interface {
-		Chat(ctx context.Context, req *entity.LLMRequest) (entity.LLMResponse, error)
-	}
-	// LLMStreamProvider optionally streams chat responses token by token.
-	LLMStreamProvider interface {
-		ChatStream(ctx context.Context, req *entity.LLMRequest) (<-chan entity.LLMStreamChunk, error)
-	}
-	// ToolExecutor executes a single tool call.
-	ToolExecutor interface {
-		Execute(ctx context.Context, req *entity.ToolRequest) (entity.ToolResult, error)
-	}
-	// ContextCompressor reduces message token count when approaching context limits.
-	ContextCompressor interface {
-		Compress(ctx context.Context, messages []entity.Message, config entity.LLMConfig) ([]entity.Message, bool, error)
-	}
 	// WorkflowTemplateRepo persists workflow template definitions.
 	WorkflowTemplateRepo interface {
 		Create(ctx context.Context, req *entity.CreateWorkflowTemplateRequest) (entity.WorkflowTemplate, error)
@@ -47,20 +29,5 @@ type (
 		Update(ctx context.Context, accountID, templateID string, req entity.UpdateWorkflowTemplateRequest) (entity.WorkflowTemplate, error)
 		Delete(ctx context.Context, accountID, templateID string) error
 		ListByAccount(ctx context.Context, accountID string) ([]entity.WorkflowTemplate, error)
-	}
-	// CreditManager manages account credit balances and transactions.
-	CreditManager interface {
-		GetBalance(ctx context.Context, accountID string) (entity.CreditAccount, error)
-		Deduct(ctx context.Context, accountID string, amount entity.Money, description string) (entity.CreditTransaction, error)
-		AddCredits(ctx context.Context, accountID string, amount entity.Money, description string) (entity.CreditTransaction, error)
-		GetHistory(ctx context.Context, accountID string, limit, offset int) ([]entity.CreditTransaction, error)
-	}
-	// CostCalculator calculates the monetary cost of LLM usage from model and token counts.
-	CostCalculator interface {
-		Calculate(ctx context.Context, modelID string, usage entity.Usage) (entity.Money, error)
-	}
-	// UsageRecordRepo persists usage records for audit and billing history.
-	UsageRecordRepo interface {
-		CreateUsageRecord(ctx context.Context, record *entity.UsageRecord) error
 	}
 )

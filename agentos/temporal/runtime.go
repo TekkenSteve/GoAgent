@@ -2,21 +2,13 @@ package temporal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
-	"github.com/TekkenSteve/GoAgent/internal/entity"
-	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/dshbackend"
-	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/grpcbackend"
-	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/httpbackend"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
-	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/temporalexternal"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
 	"go.temporal.io/sdk/client"
@@ -56,11 +48,10 @@ var (
 	// ErrRuntimePostgresURLRequired reports a missing Postgres URL in the runtime config.
 	ErrRuntimePostgresURLRequired = errors.New("agentos temporal runtime: postgres url is required")
 
-	errRuntimeConfigRequired            = errors.New("agentos temporal runtime: config is required")
-	errRuntimeNilTemporalClient         = errors.New("agentos temporal runtime: nil temporal client")
-	errRuntimeNotConfigured             = errors.New("agentos temporal runtime: runtime is not configured")
-	errRuntimeRunBackendIndexRequired   = errors.New("agentos temporal runtime: run backend index is required")
-	errRuntimeNativeBackendNoSubscriber = errors.New("agentos temporal native backend: stream subscriber is not configured")
+	errRuntimeConfigRequired          = errors.New("agentos temporal runtime: config is required")
+	errRuntimeNilTemporalClient       = errors.New("agentos temporal runtime: nil temporal client")
+	errRuntimeNotConfigured           = errors.New("agentos temporal runtime: runtime is not configured")
+	errRuntimeRunBackendIndexRequired = errors.New("agentos temporal runtime: run backend index is required")
 )
 
 func runtimeRunBackendIndexFromPostgres(cfg *RuntimeConfig) (backend RunBackendIndex, cleanup func() error, err error) {
@@ -108,17 +99,14 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 
 	subscriber := cfg.Subscriber
 
-	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, buildRuntimeOptions(options))
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
-	executor, err := temporalrepo.NewExecutorTemporal(c, &fwTemporal)
-	if err != nil {
-		return nil, errors.Join(err, r.Close())
-	}
-
-	if err := r.configureRouter(c, cfg, runtimeOpts, executor, subscriber); err != nil {
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
@@ -148,17 +136,14 @@ func NewRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c client.Client
 
 	subscriber := cfg.Subscriber
 
-	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, buildRuntimeOptions(options))
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
-	executor, err := temporalrepo.NewExecutorTemporal(c, &fwTemporal)
-	if err != nil {
-		return nil, errors.Join(err, r.Close())
-	}
-
-	if err := r.configureRouter(c, cfg, runtimeOpts, executor, subscriber); err != nil {
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
@@ -213,7 +198,7 @@ func (r *runtime) Subscribe(ctx context.Context, scope agentoscore.StreamScope) 
 	return r.router.Subscribe(ctx, scope)
 }
 
-func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConfig, opts runtimeOptions, executor *temporalrepo.ExecutorTemporal, subscriber agentosstream.Subscriber) error {
+func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConfig, opts *runtimeOptions, subscriber agentosstream.Subscriber) error {
 	registry := agentosruntime.NewRegistry()
 	rawRegistry := agentosruntime.NewRegistry()
 	r.backends = registry
@@ -232,27 +217,18 @@ func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConf
 		lifecycle = lifecycle.WithFacts(cfg.Facts)
 	}
 
-	native := newTemporalNativeBackend(executor, agentosSubscriber, lifecycle)
-	if err := (supervisedRegistrar{raw: rawRegistry, supervised: registry}).registerPlain(agentos.BackendRef{
-		Kind: agentos.BackendKindNative,
-		Name: agentos.BackendNameGoAgentNative,
-	}, native); err != nil {
-		return err
-	}
-
-	closers, err := registerExternalBackends(backends, temporalClient, agentosSubscriber, lifecycle, cfg)
+	closers, err := registerAllBackends(&backendProviderDeps{
+		temporalClient: temporalClient,
+		subscriber:     agentosSubscriber,
+		lifecycle:      lifecycle,
+		cfg:            cfg,
+		backends:       backends,
+	}, defaultBackendProviders())
 	if err != nil {
 		return err
 	}
 
 	r.closers = append(r.closers, closers...)
-
-	dshClosers, err := registerDSHBackends(backends, agentosSubscriber, cfg)
-	if err != nil {
-		return err
-	}
-
-	r.closers = append(r.closers, dshClosers...)
 
 	if opts.runBackendIndex == nil {
 		return errRuntimeRunBackendIndexRequired
@@ -309,74 +285,27 @@ func (r supervisedRegistrar) register(ref agentos.BackendRef, backend agentosrun
 	return r.supervised.Register(ref, wrapped)
 }
 
-func registerExternalBackends(backends supervisedRegistrar, temporalClient client.Client, agentosSubscriber *agentOSSubscriber, lifecycle agentosruntime.LifecyclePublisher, cfg *RuntimeConfig) ([]func() error, error) {
-	var closers []func() error
-
-	for i := range cfg.TemporalExternalBackends {
-		internalConfig := temporalExternalConfig(&cfg.TemporalExternalBackends[i])
-
-		external, err := temporalexternal.NewBackend(temporalexternal.NewTemporalClient(temporalClient), agentosSubscriber, lifecycle, &internalConfig)
+func (r *runtime) runtimeOptionsWithDefaultRunBackendIndex(cfg *RuntimeConfig, opts *runtimeOptions) (*runtimeOptions, error) {
+	if opts.runBackendIndex == nil {
+		index, closeFn, err := opts.runBackendIndexFactory(cfg)
 		if err != nil {
 			return nil, err
 		}
 
-		if err := backends.registerPlain(internalConfig.Ref(), external); err != nil {
-			return nil, err
+		if index != nil {
+			opts.runBackendIndex = index
+
+			r.addCloser(closeFn)
 		}
-	}
-
-	for i := range cfg.HTTPBackends {
-		internalConfig := httpBackendConfig(&cfg.HTTPBackends[i])
-
-		httpBackend, err := httpbackend.NewBackend(nil, agentosSubscriber, lifecycle, internalConfig)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := backends.register(internalConfig.Ref(), httpBackend); err != nil {
-			return nil, err
-		}
-	}
-
-	for i := range cfg.GRPCBackends {
-		internalConfig := grpcBackendConfig(&cfg.GRPCBackends[i])
-
-		grpcBackend, err := grpcbackend.NewBackend(agentosSubscriber, lifecycle, &internalConfig)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := backends.register(internalConfig.Ref(), grpcBackend); err != nil {
-			return nil, errors.Join(err, grpcBackend.Close())
-		}
-
-		closers = append(closers, grpcBackend.Close)
-	}
-
-	return closers, nil
-}
-
-func (r *runtime) runtimeOptionsWithDefaultRunBackendIndex(cfg *RuntimeConfig, opts runtimeOptions) (runtimeOptions, error) {
-	if opts.runBackendIndex != nil {
-		return opts, nil
-	}
-
-	index, closeFn, err := opts.runBackendIndexFactory(cfg)
-	if err != nil {
-		return runtimeOptions{}, err
-	}
-
-	if index == nil {
-		return opts, nil
-	}
-
-	opts.runBackendIndex = index
-
-	if closeFn != nil {
-		r.closers = append(r.closers, closeFn)
 	}
 
 	return opts, nil
+}
+
+func (r *runtime) addCloser(closeFn func() error) {
+	if closeFn != nil {
+		r.closers = append(r.closers, closeFn)
+	}
 }
 
 func buildRuntimeOptions(options []RuntimeOption) runtimeOptions {
@@ -393,81 +322,6 @@ func buildRuntimeOptions(options []RuntimeOption) runtimeOptions {
 	return opts
 }
 
-// registerDSHBackends wires configured DeepSeek Harness SDK backends into the
-// registry. Unlike the external pollers, each dsh backend publishes its run
-// stream directly onto the data-plane bus (Publisher/Facts), so its
-// registration closes the shared SDK subprocess on runtime shutdown.
-func registerDSHBackends(backends supervisedRegistrar, agentosSubscriber *agentOSSubscriber, cfg *RuntimeConfig) ([]func() error, error) {
-	var closers []func() error
-
-	for i := range cfg.DSHBackends {
-		internalConfig := dshBackendConfig(&cfg.DSHBackends[i])
-
-		dshBackend, err := dshbackend.NewBackend(agentosSubscriber, cfg.Publisher, cfg.Facts, cfg.Logger, &internalConfig)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := backends.register(internalConfig.Ref(), dshBackend); err != nil {
-			return nil, errors.Join(err, dshBackend.Close())
-		}
-
-		closers = append(closers, dshBackend.Close)
-	}
-
-	return closers, nil
-}
-
-func dshBackendConfig(cfg *DSHBackendConfig) dshbackend.Config {
-	return dshbackend.Config{
-		Name:       cfg.Name,
-		Command:    cfg.Command,
-		Profile:    cfg.Profile,
-		Args:       cfg.Args,
-		Env:        cfg.Env,
-		WorkingDir: cfg.WorkingDir,
-	}
-}
-
-func httpBackendConfig(cfg *HTTPBackendConfig) httpbackend.Config {
-	return httpbackend.Config{
-		Name:     cfg.Name,
-		Endpoint: cfg.Endpoint,
-		Headers:  cfg.Headers,
-	}
-}
-
-func grpcBackendConfig(cfg *GRPCBackendConfig) grpcbackend.Config {
-	return grpcbackend.Config{
-		Name:      cfg.Name,
-		Target:    cfg.Target,
-		Authority: cfg.Authority,
-		Insecure:  cfg.Insecure,
-		Service:   cfg.Service,
-		Methods: grpcbackend.MethodNames{
-			Start:   cfg.Methods.Start,
-			Signal:  cfg.Methods.Signal,
-			Control: cfg.Methods.Control,
-			Status:  cfg.Methods.Status,
-		},
-	}
-}
-
-func temporalExternalConfig(cfg *ExternalBackendConfig) temporalexternal.Config {
-	return temporalexternal.Config{
-		Name:         cfg.Name,
-		TaskQueue:    cfg.TaskQueue,
-		WorkflowType: cfg.WorkflowType,
-		QueryType:    cfg.QueryType,
-		Signals: temporalexternal.SignalNames{
-			Pause:    cfg.Signals.Pause,
-			Resume:   cfg.Signals.Resume,
-			Cancel:   cfg.Signals.Cancel,
-			Defaults: cfg.Signals.Defaults,
-		},
-	}
-}
-
 func (r *runtime) Close() error {
 	var errs []error
 
@@ -480,269 +334,4 @@ func (r *runtime) Close() error {
 	}
 
 	return errors.Join(errs...)
-}
-
-type temporalNativeBackend struct {
-	executor   nativeExecutor
-	subscriber agentosruntime.EventSubscriber
-	lifecycle  agentosruntime.LifecyclePublisher
-}
-
-type nativeExecutor interface {
-	StartExecution(ctx context.Context, req *entity.ExecuteRequest) (entity.RunStatus, error)
-	GetStatus(ctx context.Context, runID string) (entity.RunStatus, error)
-	Pause(ctx context.Context, runID string) error
-	Resume(ctx context.Context, runID string) error
-	Cancel(ctx context.Context, runID string) error
-	SignalUserMessage(ctx context.Context, runID string, message *orchestration.UserMessageSignal) error
-	// The step-queue mode is driven by these two: a queue that can be changed
-	// while it runs, and a step that waits for an outside event. Without them
-	// the mode the control plane can start would be one it cannot talk to.
-	SignalStepModify(ctx context.Context, runID string, mutation *entity.StepMutation) error
-	SignalExternalEvent(ctx context.Context, runID string, event map[string]any) error
-}
-
-func newTemporalNativeBackend(
-	executor nativeExecutor,
-	subscriber agentosruntime.EventSubscriber,
-	lifecycle agentosruntime.LifecyclePublisher,
-) *temporalNativeBackend {
-	return &temporalNativeBackend{
-		executor:   executor,
-		subscriber: subscriber,
-		lifecycle:  lifecycle,
-	}
-}
-
-func (b *temporalNativeBackend) Start(ctx context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
-	req, err := executionRequestFromRunSpec(spec)
-	if err != nil {
-		return agentos.RunStatus{}, err
-	}
-
-	status, err := b.executor.StartExecution(ctx, req)
-	if err != nil {
-		return agentos.RunStatus{}, err
-	}
-
-	runStatus := runStatusFromEntity(&status)
-
-	// RUN_STARTED is a fact like on every other backend: a persist failure
-	// fails the start so the platform retries it — SignalWithStart is
-	// idempotent on the workflow id, so the retry is safe.
-	if b.lifecycle != nil {
-		if err := b.lifecycle.PublishStarted(ctx, spec, &runStatus); err != nil {
-			return agentos.RunStatus{}, err
-		}
-	}
-
-	return runStatus, nil
-}
-
-func (b *temporalNativeBackend) Signal(ctx context.Context, runID string, signal *agentoscore.Signal) error {
-	if signal.Type == "" {
-		return fmt.Errorf("%w: type is required", agentoscore.ErrInvalidSignal)
-	}
-
-	if operation, isControl := nativeControlOperation(signal.Type); isControl {
-		control := controlRequestFromSignal(operation, signal)
-
-		return b.Control(ctx, runID, &control)
-	}
-
-	switch signal.Type {
-	case agentoscore.SignalControlPause, agentoscore.SignalControlResume, agentoscore.SignalControlCancel:
-		// Handled above, by the control operation the signal carries.
-		return nil
-	case agentoscore.SignalUserMessage:
-		message, err := userMessageSignalToNative(signal)
-		if err != nil {
-			return err
-		}
-
-		return b.executor.SignalUserMessage(ctx, runID, &message)
-	case agentoscore.SignalStepModify:
-		mutation, err := stepMutationFromSignal(signal)
-		if err != nil {
-			return err
-		}
-
-		return b.executor.SignalStepModify(ctx, runID, mutation)
-	case agentoscore.SignalExternalEvent:
-		return b.executor.SignalExternalEvent(ctx, runID, signal.Payload)
-	case agentoscore.SignalPlanNodeRetry, agentoscore.SignalPlanApprove, agentoscore.SignalPlanReject,
-		agentoscore.SignalUserApproval, agentoscore.SignalUserReject, agentoscore.SignalToolResult,
-		agentoscore.SignalHumanFeedback, agentoscore.SignalConfigPatch, agentoscore.SignalMemoryPatch:
-		return fmt.Errorf("%w: unsupported by temporal native backend: %s", agentoscore.ErrInvalidSignal, signal.Type)
-	}
-
-	return fmt.Errorf("%w: unsupported by temporal native backend: %s", agentoscore.ErrInvalidSignal, signal.Type)
-}
-
-// nativeControlOperation maps a control-plane signal to the control operation
-// it carries, and reports whether it carries one at all.
-// nativeControlOperation maps a control-plane signal to the control operation
-// it carries, and reports whether it carries one at all.
-func nativeControlOperation(signalType agentoscore.SignalType) (agentoscore.ControlOperation, bool) {
-	switch signalType {
-	case agentoscore.SignalControlPause:
-		return agentoscore.ControlPause, true
-	case agentoscore.SignalControlResume:
-		return agentoscore.ControlResume, true
-	case agentoscore.SignalControlCancel:
-		return agentoscore.ControlCancel, true
-	case agentoscore.SignalPlanNodeRetry, agentoscore.SignalPlanApprove, agentoscore.SignalPlanReject,
-		agentoscore.SignalUserMessage, agentoscore.SignalUserApproval, agentoscore.SignalUserReject,
-		agentoscore.SignalToolResult, agentoscore.SignalHumanFeedback, agentoscore.SignalConfigPatch,
-		agentoscore.SignalStepModify, agentoscore.SignalExternalEvent, agentoscore.SignalMemoryPatch:
-		return "", false
-	}
-
-	return "", false
-}
-
-func (b *temporalNativeBackend) Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) error {
-	if err := agentoscore.ValidateControlRequest(control); err != nil {
-		return err
-	}
-
-	internalOp, err := controlOperationToEntity(control.Operation)
-	if err != nil {
-		return err
-	}
-
-	switch internalOp {
-	case entity.ControlPause:
-		return b.executor.Pause(ctx, runID)
-	case entity.ControlResume:
-		return b.executor.Resume(ctx, runID)
-	case entity.ControlCancel:
-		return b.executor.Cancel(ctx, runID)
-	default:
-		return fmt.Errorf("%w: %s", agentoscore.ErrInvalidControlOperation, control.Operation)
-	}
-}
-
-func (b *temporalNativeBackend) Status(ctx context.Context, runID string) (agentos.RunStatus, error) {
-	status, err := b.executor.GetStatus(ctx, runID)
-	if err != nil {
-		return agentos.RunStatus{}, err
-	}
-
-	runStatus := runStatusFromEntity(&status)
-
-	// Terminal milestones ride the status poll, exactly like the external
-	// backends: the lifecycle latch makes them at-most-once, and a persist
-	// failure fails the poll so the next one retries the milestone.
-	if b.lifecycle != nil {
-		if err := b.lifecycle.PublishStatus(ctx, runID, &runStatus); err != nil {
-			return agentos.RunStatus{}, err
-		}
-	}
-
-	return runStatus, nil
-}
-
-func (b *temporalNativeBackend) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
-	if b.subscriber == nil {
-		return nil, errRuntimeNativeBackendNoSubscriber
-	}
-
-	return b.subscriber.SubscribeAgentOS(ctx, scope)
-}
-
-func (b *temporalNativeBackend) Capabilities() agentosruntime.BackendCapabilities {
-	return agentosruntime.BackendCapabilities{
-		SupportsSignal:            true,
-		SupportsSignalUserMessage: true,
-		SupportsPause:             true,
-		SupportsResume:            true,
-		SupportsCancel:            true,
-		SupportsStreaming:         true,
-	}
-}
-
-func controlRequestFromSignal(operation agentoscore.ControlOperation, signal *agentoscore.Signal) agentoscore.ControlRequest {
-	return agentoscore.ControlRequest{
-		Operation:      operation,
-		IdempotencyKey: signal.IdempotencyKey,
-		RequestedAt:    signal.SentAt,
-	}
-}
-
-// stepMutationFromSignal reads a queue mutation from a control-plane signal.
-//
-// The mutation travels as a payload, so it is decoded through the same
-// encoder-decoder every other request body goes through: a signal that does not
-// name a mutation is refused rather than applied as a no-op.
-func stepMutationFromSignal(signal *agentoscore.Signal) (*entity.StepMutation, error) {
-	encoded, err := json.Marshal(signal.Payload)
-	if err != nil {
-		return nil, fmt.Errorf("%w: step mutation cannot be read: %w", agentoscore.ErrInvalidSignal, err)
-	}
-
-	var mutation entity.StepMutation
-	if err := json.Unmarshal(encoded, &mutation); err != nil {
-		return nil, fmt.Errorf("%w: step mutation cannot be read: %w", agentoscore.ErrInvalidSignal, err)
-	}
-
-	if mutation.IsEmpty() {
-		return nil, fmt.Errorf("%w: step mutation must change something", agentoscore.ErrInvalidSignal)
-	}
-
-	return &mutation, nil
-}
-
-func userMessageSignalToNative(signal *agentoscore.Signal) (orchestration.UserMessageSignal, error) {
-	content, ok := signal.Payload["content"].(string)
-	if !ok || content == "" {
-		return orchestration.UserMessageSignal{}, fmt.Errorf("%w: payload.content is required", agentoscore.ErrInvalidSignal)
-	}
-
-	sentAt := signal.SentAt
-	if sentAt.IsZero() {
-		sentAt = time.Now().UTC()
-	}
-
-	messageID, ok := signal.Payload["message_id"].(string)
-	if !ok {
-		messageID = ""
-	}
-
-	return orchestration.UserMessageSignal{
-		MessageID:      messageID,
-		IdempotencyKey: signal.IdempotencyKey,
-		Content:        content,
-		Attachments:    payloadMapSlice(signal.Payload, "attachments"),
-		Context:        payloadMap(signal.Payload, "context"),
-		ReceivedAtUnix: sentAt.Unix(),
-	}, nil
-}
-
-func payloadMap(payload map[string]any, key string) map[string]any {
-	value, ok := payload[key].(map[string]any)
-	if !ok {
-		return nil
-	}
-
-	return value
-}
-
-func payloadMapSlice(payload map[string]any, key string) []map[string]any {
-	rawItems, ok := payload[key].([]any)
-	if !ok {
-		return nil
-	}
-
-	items := make([]map[string]any, 0, len(rawItems))
-	for _, rawItem := range rawItems {
-		item, ok := rawItem.(map[string]any)
-		if !ok {
-			return nil
-		}
-
-		items = append(items, item)
-	}
-
-	return items
 }

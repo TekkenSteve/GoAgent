@@ -15,12 +15,6 @@ type (
 	StreamEventWriter interface {
 		WriteEvent(ctx context.Context, event entity.StreamEvent) error
 	}
-	// ToolDefProvider supplies LLM function calling definitions for available tools.
-	// The agent usecase calls this to auto-populate tool definitions when none are
-	// explicitly provided in the request.
-	ToolDefProvider interface {
-		Definitions() []entity.ToolDef
-	}
 	// TemplateManager manages workflow template CRUD and YAML import.
 	TemplateManager interface {
 		Create(ctx context.Context, req *entity.CreateWorkflowTemplateRequest) (entity.WorkflowTemplate, error)

@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/TekkenSteve/GoAgent/internal/pkg/redis"
@@ -33,4 +34,45 @@ func (s *EventDedupeStore) ClaimEvent(ctx context.Context, runID, eventID string
 	}
 
 	return claimed, nil
+}
+
+// MemoryEventDedupeStore stores event idempotency keys in memory for
+// single-process deployments without Redis.
+type MemoryEventDedupeStore struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	now     func() time.Time
+	entries map[string]time.Time
+}
+
+// NewMemoryEventDedupeStore creates an in-process event dedupe store with DefaultEventStoreTTL.
+func NewMemoryEventDedupeStore() *MemoryEventDedupeStore {
+	return &MemoryEventDedupeStore{
+		ttl:     DefaultEventStoreTTL,
+		now:     time.Now,
+		entries: make(map[string]time.Time),
+	}
+}
+
+// ClaimEvent returns true when the event ID has not been seen for the run within the TTL.
+func (s *MemoryEventDedupeStore) ClaimEvent(_ context.Context, runID, eventID string) (bool, error) {
+	key := fmt.Sprintf("agent:event_dedupe:%s:%s", runID, eventID)
+	now := s.now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for k, exp := range s.entries {
+		if !now.Before(exp) {
+			delete(s.entries, k)
+		}
+	}
+
+	if exp, ok := s.entries[key]; ok && now.Before(exp) {
+		return false, nil
+	}
+
+	s.entries[key] = now.Add(s.ttl)
+
+	return true, nil
 }

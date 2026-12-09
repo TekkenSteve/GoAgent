@@ -38,7 +38,7 @@ func TestRuntimeOptionsWithDefaultRunBackendIndexUsesPostgresConfig(t *testing.T
 
 	opts, err := rt.runtimeOptionsWithDefaultRunBackendIndex(
 		&RuntimeConfig{PostgresURL: "postgres://agentos", TemporalTaskQueues: DefaultTaskQueues()},
-		runtimeOptions{runBackendIndexFactory: func(cfg *RuntimeConfig) (RunBackendIndex, func() error, error) {
+		&runtimeOptions{runBackendIndexFactory: func(cfg *RuntimeConfig) (RunBackendIndex, func() error, error) {
 			called = true
 
 			if cfg.PostgresURL != "postgres://agentos" {
@@ -85,7 +85,7 @@ func TestRuntimeOptionsWithDefaultRunBackendIndexKeepsExplicitIndex(t *testing.T
 
 	opts, err := rt.runtimeOptionsWithDefaultRunBackendIndex(
 		&RuntimeConfig{PostgresURL: "postgres://agentos", TemporalTaskQueues: DefaultTaskQueues()},
-		runtimeOptions{
+		&runtimeOptions{
 			runBackendIndex: wantIndex,
 			runBackendIndexFactory: func(*RuntimeConfig) (RunBackendIndex, func() error, error) {
 				t.Fatal("factory was called despite explicit run backend index")
@@ -115,7 +115,7 @@ func TestRuntimeOptionsWithDefaultRunBackendIndexPropagatesFactoryError(t *testi
 
 	_, err := rt.runtimeOptionsWithDefaultRunBackendIndex(
 		&RuntimeConfig{PostgresURL: "postgres://agentos", TemporalTaskQueues: DefaultTaskQueues()},
-		runtimeOptions{runBackendIndexFactory: func(*RuntimeConfig) (RunBackendIndex, func() error, error) {
+		&runtimeOptions{runBackendIndexFactory: func(*RuntimeConfig) (RunBackendIndex, func() error, error) {
 			return nil, nil, wantErr
 		}},
 	)
@@ -135,7 +135,7 @@ func TestRuntimeOptionsWithDefaultRunBackendIndexRequiresPostgresURL(t *testing.
 
 	_, err := rt.runtimeOptionsWithDefaultRunBackendIndex(
 		&RuntimeConfig{TemporalTaskQueues: DefaultTaskQueues()},
-		runtimeOptions{runBackendIndexFactory: runtimeRunBackendIndexFromPostgres},
+		&runtimeOptions{runBackendIndexFactory: runtimeRunBackendIndexFromPostgres},
 	)
 	if !errors.Is(err, ErrRuntimePostgresURLRequired) {
 		t.Fatalf("error = %v, want %v", err, ErrRuntimePostgresURLRequired)
