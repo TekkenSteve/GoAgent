@@ -3,55 +3,33 @@ package agentos_test
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 )
 
-// The library's stated minimum schema version is a promise about this
-// repository's migrations, and a promise nothing enforces drifts. This test
-// reads the migrations directory, so adding a migration without raising the
-// constant fails here instead of in a host's production database.
+// Every module's stated minimum schema version must match the newest .up.sql in
+// its own migrations/<module>/ directory, so adding a migration without raising
+// the module's required version fails here rather than in production.
 func TestMinSchemaVersionMatchesNewestMigration(t *testing.T) {
 	t.Parallel()
 
-	entries, err := os.ReadDir(filepath.Join("..", "migrations"))
-	require.NoError(t, err)
+	versions := agentos.ModuleMinVersions()
 
-	newest := int64(0)
-
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".up.sql") {
-			continue
-		}
-
-		raw, _, found := strings.Cut(name, "_")
-		if !found {
-			t.Fatalf("migration %q is not named <version>_<name>.up.sql", name)
-		}
-
-		version, err := strconv.ParseInt(raw, 10, 64)
-		require.NoError(t, err, "migration %q has a non-numeric version", name)
-
-		if version > newest {
-			newest = version
-		}
+	for _, module := range migrations.AllModules() {
+		newest, err := migrations.LatestVersion(module)
+		require.NoError(t, err, "module %s", module)
+		require.NotZero(t, newest, "no migrations found for module %s", module)
+		require.Equal(t, newest, versions[module],
+			"ModuleMinVersions[%s] must match newest migration in migrations/%s/", module, module)
 	}
-
-	require.NotZero(t, newest, "no migrations found")
-	require.Equal(t, newest, agentos.MinSchemaVersion,
-		"MinSchemaVersion must name the newest migration; a library that needs a schema must say so")
 }
 
-// A database one migration behind is refused, and the refusal names both
-// versions: the failure a host sees at startup is the one it can act on.
 func TestCheckSchemaRefusesOlderSchema(t *testing.T) {
 	t.Parallel()
 
@@ -87,6 +65,26 @@ func TestCheckSchemaRefusesMissingHistory(t *testing.T) {
 	require.Contains(t, err.Error(), "run the migrations")
 }
 
+func TestCheckModulesChecksOnlyRequestedModules(t *testing.T) {
+	t.Parallel()
+
+	db := &perTableStubQuerier{
+		tables: map[string]agentos.SchemaStatus{
+			migrations.MigrationTable(migrations.ModuleControl):      {Version: agentos.MinSchemaVersion},
+			migrations.MigrationTable(migrations.ModuleConversation): {Version: agentos.MinSchemaVersion},
+			// Metering and governance are intentionally absent.
+		},
+	}
+
+	statuses, err := agentos.CheckModules(t.Context(), db, migrations.ModuleControl, migrations.ModuleConversation)
+	require.NoError(t, err)
+	require.Len(t, statuses, 2)
+
+	// Full CheckSchema still fails because metering/governance/rls are missing.
+	_, err = agentos.CheckSchema(t.Context(), db)
+	require.ErrorIs(t, err, agentos.ErrSchemaMissing)
+}
+
 func TestCheckSchemaAcceptsCurrentAndNewer(t *testing.T) {
 	t.Parallel()
 
@@ -105,7 +103,6 @@ var (
 	errStubDirtyDest   = errors.New("unexpected dirty destination")
 )
 
-// stubSchemaQuerier stands in for a database handle.
 type stubSchemaQuerier struct {
 	status agentos.SchemaStatus
 	err    error
@@ -113,6 +110,20 @@ type stubSchemaQuerier struct {
 
 func (s *stubSchemaQuerier) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
 	return stubSchemaRow{status: s.status, err: s.err}
+}
+
+type perTableStubQuerier struct {
+	tables map[string]agentos.SchemaStatus
+}
+
+func (q *perTableStubQuerier) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	for tbl, st := range q.tables {
+		if strings.Contains(sql, tbl) {
+			return stubSchemaRow{status: st}
+		}
+	}
+
+	return stubSchemaRow{err: pgx.ErrNoRows}
 }
 
 type stubSchemaRow struct {

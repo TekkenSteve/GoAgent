@@ -30,9 +30,7 @@ func TestAgentOSProcessPlatformPostgresDurablePersistence(t *testing.T) {
 		"workset_status_updates",
 		"workset_chunk_results",
 	)
-	assertPostgresForeignKeyConstraint(t, pg, "governed_action_status_updates_action_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "workset_status_updates_workset_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "workset_chunk_results_workset_tenant_fk")
+	assertNoPostgresForeignKeys(t, pg)
 
 	processStore := NewAgentOSProcessRepo(pg)
 	ledgerStore := NewAgentOSLedgerRepo(pg)

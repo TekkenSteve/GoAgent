@@ -1,10 +1,13 @@
 version: "2"
 sql:
   - engine: "postgresql"
-    # The whole migration history models the schema: every new migration is
-    # automatically in scope, so a query touching a column no migration
-    # defines fails at generate time, not in production.
-    schema: "migrations"
+    # Each GoAgent module owns an independent migration directory under migrations/.
+    schema:
+      - "migrations/control"
+      - "migrations/governance"
+      - "migrations/conversation"
+      - "migrations/metering"
+      - "migrations/rls"
     queries:
       - "internal/repo/persistent/queries/run_outbox.sql"
       - "internal/repo/persistent/queries/conversation_outbox.sql"

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	"github.com/TekkenSteve/GoAgent/internal/repo/outbox"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"
 )
 
@@ -634,16 +634,15 @@ func newAgentOSConversationOutboxPostgresIntegrationDB(t *testing.T) (context.Co
 	return t.Context(), pg, suffix
 }
 
-// applyAgentOSConversationOutboxMigrations applies the baseline schema.
+// applyAgentOSConversationOutboxMigrations applies the conversation module schema.
 func applyAgentOSConversationOutboxMigrations(t *testing.T, pg *postgres.Postgres) {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "20261010000001_baseline.up.sql"))
-	if err != nil {
-		t.Fatalf("read baseline schema: %v", err)
-	}
+	if err := migrations.ApplySQL(t.Context(), migrations.SQLExecFunc(func(ctx context.Context, sql string) error {
+		_, err := pg.Pool.Exec(ctx, sql)
 
-	if _, err := pg.Pool.Exec(t.Context(), string(data)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+		return err
+	}), migrations.ModuleConversation); err != nil {
+		t.Fatalf("apply conversation schema: %v", err)
 	}
 }

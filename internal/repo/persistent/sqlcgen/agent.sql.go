@@ -16,9 +16,20 @@ DELETE FROM agents
 WHERE agent_id = $1
 `
 
-// DeleteAgent removes an agent and, by foreign key, its versions.
+// DeleteAgent removes an agent record.
 func (q *Queries) DeleteAgent(ctx context.Context, agentID string) error {
 	_, err := q.db.Exec(ctx, deleteAgent, agentID)
+	return err
+}
+
+const deleteAgentVersionsByAgentID = `-- name: DeleteAgentVersionsByAgentID :exec
+DELETE FROM agent_versions
+WHERE agent_id = $1
+`
+
+// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
+func (q *Queries) DeleteAgentVersionsByAgentID(ctx context.Context, agentID string) error {
+	_, err := q.db.Exec(ctx, deleteAgentVersionsByAgentID, agentID)
 	return err
 }
 

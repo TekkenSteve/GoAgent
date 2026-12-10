@@ -149,7 +149,7 @@ agentfw-security-suite: ### run agent framework security validation suites
 
 test: ### run test
 	$(GO) test -v -race -covermode atomic -coverprofile=coverage.txt \
-		./agentos/... ./internal/... ./pkg/...
+		./agentos/... ./internal/... ./pkg/... ./migrations/...
 .PHONY: test
 
 integration-test: ### run integration-test
@@ -175,12 +175,14 @@ sqlc-check: ### fail when generated SQL bindings are stale
 	@git diff --exit-code -- internal/repo/persistent/sqlcgen || (echo "sqlcgen is stale: run 'make sqlc' and commit the result" >&2; exit 1)
 .PHONY: sqlc-check
 
-migrate-create:  ### create new migration
-	migrate create -ext sql -dir migrations '$(word 2,$(MAKECMDGOALS))'
+MIGRATE_MODULE ?= control
+
+migrate-create:  ### create new migration in migrations/<MIGRATE_MODULE> (default: control)
+	migrate create -ext sql -dir migrations/$(MIGRATE_MODULE) '$(word 2,$(MAKECMDGOALS))'
 .PHONY: migrate-create
 
-migrate-up: ### migration up
-	migrate -path migrations -database '$(PG_URL)?sslmode=disable' up
+migrate-up: ### apply per-module migrations via cmd/agentos-migrate
+	$(GO) run ./cmd/agentos-migrate up
 .PHONY: migrate-up
 
 # The drill needs a database it may empty, so it reads its own variable rather
@@ -189,11 +191,11 @@ migrate-up: ### migration up
 MIGRATION_DRILL_URL ?= $(PG_URL)
 MIGRATION_DRILL_DSN = $(if $(findstring ?,$(MIGRATION_DRILL_URL)),$(MIGRATION_DRILL_URL),$(MIGRATION_DRILL_URL)?sslmode=disable)
 
-migration-drill: ### roll every migration back and re-apply it (MIGRATION_DRILL_URL)
+migration-drill: ### roll every module migration back and re-apply it (MIGRATION_DRILL_URL)
 	@test -n "$(MIGRATION_DRILL_URL)" || (echo "MIGRATION_DRILL_URL is required" >&2; exit 1)
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' up
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' down -all
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' up
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate up
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate down
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate up
 .PHONY: migration-drill
 
 bin-deps: ### install tools

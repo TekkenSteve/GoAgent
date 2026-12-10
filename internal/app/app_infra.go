@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 
 	agentosroot "github.com/TekkenSteve/GoAgent/agentos"
 	agentostemporal "github.com/TekkenSteve/GoAgent/agentos/temporal"
@@ -14,6 +15,7 @@ import (
 	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/TekkenSteve/GoAgent/pkg/tracing"
 )
@@ -56,9 +58,23 @@ func initInfrastructure(cfg *config.Config, l *logger.Logger) *appInfrastructure
 	// Refuse to serve against a schema this build does not cover. A library
 	// newer than its database fails in ways that do not name the cause; this
 	// names it before the first request.
-	if status, schemaErr := agentosroot.CheckSchema(context.Background(), pg.Pool); schemaErr != nil {
+	checkModules, parseErr := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES"))
+	if parseErr != nil {
 		pg.Close()
-		l.Fatal(fmt.Errorf("app - Run - agentos.CheckSchema (version=%d dirty=%t): %w", status.Version, status.Dirty, schemaErr))
+		l.Fatal(fmt.Errorf("app - Run - parse AGENTOS_MIGRATION_MODULES: %w", parseErr))
+	}
+
+	if statuses, schemaErr := agentosroot.CheckModules(context.Background(), pg.Pool, checkModules...); schemaErr != nil {
+		var failed agentosroot.SchemaStatus
+		if len(statuses) > 0 {
+			failed = statuses[len(statuses)-1]
+		}
+
+		pg.Close()
+		l.Fatal(fmt.Errorf(
+			"app - Run - agentos.CheckModules (module=%s version=%d dirty=%t): %w",
+			failed.Module, failed.Version, failed.Dirty, schemaErr,
+		))
 	}
 
 	templateRepo := temporalrepo.NewWorkflowTemplateRepo(pg)

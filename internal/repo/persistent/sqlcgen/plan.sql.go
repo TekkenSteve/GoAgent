@@ -1227,6 +1227,7 @@ WHERE plan_id = $4
   AND account_id = $5
   AND project_id = $6
   AND idempotency_key = $7
+  AND status = $8::text
 RETURNING command_id,
           plan_id,
           actor_id,
@@ -1249,10 +1250,12 @@ type UpdatePlanCommandStatusParams struct {
 	AccountID      string
 	ProjectID      string
 	IdempotencyKey string
+	ExpectedStatus string
 }
 
-// UpdatePlanCommandStatus writes a command's lifecycle state and returns the
-// stored row; the tenant-scoped idempotency key identifies it.
+// UpdatePlanCommandStatus transitions a command's lifecycle state using an
+// optimistic CAS predicate on expected_status so concurrent writers cannot
+// race past terminal states without relying on PL/pgSQL state-machine triggers.
 func (q *Queries) UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCommandStatusParams) (PlanCommand, error) {
 	row := q.db.QueryRow(ctx, updatePlanCommandStatus,
 		arg.Status,
@@ -1262,6 +1265,7 @@ func (q *Queries) UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCom
 		arg.AccountID,
 		arg.ProjectID,
 		arg.IdempotencyKey,
+		arg.ExpectedStatus,
 	)
 	var i PlanCommand
 	err := row.Scan(

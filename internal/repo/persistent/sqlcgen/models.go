@@ -200,24 +200,6 @@ type AuditLog struct {
 	RowHash        string
 }
 
-type CreditAccount struct {
-	AccountID string
-	Balance   float64
-	Currency  string
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-type CreditLedger struct {
-	ID          int64
-	AccountID   string
-	Amount      float64
-	Type        string
-	Description string
-	CreatedAt   time.Time
-}
-
 type GovernedAction struct {
 	ActionID       string
 	AccountID      string
@@ -393,6 +375,20 @@ type ProcessStatusUpdate struct {
 	CreatedAt      time.Time
 }
 
+type RunAttempt struct {
+	AttemptID     string
+	RunID         string
+	AccountID     string
+	ProjectID     string
+	BackendKind   string
+	BackendName   string
+	DispatchState string
+	BackendTaskID string
+	DispatchedAt  time.Time
+	ReceiptAt     pgtype.Timestamptz
+	UpdatedAt     time.Time
+}
+
 type RunBackendIndex struct {
 	RunID          string
 	PlanID         pgtype.Text
@@ -408,17 +404,53 @@ type RunBackendIndex struct {
 	UpdatedAt      time.Time
 }
 
-type UsageRecord struct {
-	ID               int64
-	RecordID         string
-	RunID            string
-	AccountID        string
-	ModelID          string
-	PromptTokens     int32
-	CompletionTokens int32
-	TotalTokens      int32
-	Cost             float64
-	CreatedAt        time.Time
+type RunCommand struct {
+	CommandID      string
+	RunID          string
+	AccountID      string
+	ProjectID      string
+	Operation      string
+	State          string
+	IdempotencyKey string
+	Reason         string
+	ActorID        string
+	RequestedAt    time.Time
+	DeliveredAt    pgtype.Timestamptz
+	SettledAt      pgtype.Timestamptz
+	UpdatedAt      time.Time
+}
+
+type RunDispatchOutbox struct {
+	RunID       string
+	AccountID   string
+	ProjectID   string
+	Spec        []byte
+	Attempts    int32
+	LastError   string
+	AvailableAt time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type UsageFact struct {
+	AccountID         string
+	FactID            string
+	ProjectID         string
+	RunID             string
+	PlanID            string
+	NodeID            string
+	OperationID       string
+	InvocationID      string
+	Provider          string
+	Model             string
+	ProviderRequestID string
+	RawUsage          []byte
+	RawCostDecimal    string
+	PriceVersion      string
+	PricingState      string
+	AmountNanoUsd     pgtype.Int8
+	PayloadDigest     string
+	RecordedAt        time.Time
 }
 
 type WorkflowTemplate struct {

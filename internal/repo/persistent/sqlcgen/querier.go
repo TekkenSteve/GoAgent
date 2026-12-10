@@ -78,8 +78,10 @@ type Querier interface {
 	// plus RETURNING means no row comes back when the key already exists, and
 	// the caller then reads the stored status instead.
 	ClaimWorksetStatusUpdate(ctx context.Context, arg ClaimWorksetStatusUpdateParams) ([]byte, error)
-	// DeleteAgent removes an agent and, by foreign key, its versions.
+	// DeleteAgent removes an agent record.
 	DeleteAgent(ctx context.Context, agentID string) error
+	// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
+	DeleteAgentVersionsByAgentID(ctx context.Context, agentID string) error
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
 	// when a snapshot carries no nodes.
 	DeletePlanNodesByPlanID(ctx context.Context, planID string) error
@@ -390,8 +392,9 @@ type Querier interface {
 	// projection. Zero affected rows means the action vanished mid-update — a
 	// tenant-scope error to the caller, never a silent success.
 	UpdateGovernedActionProjection(ctx context.Context, arg UpdateGovernedActionProjectionParams) (int64, error)
-	// UpdatePlanCommandStatus writes a command's lifecycle state and returns the
-	// stored row; the tenant-scoped idempotency key identifies it.
+	// UpdatePlanCommandStatus transitions a command's lifecycle state using an
+	// optimistic CAS predicate on expected_status so concurrent writers cannot
+	// race past terminal states without relying on PL/pgSQL state-machine triggers.
 	UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCommandStatusParams) (PlanCommand, error)
 	// UpdateProcessProjection writes a status update's projection. The row count
 	// tells the caller whether the process still exists.

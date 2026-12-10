@@ -357,8 +357,9 @@ WHERE (COALESCE(cardinality(sqlc.arg(statuses)::text[]), 0) = 0
 ORDER BY updated_at ASC, command_id ASC
 LIMIT sqlc.narg(row_limit)::bigint;
 
--- UpdatePlanCommandStatus writes a command's lifecycle state and returns the
--- stored row; the tenant-scoped idempotency key identifies it.
+-- UpdatePlanCommandStatus transitions a command's lifecycle state using an
+-- optimistic CAS predicate on expected_status so concurrent writers cannot
+-- race past terminal states without relying on PL/pgSQL state-machine triggers.
 -- name: UpdatePlanCommandStatus :one
 UPDATE plan_commands
 SET status = $1,
@@ -368,6 +369,7 @@ WHERE plan_id = $4
   AND account_id = $5
   AND project_id = $6
   AND idempotency_key = $7
+  AND status = sqlc.arg(expected_status)::text
 RETURNING command_id,
           plan_id,
           actor_id,

@@ -36,7 +36,12 @@ SET name = COALESCE(sqlc.narg(name)::varchar, name),
 WHERE agent_id = sqlc.arg(agent_id)
 RETURNING agent_id, account_id, name, description, system_prompt, model_ref, config, current_version, is_default, created_at, updated_at;
 
--- DeleteAgent removes an agent and, by foreign key, its versions.
+-- DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
+-- name: DeleteAgentVersionsByAgentID :exec
+DELETE FROM agent_versions
+WHERE agent_id = $1;
+
+-- DeleteAgent removes an agent record.
 -- name: DeleteAgent :exec
 DELETE FROM agents
 WHERE agent_id = $1;

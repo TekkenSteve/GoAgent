@@ -4,11 +4,13 @@ package persistent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	"github.com/TekkenSteve/GoAgent/internal/repo/persistent/sqlcgen"
+	"github.com/jackc/pgx/v5"
 )
 
 // AgentRepo implements repo.AgentRepo with Postgres. Statements and bindings
@@ -96,10 +98,31 @@ func (r *AgentRepo) Update(ctx context.Context, agentID string, req entity.Updat
 	return agentRecordFromRow("Update", &row)
 }
 
-// Delete removes an agent record by ID.
-func (r *AgentRepo) Delete(ctx context.Context, agentID string) error {
-	if err := r.queries.DeleteAgent(ctx, agentID); err != nil {
+// Delete removes an agent record and its version snapshots in one transaction.
+func (r *AgentRepo) Delete(ctx context.Context, agentID string) (retErr error) {
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("AgentRepo - Delete - begin: %w", err)
+	}
+
+	defer func() {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) && retErr == nil {
+			retErr = fmt.Errorf("AgentRepo - Delete - rollback: %w", rollbackErr)
+		}
+	}()
+
+	qtx := r.queries.WithTx(tx)
+
+	if err := qtx.DeleteAgentVersionsByAgentID(ctx, agentID); err != nil {
+		return fmt.Errorf("AgentRepo - Delete - delete versions: %w", err)
+	}
+
+	if err := qtx.DeleteAgent(ctx, agentID); err != nil {
 		return fmt.Errorf("AgentRepo - Delete - exec: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("AgentRepo - Delete - commit: %w", err)
 	}
 
 	return nil

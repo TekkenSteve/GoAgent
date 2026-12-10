@@ -1,61 +1,74 @@
-// Command agentos-migrate applies the GoAgent-owned PostgreSQL migration set.
-// It is intended for deployment jobs and deliberately does not start AgentOS.
+// Command agentos-migrate applies or rolls back GoAgent's per-module
+// PostgreSQL migrations using the embedded migration bundles.
+//
+// Usage:
+//
+//	PG_URL=... agentos-migrate [up|down] [--modules=all|control,governance,rls]
 package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
 	"strings"
 
-	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/postgres"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/TekkenSteve/GoAgent/migrations"
 )
 
-var errPostgresURLRequired = errors.New("PG_URL is required")
+var (
+	errPostgresURLRequired = errors.New("PG_URL is required")
+	errUnknownCommand      = errors.New("unknown command (expected up or down)")
+)
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() (runErr error) {
+func run(args []string) error {
+	fs := flag.NewFlagSet("agentos-migrate", flag.ContinueOnError)
+	modulesFlag := fs.String("modules", os.Getenv("AGENTOS_MIGRATION_MODULES"), "comma-separated modules to migrate (default: all)")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cmd := "up"
+	if fs.NArg() > 0 {
+		cmd = strings.ToLower(strings.TrimSpace(fs.Arg(0)))
+	}
+
 	databaseURL := strings.TrimSpace(os.Getenv("PG_URL"))
 	if databaseURL == "" {
 		return errPostgresURLRequired
 	}
 
-	migrationsURL := strings.TrimSpace(os.Getenv("AGENTOS_MIGRATIONS_URL"))
-	if migrationsURL == "" {
-		migrationsURL = "file://migrations"
-	}
-
-	migrator, err := migrate.New(migrationsURL, postgresURL(databaseURL))
+	modules, err := migrations.ParseModules(*modulesFlag)
 	if err != nil {
-		return fmt.Errorf("open migrations: %w", err)
+		return fmt.Errorf("parse modules: %w", err)
 	}
 
-	defer func() {
-		sourceErr, databaseErr := migrator.Close()
-		runErr = errors.Join(runErr, sourceErr, databaseErr)
-	}()
+	switch cmd {
+	case "up":
+		if err := migrations.Up(databaseURL, modules...); err != nil {
+			return fmt.Errorf("apply migrations: %w", err)
+		}
 
-	if err := migrator.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
+		log.Println("AgentOS migrations are current")
+
+		return nil
+	case "down":
+		if err := migrations.Down(databaseURL, modules...); err != nil {
+			return fmt.Errorf("rollback migrations: %w", err)
+		}
+
+		log.Println("AgentOS migrations rolled back")
+
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", errUnknownCommand, cmd)
 	}
-
-	log.Print("AgentOS migrations are current")
-
-	return nil
-}
-
-func postgresURL(value string) string {
-	if strings.Contains(value, "?") {
-		return value
-	}
-
-	return fmt.Sprintf("%s?sslmode=disable", value)
 }

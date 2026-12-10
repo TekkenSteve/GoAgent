@@ -3,15 +3,11 @@
 package app
 
 import (
-	"errors"
 	"log"
 	"os"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	// migrate tools
-	_ "github.com/golang-migrate/migrate/v4/database/postgres"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/TekkenSteve/GoAgent/migrations"
 )
 
 const (
@@ -25,39 +21,25 @@ func init() {
 		log.Fatalf("migrate: environment variable not declared: PG_URL")
 	}
 
-	databaseURL += "?sslmode=disable"
+	modules, err := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES"))
+	if err != nil {
+		log.Fatalf("migrate: invalid AGENTOS_MIGRATION_MODULES: %s", err)
+	}
 
-	var (
-		attempts = _defaultAttempts
-		err      error
-		m        *migrate.Migrate
-	)
+	attempts := _defaultAttempts
 
 	for attempts > 0 {
-		m, err = migrate.New("file://migrations", databaseURL)
+		err = migrations.Up(databaseURL, modules...)
 		if err == nil {
-			break
+			log.Printf("Migrate: up success (modules=%v)", modules)
+
+			return
 		}
 
-		log.Printf("Migrate: postgres is trying to connect, attempts left: %d", attempts)
+		log.Printf("Migrate: postgres is trying to connect (%v), attempts left: %d", err, attempts)
 		time.Sleep(_defaultTimeout)
 		attempts--
 	}
 
-	if err != nil {
-		log.Fatalf("Migrate: postgres connect error: %s", err)
-	}
-
-	err = m.Up()
-	defer m.Close()
-	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		log.Fatalf("Migrate: up error: %s", err)
-	}
-
-	if errors.Is(err, migrate.ErrNoChange) {
-		log.Printf("Migrate: no change")
-		return
-	}
-
-	log.Printf("Migrate: up success")
+	log.Fatalf("Migrate: postgres up error: %s", err)
 }

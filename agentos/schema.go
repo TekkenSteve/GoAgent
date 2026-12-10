@@ -1,11 +1,11 @@
 // Package agentos is the embedding contract of the AgentOS control plane: what
 // a host process must have in place before it may serve.
 //
-// The Go module version and the database schema version are independent — a
-// host can build against a newer library and run against an older database —
-// and the failure mode of getting that wrong is a variety of strange runtime
-// errors rather than one clear one. CheckSchema turns it into one clear one, at
-// startup, before anything is served.
+// Each GoAgent domain module owns its own migration directory and Postgres
+// version table (schema_migrations_<module>). Hosts embedding a subset of
+// modules (e.g. control + conversation, or control + governance) call
+// CheckModules so unrelated modules never block startup. CheckSchema verifies
+// the full default module set.
 package agentos
 
 import (
@@ -13,17 +13,27 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/jackc/pgx/v5"
 )
 
-// MinSchemaVersion is the oldest database schema this library serves.
-//
-// It is the newest migration in this repository's history: a library that
-// expects the newest schema must say so, because nothing else will notice that
-// the database is a version behind until a query fails in production. The value
-// is kept honest by TestMinSchemaVersionMatchesNewestMigration, which reads the
-// migrations directory.
-const MinSchemaVersion int64 = 20261010000001
+// MinSchemaVersion is the baseline version shared by the initial per-module
+// schemas. Per-module minimum versions are declared in ModuleMinVersions and
+// verified against migrations/<module>/*.up.sql by unit tests.
+const MinSchemaVersion int64 = 20261209000001
+
+// ModuleMinVersions returns the minimum schema version each GoAgent database
+// module requires. Adding a migration to one module only raises that module's
+// entry, leaving unrelated modules untouched.
+func ModuleMinVersions() map[migrations.Module]int64 {
+	return map[migrations.Module]int64{
+		migrations.ModuleControl:      MinSchemaVersion,
+		migrations.ModuleGovernance:   MinSchemaVersion,
+		migrations.ModuleConversation: MinSchemaVersion,
+		migrations.ModuleMetering:     MinSchemaVersion,
+		migrations.ModuleRLS:          MinSchemaVersion,
+	}
+}
 
 var (
 	// ErrSchemaTooOld reports a database migrated to an older version than
@@ -43,42 +53,90 @@ type SchemaQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// SchemaStatus is what a database reports about itself.
+// SchemaStatus is what a database module reports about itself.
 type SchemaStatus struct {
-	// Version is the migration the database is at.
+	// Module names which per-module version table was checked.
+	Module migrations.Module
+	// Version is the migration the module is at.
 	Version int64
 	// Dirty reports a migration that failed partway.
 	Dirty bool
 }
 
-// CheckSchema reports whether a database may be served by this library.
-//
-// A missing migration history, a failed migration, and a version older than
-// MinSchemaVersion are all refusals: each one means queries will fail in ways
-// that do not name the cause, and the point of checking is to name it.
+// CheckSchema reports whether every default GoAgent module is migrated to at
+// least its required version. Hosts running only a subset of modules should
+// call CheckModules instead.
 func CheckSchema(ctx context.Context, db SchemaQuerier) (SchemaStatus, error) {
-	var status SchemaStatus
-
-	err := db.QueryRow(ctx, `SELECT version, dirty FROM schema_migrations`).Scan(&status.Version, &status.Dirty)
+	statuses, err := CheckModules(ctx, db, migrations.AllModules()...)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return SchemaStatus{}, fmt.Errorf("%w: run the migrations (see cmd/agentos-migrate)", ErrSchemaMissing)
+		if len(statuses) > 0 {
+			return statuses[len(statuses)-1], err
 		}
 
-		return SchemaStatus{}, fmt.Errorf("%w: read schema_migrations: %w", ErrSchemaMissing, err)
+		return SchemaStatus{}, err
+	}
+
+	if len(statuses) == 0 {
+		return SchemaStatus{}, nil
+	}
+
+	return statuses[0], nil
+}
+
+// CheckModules checks each named module independently against its own
+// schema_migrations_<module> table. Passing no modules checks AllModules().
+func CheckModules(ctx context.Context, db SchemaQuerier, modules ...migrations.Module) ([]SchemaStatus, error) {
+	if len(modules) == 0 {
+		modules = migrations.AllModules()
+	}
+
+	statuses := make([]SchemaStatus, 0, len(modules))
+
+	for _, m := range modules {
+		status, err := CheckModuleSchema(ctx, db, m)
+		statuses = append(statuses, status)
+
+		if err != nil {
+			return statuses, err
+		}
+	}
+
+	return statuses, nil
+}
+
+// CheckModuleSchema verifies one GoAgent database module against its own
+// schema_migrations_<module> history table.
+func CheckModuleSchema(ctx context.Context, db SchemaQuerier, module migrations.Module) (SchemaStatus, error) {
+	if err := migrations.ValidateModule(module); err != nil {
+		return SchemaStatus{Module: module}, err
+	}
+
+	minVersion := ModuleMinVersions()[module]
+	table := migrations.MigrationTable(module)
+	status := SchemaStatus{Module: module}
+
+	query := fmt.Sprintf(`SELECT version, dirty FROM %s`, table)
+
+	err := db.QueryRow(ctx, query).Scan(&status.Version, &status.Dirty)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return status, fmt.Errorf("%w: module %s: run the migrations (see cmd/agentos-migrate)", ErrSchemaMissing, module)
+		}
+
+		return status, fmt.Errorf("%w: module %s: read %s: %w", ErrSchemaMissing, module, table, err)
 	}
 
 	if status.Dirty {
 		return status, fmt.Errorf(
-			"%w: version %d did not complete; fix it forward or down before serving (%v)",
-			ErrSchemaDirty, status.Version, status,
+			"%w: module %s version %d did not complete; fix it forward or down before serving (%v)",
+			ErrSchemaDirty, module, status.Version, status,
 		)
 	}
 
-	if status.Version < MinSchemaVersion {
+	if status.Version < minVersion {
 		return status, fmt.Errorf(
-			"%w: database is at %d, this library needs %d or newer; run the migrations (see cmd/agentos-migrate)",
-			ErrSchemaTooOld, status.Version, MinSchemaVersion,
+			"%w: module %s is at %d, this library needs %d or newer; run the migrations (see cmd/agentos-migrate)",
+			ErrSchemaTooOld, module, status.Version, minVersion,
 		)
 	}
 

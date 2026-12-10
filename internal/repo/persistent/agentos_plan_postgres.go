@@ -1609,6 +1609,7 @@ func (r *AgentOSPlanRepo) updatePlanCommandStatus(ctx context.Context, ref agent
 		}
 	}
 
+	priorStatus := command.Status
 	command.Status = status
 	command.FailureReason = reason
 	command.UpdatedAt = time.Now().UTC()
@@ -1621,8 +1622,13 @@ func (r *AgentOSPlanRepo) updatePlanCommandStatus(ctx context.Context, ref agent
 		AccountID:      ref.AccountID,
 		ProjectID:      ref.ProjectID,
 		IdempotencyKey: ref.IdempotencyKey,
+		ExpectedStatus: string(priorStatus),
 	})
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return agentosplan.PlanCommandRecord{}, fmt.Errorf("%w: concurrent plan command status change for %q", agentoscore.ErrInvalidRunPlan, ref.IdempotencyKey)
+		}
+
 		return agentosplan.PlanCommandRecord{}, fmt.Errorf("AgentOSPlanRepo - scanPlanCommand: %w", err)
 	}
 

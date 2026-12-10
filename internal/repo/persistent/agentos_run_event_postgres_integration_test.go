@@ -6,13 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
+	"github.com/TekkenSteve/GoAgent/migrations"
 )
 
 // agentosRunEventPostgresIntegrationPrefix names the throwaway databases this
@@ -268,12 +268,11 @@ func newAgentOSRunEventPostgresIntegrationDB(t *testing.T) (context.Context, *po
 func applyAgentOSRunEventMigrations(t *testing.T, pg *postgres.Postgres) {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "20261010000001_baseline.up.sql"))
-	if err != nil {
-		t.Fatalf("read baseline schema: %v", err)
-	}
+	if err := migrations.ApplySQL(t.Context(), migrations.SQLExecFunc(func(ctx context.Context, sql string) error {
+		_, err := pg.Pool.Exec(ctx, sql)
 
-	if _, err := pg.Pool.Exec(t.Context(), string(data)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+		return err
+	}), migrations.ModuleControl); err != nil {
+		t.Fatalf("apply control schema: %v", err)
 	}
 }
