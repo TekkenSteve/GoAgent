@@ -138,12 +138,13 @@ func (r *V1) signalAgentOSRun(ctx *fiber.Ctx) error {
 // @Produce     json
 // @Param       run_id path string true "Run ID"
 // @Param       request body request.AgentOSControl true "AgentOS control operation"
-// @Success     202
+// @Success     202 {object} agentos.RunCommand
 // @Failure     400 {object} response.Error
 // @Failure     404 {object} response.Error
 // @Failure     500 {object} response.Error
 // @Router      /agentos/runs/{run_id}/control [post]
-// The control operation is applied to the run.
+// The control intent is accepted durably and handed to the run's owner; the
+// body is the command record its phases are tracked through.
 func (r *V1) controlAgentOSRun(ctx *fiber.Ctx) error {
 	if r.agentOSRuntime == nil {
 		return errorResponse(ctx, http.StatusNotFound, "agentos runtime is not configured")
@@ -172,11 +173,12 @@ func (r *V1) controlAgentOSRun(ctx *fiber.Ctx) error {
 		Metadata:       req.Metadata,
 	}
 
-	if err := r.agentOSRuntime.Control(ctx.UserContext(), ref, &control); err != nil {
+	command, err := r.agentOSRuntime.Control(ctx.UserContext(), ref, &control)
+	if err != nil {
 		return agentOSError(ctx, err)
 	}
 
-	return ctx.SendStatus(http.StatusAccepted)
+	return ctx.Status(http.StatusAccepted).JSON(command)
 }
 
 // @Summary     Get AgentOS run status
@@ -209,6 +211,70 @@ func (r *V1) statusAgentOSRun(ctx *fiber.Ctx) error {
 	return ctx.Status(http.StatusOK).JSON(status)
 }
 
+// @Summary     List AgentOS run dispatch attempts
+// @Description One record per actual dispatch of the run, oldest first: the backend
+// @Description called, and the state the platform proved for that dispatch
+// @Description (dispatching / started / unknown / failed).
+// @ID          agentos-list-run-attempts
+// @Tags        agentos
+// @Produce     json
+// @Param       run_id path string true "Run ID"
+// @Success     200 {array} agentos.RunAttempt
+// @Failure     404 {object} response.Error
+// @Failure     500 {object} response.Error
+// @Router      /agentos/runs/{run_id}/attempts [get]
+// Attempts are the durable dispatch record: which backend was actually
+// called for this run, and what each dispatch provably produced.
+func (r *V1) listAgentOSRunAttempts(ctx *fiber.Ctx) error {
+	if r.agentOSRuntime == nil {
+		return errorResponse(ctx, http.StatusNotFound, "agentos runtime is not configured")
+	}
+
+	_, ref, ok := r.runActorFromRequest(ctx)
+	if !ok {
+		return nil
+	}
+
+	attempts, err := r.agentOSRuntime.GetRunAttempts(ctx.UserContext(), ref)
+	if err != nil {
+		return agentOSError(ctx, err)
+	}
+
+	return ctx.Status(http.StatusOK).JSON(attempts)
+}
+
+// @Summary     List AgentOS run control commands
+// @Description One record per stated control intent for the run, oldest
+// @Description first — the operation, its current state (accepted / delivered /
+// @Description effect_observed / unsupported / failed), and the phases' times.
+// @ID          agentos-list-run-commands
+// @Tags        agentos
+// @Produce     json
+// @Param       run_id path string true "Run ID"
+// @Success     200 {array} agentos.RunCommand
+// @Failure     404 {object} response.Error
+// @Failure     500 {object} response.Error
+// @Router      /agentos/runs/{run_id}/commands [get]
+// Commands are the durable control-intent record: what was asked of this
+// run, and what each ask provably produced.
+func (r *V1) listAgentOSRunCommands(ctx *fiber.Ctx) error {
+	if r.agentOSRuntime == nil {
+		return errorResponse(ctx, http.StatusNotFound, "agentos runtime is not configured")
+	}
+
+	_, ref, ok := r.runActorFromRequest(ctx)
+	if !ok {
+		return nil
+	}
+
+	commands, err := r.agentOSRuntime.GetRunCommands(ctx.UserContext(), ref)
+	if err != nil {
+		return agentOSError(ctx, err)
+	}
+
+	return ctx.Status(http.StatusOK).JSON(commands)
+}
+
 func agentOSError(ctx *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, agentoscore.ErrInvalidRunSpec),
@@ -231,12 +297,25 @@ func agentOSError(ctx *fiber.Ctx, err error) error {
 		errors.Is(err, agentoscore.ErrInvalidWorkset),
 		errors.Is(err, agentoscore.ErrInvalidWorksetScope):
 		return errorResponse(ctx, http.StatusBadRequest, err.Error())
+	case errors.Is(err, agentoscore.ErrAttemptDispatchUnknown):
+		// The dispatch's outcome is unresolved — re-sending it is exactly
+		// what the platform refuses to do blind, and the caller must know
+		// that rather than read a generic failure as "not started".
+		return errorResponse(ctx, http.StatusConflict, err.Error())
 	case errors.Is(err, agentoscore.ErrBackendNotFound),
 		errors.Is(err, agentoscore.ErrRunRouteNotFound),
 		errors.Is(err, agentoscore.ErrPlanRouteNotFound),
 		errors.Is(err, agentoscore.ErrCapabilityNotFound),
 		errors.Is(err, agentoscore.ErrArtifactNotFound):
 		return errorResponse(ctx, http.StatusNotFound, err.Error())
+	case errors.Is(err, agentoscore.ErrForbidden):
+		return errorResponse(ctx, http.StatusForbidden, err.Error())
+	case errors.Is(err, agentoscore.ErrUnauthenticated):
+		return errorResponse(ctx, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, agentoscore.ErrUnsupportedByBackend):
+		// A capability fact, not a failure: the request is valid, the backend
+		// owning the run never claimed this operation.
+		return errorResponse(ctx, http.StatusNotImplemented, err.Error())
 	default:
 		return errorResponse(ctx, http.StatusInternalServerError, err.Error())
 	}

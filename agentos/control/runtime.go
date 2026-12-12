@@ -13,7 +13,13 @@ type Runtime interface {
 	Start(ctx context.Context, spec *RunSpec) (RunStatus, error)
 	Signal(ctx context.Context, ref RunRef, signal *core.Signal) error
 	Status(ctx context.Context, ref RunRef) (RunStatus, error)
-	Control(ctx context.Context, ref RunRef, control *core.ControlRequest) error
+	// GetRunAttempts returns a run's dispatch attempts oldest-first: one
+	// record per actual dispatch, with the state the platform proved for it.
+	GetRunAttempts(ctx context.Context, ref RunRef) ([]RunAttempt, error)
+	Control(ctx context.Context, ref RunRef, control *core.ControlRequest) (*RunCommand, error)
+	// GetRunCommands returns a run's control commands oldest-first: one
+	// record per stated intent, with the state the platform proved for it.
+	GetRunCommands(ctx context.Context, ref RunRef) ([]RunCommand, error)
 	Subscribe(ctx context.Context, scope core.StreamScope) (core.Subscription, error)
 	Close() error
 }

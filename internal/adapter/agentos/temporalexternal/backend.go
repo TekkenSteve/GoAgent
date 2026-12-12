@@ -10,6 +10,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 )
@@ -269,6 +270,15 @@ func (b *Backend) signalName(signalType agentoscore.SignalType) (string, error) 
 func (b *Backend) queryStatus(ctx context.Context, runID string) (agentos.RunStatus, error) {
 	value, err := b.client.QueryWorkflow(ctx, workflowID(runID), "", b.config.QueryType)
 	if err != nil {
+		// A workflow that does not exist is a definitive negative — external
+		// runs are addressed by a stable workflow id, so "no such workflow"
+		// means the dispatch never started there. Wrapped as ErrRunNotFound,
+		// dispatch reconciliation can re-arm an unsettled attempt on it.
+		var notFound *serviceerror.NotFound
+		if errors.As(err, &notFound) {
+			return agentos.RunStatus{}, fmt.Errorf("temporal external backend - %w: %w", agentoscore.ErrRunNotFound, err)
+		}
+
 		return agentos.RunStatus{}, fmt.Errorf("temporal external backend - query workflow: %w", err)
 	}
 

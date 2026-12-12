@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -165,6 +166,8 @@ type fakeAgentOSRuntime struct {
 	controlAccountID string
 	controlActorID   string
 	statusAccountID  string
+	attemptsRunID    string
+	commandsRunID    string
 }
 
 func (r *fakeAgentOSRuntime) Start(_ context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
@@ -187,13 +190,41 @@ func (r *fakeAgentOSRuntime) Status(_ context.Context, ref agentos.RunRef) (agen
 	return agentos.RunStatus{RunID: ref.RunID, LifecycleState: "running", UpdatedAt: time.Now()}, nil
 }
 
-func (r *fakeAgentOSRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r *fakeAgentOSRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	r.controlRunID = ref.RunID
 	r.controlAccountID = ref.AccountID
 	r.controlActorID = control.ActorID
 	r.control = control.Operation
 
-	return nil
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (r *fakeAgentOSRuntime) GetRunCommands(_ context.Context, ref agentos.RunRef) ([]agentos.RunCommand, error) {
+	r.commandsRunID = ref.RunID
+
+	return []agentos.RunCommand{{
+		CommandID: agentos.CommandIDForRun(ref.RunID, "list"),
+		RunID:     ref.RunID,
+		Operation: agentoscore.ControlCancel,
+		State:     agentos.CommandEffectObserved,
+	}}, nil
+}
+
+func (r *fakeAgentOSRuntime) GetRunAttempts(_ context.Context, ref agentos.RunRef) ([]agentos.RunAttempt, error) {
+	r.attemptsRunID = ref.RunID
+
+	return []agentos.RunAttempt{{
+		AttemptID:     agentos.AttemptIDForRun(ref.RunID, 1),
+		RunID:         ref.RunID,
+		AccountID:     ref.AccountID,
+		Backend:       agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative},
+		DispatchState: agentos.AttemptStarted,
+	}}, nil
 }
 
 func (r *fakeAgentOSRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {
@@ -202,6 +233,42 @@ func (r *fakeAgentOSRuntime) Subscribe(context.Context, agentoscore.StreamScope)
 
 func (r *fakeAgentOSRuntime) Close() error {
 	return nil
+}
+
+func TestAgentOSRunAttemptsListsDispatchRecords(t *testing.T) {
+	t.Parallel()
+
+	runtime := &fakeAgentOSRuntime{}
+	app := fiber.New()
+	newTestRoutes(t, app, runtime, nil, nil, nil)
+
+	resp := doAgentOSRouteRequest(t, app, http.MethodGet, "/v1/agentos/runs/run-9/attempts", "")
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("close response body: %v", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("attempts status = %d, want 200", resp.StatusCode)
+	}
+
+	if runtime.attemptsRunID != "run-9" {
+		t.Fatalf("attempts run id = %q, want run-9", runtime.attemptsRunID)
+	}
+
+	var listed []agentos.RunAttempt
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatalf("decode attempts: %v", err)
+	}
+
+	if len(listed) != 1 || listed[0].AttemptID != agentos.AttemptIDForRun("run-9", 1) {
+		t.Fatalf("attempts = %#v, want one derived record", listed)
+	}
 }
 
 // TestAgentOSRunStartIgnoresAReportedAccount is the regression guard for

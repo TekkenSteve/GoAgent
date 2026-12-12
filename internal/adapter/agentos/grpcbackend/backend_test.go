@@ -12,6 +12,8 @@ import (
 	agentosruntimetest "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime/agentosruntimetest"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 const Run1 = "run-1"
@@ -46,6 +48,7 @@ func TestBackendConformance(t *testing.T) {
 		Ref:             backend.config.Ref(),
 		RunID:           Run1,
 		StatusState:     "running",
+		NegativeTrust:   agentosruntimetest.NegativeConservative,
 		SubscriberProbe: subscriber,
 	})
 
@@ -114,6 +117,7 @@ func newTestServer(t *testing.T) *testServer {
 		Methods: []grpc.MethodDesc{
 			{MethodName: "StartRun", Handler: unaryHandler(func(_ context.Context, svc *testAgentBackendService, req *startRequest) (*agentos.RunStatus, error) {
 				svc.start = *req
+				svc.startedRun = req.RunID
 
 				return &agentos.RunStatus{RunID: req.RunID, LifecycleState: "created", UpdatedAt: time.Now().UTC()}, nil
 			})},
@@ -128,6 +132,13 @@ func newTestServer(t *testing.T) *testServer {
 				return &emptyResponse{}, nil
 			})},
 			{MethodName: "StatusRun", Handler: unaryHandler(func(_ context.Context, svc *testAgentBackendService, req *statusRequest) (*agentos.RunStatus, error) {
+				// The remote's own not-found: the backend surfaces it without
+				// claiming ErrRunNotFound — absence over the wire is not
+				// proof, which is the whole conservative contract.
+				if req.RunID != svc.startedRun {
+					return nil, grpcstatus.Error(codes.NotFound, "run not found")
+				}
+
 				svc.status = *req
 
 				return &agentos.RunStatus{RunID: req.RunID, LifecycleState: "running", UpdatedAt: time.Now().UTC()}, nil
@@ -151,10 +162,11 @@ func newTestServer(t *testing.T) *testServer {
 }
 
 type testAgentBackendService struct {
-	start   startRequest
-	signal  signalRequest
-	control controlRequest
-	status  statusRequest
+	start      startRequest
+	startedRun string
+	signal     signalRequest
+	control    controlRequest
+	status     statusRequest
 }
 
 type testAgentBackendServer interface {

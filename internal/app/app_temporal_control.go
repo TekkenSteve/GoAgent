@@ -370,6 +370,9 @@ func newAgentOSControlRuntime(deps *controlRuntimeDeps) agentos.Runtime {
 			DSHBackends:              dshBackends(l, cfg),
 		}, deps.runtime.Client,
 		agentostemporal.WithRunBackendIndex(deps.runBackendIndex),
+		agentostemporal.WithRunAttempts(temporalrepo.NewRunAttemptRepo(deps.pg)),
+		agentostemporal.WithRunCommands(temporalrepo.NewRunCommandRepo(deps.pg)),
+		agentostemporal.WithRunDispatches(temporalrepo.NewRunDispatchOutboxRepo(deps.pg)),
 		agentostemporal.WithRunBackendSelector(backendSelector(l, cfg)),
 	)
 	if err != nil {

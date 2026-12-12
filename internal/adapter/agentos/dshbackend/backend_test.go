@@ -163,6 +163,7 @@ func TestBackendConformance(t *testing.T) {
 		Backend:         backend,
 		Ref:             backend.config.Ref(),
 		StatusState:     "running",
+		NegativeTrust:   agentosruntimetest.NegativeDefinitive,
 		SubscriberProbe: probe,
 	})
 }
@@ -339,13 +340,20 @@ func TestBackendRejectsWrongBackendRef(t *testing.T) {
 	require.ErrorIs(t, err, agentoscore.ErrInvalidBackendRef)
 }
 
-func TestBackendSignalUnknownRun(t *testing.T) {
+// TestBackendSignalRejectsEverySignal locks the port's honesty: the dsh SDK
+// has no out-of-band signal channel, so the adapter rejects signals outright
+// instead of accepting and dropping them. The router and supervisor gates
+// normally answer earlier; this is the last line for direct callers.
+func TestBackendSignalRejectsEverySignal(t *testing.T) {
 	t.Parallel()
 
 	backend := &Backend{config: Config{Name: fakeBackendName}}
 
 	signal := agentoscore.Signal{Type: agentoscore.SignalUserMessage}
-	require.ErrorIs(t, backend.Signal(context.Background(), Run1, &signal), errDSHRunNotFound)
+	require.ErrorIs(t, backend.Signal(context.Background(), Run1, &signal), agentoscore.ErrUnsupportedByBackend)
+
+	generic := agentoscore.Signal{Type: agentoscore.SignalPlanApprove}
+	require.ErrorIs(t, backend.Signal(context.Background(), Run1, &generic), agentoscore.ErrUnsupportedByBackend)
 }
 
 func TestBackendControlUnknownRun(t *testing.T) {

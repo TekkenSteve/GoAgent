@@ -29,6 +29,9 @@ type supervisorTestBackend struct {
 	controls []agentoscore.ControlOperation
 	canceled bool
 	readErr  error
+	// caps narrows the declared capabilities; nil means the permissive
+	// baseline.
+	caps *agentosruntime.BackendCapabilities
 }
 
 func (b *supervisorTestBackend) Start(_ context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
@@ -83,6 +86,22 @@ func (b *supervisorTestBackend) Status(context.Context, string) (agentos.RunStat
 
 func (b *supervisorTestBackend) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {
 	return nil, nil
+}
+
+// Capabilities declares the permissive baseline; the supervisor gate tests
+// narrow it with caps.
+func (b *supervisorTestBackend) Capabilities() agentosruntime.BackendCapabilities {
+	if b.caps != nil {
+		return *b.caps
+	}
+
+	return agentosruntime.BackendCapabilities{
+		SupportsSignal:            true,
+		SupportsSignalUserMessage: true,
+		SupportsPause:             true,
+		SupportsResume:            true,
+		SupportsCancel:            true,
+	}
 }
 
 func (b *supervisorTestBackend) recordedSignals() []agentoscore.SignalType {
@@ -198,6 +217,31 @@ func TestNewRunSupervisorActivities_RequiresResolver(t *testing.T) {
 
 	_, err := NewRunSupervisorActivities(nil)
 	require.ErrorIs(t, err, ErrRunSupervisorBackendResolverRequired)
+}
+
+// TestRunSupervisorActivities_GateOnDeclaredCapabilities locks the second
+// entry point: plan signal steps reach the backend through the supervisor,
+// not the router, so the same capability honesty must apply here — an
+// undeclared operation is rejected before the backend sees it.
+func TestRunSupervisorActivities_GateOnDeclaredCapabilities(t *testing.T) {
+	t.Parallel()
+
+	backend := &supervisorTestBackend{caps: &agentosruntime.BackendCapabilities{}}
+	resolver := &supervisorTestResolver{backend: backend}
+
+	acts, err := NewRunSupervisorActivities(resolver.resolve)
+	require.NoError(t, err)
+
+	ref := agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: "mock-http"}
+
+	signal := agentoscore.Signal{Type: agentoscore.SignalUserMessage}
+	err = acts.ApplySignalActivity(t.Context(), runSupervisorSignalInput{Ref: ref, RunID: "run-9", Signal: &signal})
+	require.ErrorIs(t, err, agentoscore.ErrUnsupportedByBackend)
+	require.Empty(t, backend.recordedSignals(), "the backend must not see an undeclared signal")
+
+	err = acts.ApplyControlActivity(t.Context(), runSupervisorControlInput{Ref: ref, RunID: "run-9", Control: &agentoscore.ControlRequest{Operation: agentoscore.ControlPause}})
+	require.ErrorIs(t, err, agentoscore.ErrUnsupportedByBackend)
+	require.Empty(t, backend.recordedControls(), "the backend must not see an undeclared control")
 }
 
 func TestNewSupervisorClient_ValidatesConfig(t *testing.T) {
@@ -322,6 +366,51 @@ func TestSupervisedBackend_StartSurvivesSupervisorFailure(t *testing.T) {
 	status, err := backend.Start(context.Background(), &agentos.RunSpec{RunID: "run-5"})
 	require.NoError(t, err, "an already-started run must not fail because supervision could not start")
 	assert.Equal(t, "running", status.LifecycleState)
+}
+
+type nonCapableSupervisorBackend struct {
+	inner *supervisorTestBackend
+}
+
+func (b nonCapableSupervisorBackend) Start(ctx context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
+	return b.inner.Start(ctx, spec)
+}
+
+func (b nonCapableSupervisorBackend) Signal(ctx context.Context, runID string, signal *agentoscore.Signal) error {
+	return b.inner.Signal(ctx, runID, signal)
+}
+
+func (b nonCapableSupervisorBackend) Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) error {
+	return b.inner.Control(ctx, runID, control)
+}
+
+func (b nonCapableSupervisorBackend) Status(ctx context.Context, runID string) (agentos.RunStatus, error) {
+	return b.inner.Status(ctx, runID)
+}
+
+func (b nonCapableSupervisorBackend) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
+	return b.inner.Subscribe(ctx, scope)
+}
+
+func TestSupervisedBackend_CapabilitiesForwardInner(t *testing.T) {
+	t.Parallel()
+
+	ref := agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: "python-soc"}
+	want := agentosruntime.BackendCapabilities{
+		SupportsSignal:            true,
+		SupportsSignalUserMessage: true,
+		SupportsPause:             true,
+		SupportsResume:            true,
+		SupportsCancel:            true,
+	}
+
+	supervised, err := NewSupervisedBackend(ref, &supervisorTestBackend{caps: &want}, &fakeRunSupervisor{})
+	require.NoError(t, err)
+	assert.Equal(t, want, supervised.Capabilities())
+
+	plain, err := NewSupervisedBackend(ref, nonCapableSupervisorBackend{inner: &supervisorTestBackend{}}, &fakeRunSupervisor{})
+	require.NoError(t, err)
+	assert.Equal(t, agentosruntime.BackendCapabilities{}, plain.Capabilities())
 }
 
 func TestRunSupervisorID(t *testing.T) {

@@ -239,7 +239,7 @@ func initWorkerPlanRuntime(ctx context.Context, cfg *WorkerConfig, pg *postgres.
 		Logger:                   l,
 		PlanEventPublisher:       planEventStream,
 		PlanEventSubscriber:      planEventStream,
-	}, temporalClient, WithRunBackendIndex(runBackendIndex))
+	}, temporalClient, WithRunBackendIndex(runBackendIndex), WithRunAttempts(temporalrepo.NewRunAttemptRepo(pg)), WithRunCommands(temporalrepo.NewRunCommandRepo(pg)), WithRunDispatches(temporalrepo.NewRunDispatchOutboxRepo(pg)))
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal worker - plan runtime: %w", err)
 	}

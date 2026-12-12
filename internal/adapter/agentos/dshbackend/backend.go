@@ -11,8 +11,8 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosstream "github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/google/uuid"
@@ -29,8 +29,13 @@ const (
 
 // Backend error sentinels.
 var (
-	// errDSHRunNotFound reports a Control/Status call for an unknown run.
-	errDSHRunNotFound = errors.New("dsh backend: run not found")
+	// errDSHRunNotFound reports a Control/Status call for an unknown run. It
+	// wraps the core contract's ErrRunNotFound: the dsh backend answers runs
+	// from its own in-process registry, where absence is a definitive
+	// negative — the run was never dispatched there. That makes dispatch
+	// reconciliation safe: a not-found answer can re-arm an unsettled
+	// attempt without risking a duplicate execution.
+	errDSHRunNotFound = fmt.Errorf("dsh backend: %w", agentoscore.ErrRunNotFound)
 	// errDSHNotificationDropped reports a run whose event stream lost a
 	// notification: its timeline can no longer be complete.
 	errDSHNotificationDropped = errors.New("dsh backend: notification dropped for session")
@@ -359,10 +364,11 @@ func (b *Backend) publishTerminal(ctx context.Context, state *runState, terminal
 	b.finishRun(ctx, state, stateFailed)
 }
 
-// Signal accepts and drops signals. The dsh SDK has no out-of-band signal
-// channel; forwarding a signal as a follow-up prompt would publish a second
-// turn after this run's terminal milestone, violating terminal closure.
-// Capabilities declares SupportsSignal:false.
+// Signal rejects every signal. The dsh SDK has no out-of-band signal channel;
+// forwarding a signal as a follow-up prompt would publish a second turn after
+// this run's terminal milestone, violating terminal closure. Capabilities
+// declares SupportsSignal:false, and the router and supervisor gates honor it
+// — this rejection is the port's own honesty for callers that bypass them.
 func (b *Backend) Signal(_ context.Context, runID string, signal *agentoscore.Signal) error {
 	if runID == "" {
 		return fmt.Errorf("%w: run id is required", agentoscore.ErrInvalidSignal)
@@ -376,11 +382,7 @@ func (b *Backend) Signal(_ context.Context, runID string, signal *agentoscore.Si
 		return fmt.Errorf("%w: signal type is required", agentoscore.ErrInvalidSignal)
 	}
 
-	if _, ok := b.run(runID); !ok {
-		return fmt.Errorf("%w: run %s", errDSHRunNotFound, runID)
-	}
-
-	return nil
+	return fmt.Errorf("%w: dsh backend has no out-of-band signal channel", agentoscore.ErrUnsupportedByBackend)
 }
 
 // Control applies a run control intent. Cancel is honored at the adapter level:

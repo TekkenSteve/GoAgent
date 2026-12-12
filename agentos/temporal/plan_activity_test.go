@@ -960,10 +960,18 @@ func (r *fakePlanRuntime) Status(context.Context, agentos.RunRef) (agentos.RunSt
 	return agentos.RunStatus{RunID: "run-1", LifecycleState: "completed", UpdatedAt: time.Now()}, nil
 }
 
-func (r *fakePlanRuntime) Control(_ context.Context, _ agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r *fakePlanRuntime) Control(_ context.Context, _ agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	r.control = control.Operation
 
-	return nil
+	return &agentos.RunCommand{State: agentos.CommandDelivered}, nil
+}
+
+func (r *fakePlanRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
+}
+
+func (r *fakePlanRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *fakePlanRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {

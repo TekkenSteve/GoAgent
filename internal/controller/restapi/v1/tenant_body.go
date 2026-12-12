@@ -71,6 +71,23 @@ func (planSpecBody) applyTenant(spec *agentos.RunPlanSpec, accountID, projectID 
 	spec.AccountID, spec.ProjectID = accountID, projectID
 }
 
+// fillResourceTenant fills omitted tenant fields on a nested ResourceRef from
+// the authenticated scope without overwriting a caller-supplied foreign tenant,
+// so the engine still rejects cross-tenant nested references.
+func fillResourceTenant(ref *agentosprocess.ResourceRef, accountID, projectID string) {
+	if ref.Kind == "" && ref.ResourceID == "" {
+		return
+	}
+
+	if ref.AccountID == "" {
+		ref.AccountID = accountID
+	}
+
+	if ref.ProjectID == "" {
+		ref.ProjectID = projectID
+	}
+}
+
 // processSpecBody adapts a process Spec.
 type processSpecBody struct{}
 
@@ -78,6 +95,7 @@ func (processSpecBody) projectID(spec *agentosprocess.Spec) string { return spec
 
 func (processSpecBody) applyTenant(spec *agentosprocess.Spec, accountID, projectID string) {
 	spec.AccountID, spec.ProjectID = accountID, projectID
+	fillResourceTenant(&spec.Resource, accountID, projectID)
 }
 
 // ledgerEntryBody adapts a LedgerEntrySpec.
@@ -87,6 +105,7 @@ func (ledgerEntryBody) projectID(spec *agentosprocess.LedgerEntrySpec) string { 
 
 func (ledgerEntryBody) applyTenant(spec *agentosprocess.LedgerEntrySpec, accountID, projectID string) {
 	spec.AccountID, spec.ProjectID = accountID, projectID
+	fillResourceTenant(&spec.Resource, accountID, projectID)
 }
 
 // governedActionBody adapts a GovernedActionSpec.
@@ -98,6 +117,7 @@ func (governedActionBody) projectID(spec *agentosprocess.GovernedActionSpec) str
 
 func (governedActionBody) applyTenant(spec *agentosprocess.GovernedActionSpec, accountID, projectID string) {
 	spec.AccountID, spec.ProjectID = accountID, projectID
+	fillResourceTenant(&spec.Resource, accountID, projectID)
 }
 
 // worksetBody adapts a WorksetSpec.
@@ -107,4 +127,5 @@ func (worksetBody) projectID(spec *agentosprocess.WorksetSpec) string { return s
 
 func (worksetBody) applyTenant(spec *agentosprocess.WorksetSpec, accountID, projectID string) {
 	spec.AccountID, spec.ProjectID = accountID, projectID
+	fillResourceTenant(&spec.Resource, accountID, projectID)
 }

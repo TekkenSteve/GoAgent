@@ -127,7 +127,7 @@ func newMixedBackendAdapter(t *testing.T, planID, httpNodeID, summaryArtifact st
 	require.NoError(t, registry.Register(grpcRef, grpcBackend))
 
 	runIndex := memory.NewAgentOSRunIndex()
-	router, err := agentosruntime.NewRouter(registry, runIndex)
+	router, err := agentosruntime.NewRouter(registry, runIndex, agentosruntime.NewMemoryRunAttemptStore(), agentosruntime.NewMemoryRunCommandStore(), agentosruntime.NewMemoryRunDispatchOutbox())
 	require.NoError(t, err)
 
 	runtime := routerRuntime{router: router}
@@ -189,8 +189,16 @@ func (r routerRuntime) Status(ctx context.Context, ref agentos.RunRef) (agentos.
 	return r.router.Status(ctx, ref)
 }
 
-func (r routerRuntime) Control(ctx context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r routerRuntime) Control(ctx context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	return r.router.Control(ctx, ref, control)
+}
+
+func (r routerRuntime) GetRunCommands(ctx context.Context, ref agentos.RunRef) ([]agentos.RunCommand, error) {
+	return r.router.GetRunCommands(ctx, ref)
+}
+
+func (r routerRuntime) GetRunAttempts(ctx context.Context, ref agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return r.router.GetRunAttempts(ctx, ref)
 }
 
 func (r routerRuntime) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {

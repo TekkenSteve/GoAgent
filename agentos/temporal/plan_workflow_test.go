@@ -637,17 +637,34 @@ func (r *planNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agento
 	return out.Status, nil
 }
 
-func (r *planNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r *planNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	input := &controlPlanNodeInput{RunID: ref.RunID, AccountID: ref.AccountID, ProjectID: ref.ProjectID}
 	if control != nil {
 		input.Control = *control
 	}
 
-	return r.mocks.control(context.Background(), input)
+	if err := r.mocks.control(context.Background(), input); err != nil {
+		return nil, err
+	}
+
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (r *planNexusRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
 }
 
 func (r *planNexusRuntime) Signal(context.Context, agentos.RunRef, *agentoscore.Signal) error {
 	return nil
+}
+
+func (r *planNexusRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *planNexusRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {
@@ -1515,8 +1532,21 @@ func (r *mixedBackendRuntime) Status(_ context.Context, ref agentos.RunRef) (age
 	return status, nil
 }
 
-func (r *mixedBackendRuntime) Control(context.Context, agentos.RunRef, *agentoscore.ControlRequest) error {
-	return nil
+func (r *mixedBackendRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (r *mixedBackendRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
+}
+
+func (r *mixedBackendRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *mixedBackendRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {

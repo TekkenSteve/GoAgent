@@ -86,6 +86,8 @@ func registerAgentOSRunRoutes(apiV1Group fiber.Router, r *V1, eventIngest *event
 	if agentOSRuntime != nil {
 		apiV1Group.Post("/agentos/runs", r.startAgentOSRun)
 		apiV1Group.Get("/agentos/runs/:run_id/status", r.statusAgentOSRun)
+		apiV1Group.Get("/agentos/runs/:run_id/attempts", r.listAgentOSRunAttempts)
+		apiV1Group.Get("/agentos/runs/:run_id/commands", r.listAgentOSRunCommands)
 		apiV1Group.Post("/agentos/runs/:run_id/signals", r.signalAgentOSRun)
 		apiV1Group.Post("/agentos/runs/:run_id/control", r.controlAgentOSRun)
 	}

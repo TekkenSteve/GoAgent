@@ -184,7 +184,8 @@ func handleFakePrompt(w io.Writer, id json.RawMessage, script string, params jso
 }
 
 // emitFakeStream writes a scripted turn — two text deltas, a tool call and its
-// result, and a completed turn/end — followed by an idle status.
+// result, two usage reports (one per LLM call inside the turn), and a
+// completed turn/end — followed by an idle status.
 func emitFakeStream(w io.Writer, params json.RawMessage) {
 	var p sessionPromptParams
 	if err := json.Unmarshal(params, &p); err != nil {

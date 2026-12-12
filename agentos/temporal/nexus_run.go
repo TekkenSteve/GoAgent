@@ -440,7 +440,9 @@ func (a *NexusRunActivities) StatusRunActivity(ctx context.Context, in nexusRunS
 
 // CancelRunActivity requests run cancellation via the AgentOS runtime.
 func (a *NexusRunActivities) CancelRunActivity(ctx context.Context, in nexusRunControlInput) error {
-	if err := a.Runtime.Control(ctx, agentos.RunRef{
+	// The command record is durable under the caller's idempotency key; the
+	// activity's contract is whether the handoff succeeded.
+	if _, err := a.Runtime.Control(ctx, agentos.RunRef{
 		RunID:     in.RunID,
 		AccountID: in.AccountID,
 		ProjectID: in.ProjectID,
@@ -540,7 +542,7 @@ func newNexusRunControlOperation(runtime agentos.Runtime) nexus.Operation[nexusa
 	return nexus.NewSyncOperation(
 		nexusapi.RunControlOperationName,
 		func(ctx context.Context, req nexusapi.RunControlRequest, _ nexus.StartOperationOptions) (struct{}, error) {
-			if err := runtime.Control(ctx, nexusRunRef(req.RunID), req.Control); err != nil {
+			if _, err := runtime.Control(ctx, nexusRunRef(req.RunID), req.Control); err != nil {
 				return struct{}{}, mapNexusRunError(err, "run.control")
 			}
 

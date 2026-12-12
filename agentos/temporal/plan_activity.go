@@ -512,11 +512,15 @@ func (a *PlanActivities) ControlPlanNodeActivity(ctx context.Context, input *con
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	return a.Runtime.Control(ctx, agentos.RunRef{
+	// The command record is durable under the control request's idempotency
+	// key; the activity's contract is whether the handoff succeeded.
+	_, err := a.Runtime.Control(ctx, agentos.RunRef{
 		RunID:     input.RunID,
 		AccountID: input.AccountID,
 		ProjectID: input.ProjectID,
 	}, &input.Control)
+
+	return err
 }
 
 type signalPlanNodeInput struct {

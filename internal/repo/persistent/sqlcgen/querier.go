@@ -9,6 +9,15 @@ import (
 )
 
 type Querier interface {
+	// Run command acceptance and settlement. The (run, key) partial unique index
+	// is the claim: INSERT ... ON CONFLICT DO NOTHING means exactly one accept per
+	// stated intent, and the guarded UPDATEs mean a settled command cannot be
+	// rewritten late.
+	// AcceptRunCommand inserts the durable intent. Zero rows means a command
+	// already exists for this (run, key) — the caller reads it and reconciles.
+	// Unkeyed requests carry '' and never conflict (the partial index excludes
+	// them), so each is the distinct intent it is.
+	AcceptRunCommand(ctx context.Context, arg AcceptRunCommandParams) (int64, error)
 	// AdvancePlanEventSequence publishes the sequence number the locked append
 	// handed out.
 	AdvancePlanEventSequence(ctx context.Context, arg AdvancePlanEventSequenceParams) error
@@ -50,6 +59,18 @@ type Querier interface {
 	// NOTHING plus RETURNING means no row comes back when the key already
 	// exists, and the caller then reads the stored status instead.
 	ClaimGovernedActionStatusUpdate(ctx context.Context, arg ClaimGovernedActionStatusUpdateParams) ([]byte, error)
+	// Run attempt claims and receipts. The attempt id is the claim: INSERT ...
+	// ON CONFLICT DO NOTHING means exactly one writer claims a dispatch, and the
+	// guarded UPDATEs mean a settled attempt cannot be overwritten late.
+	// ClaimRunAttempt inserts the dispatch intent. Zero rows means the attempt
+	// already exists — the caller reads it and reconciles; it never re-dispatches
+	// blindly.
+	ClaimRunAttempt(ctx context.Context, arg ClaimRunAttemptParams) (int64, error)
+	// ClaimRunDispatches claims a batch and reads each claimed row's spec. The
+	// lease is the claim: a row is not re-claimed until its lease lapses, so a
+	// crash mid-redrive is covered by the lease expiring — at-least-once, never
+	// at-most-once.
+	ClaimRunDispatches(ctx context.Context, arg ClaimRunDispatchesParams) ([]ClaimRunDispatchesRow, error)
 	// ClaimRunOutboxFacts claims a batch and reads the fact each claimed row
 	// references, plus the run's registration for the tenant. Four decisions are
 	// load-bearing here:
@@ -78,6 +99,14 @@ type Querier interface {
 	// plus RETURNING means no row comes back when the key already exists, and
 	// the caller then reads the stored status instead.
 	ClaimWorksetStatusUpdate(ctx context.Context, arg ClaimWorksetStatusUpdateParams) ([]byte, error)
+	// CompleteRunDispatch drops the row whose dispatch settled. A row exists
+	// exactly while its acceptance still owes a dispatch.
+	CompleteRunDispatch(ctx context.Context, runID string) (int64, error)
+	// DeferRunDispatch records a failed redrive and parks the row behind the
+	// supplied backoff. The backoff is the caller's: it knows whether the
+	// failure was a lease-gated unknown (wait out the dispatch lease) or a
+	// backend refusal.
+	DeferRunDispatch(ctx context.Context, arg DeferRunDispatchParams) (int64, error)
 	// DeleteAgent removes an agent record.
 	DeleteAgent(ctx context.Context, agentID string) error
 	// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
@@ -91,6 +120,15 @@ type Querier interface {
 	// DeleteWorkflowTemplate removes a template the account owns. A foreign id
 	// removes nothing, which the caller reports as not found.
 	DeleteWorkflowTemplate(ctx context.Context, arg DeleteWorkflowTemplateParams) (int64, error)
+	// Run dispatch outbox: acceptance writes, dispatch completion drops, the
+	// relay re-drives what remains. Claiming follows the run event outbox's
+	// discipline: FOR UPDATE SKIP LOCKED keeps two relays off the same row, the
+	// lease parks an in-flight row until it lapses, and readiness is ordered so
+	// the oldest acceptance is re-driven first.
+	// EnqueueRunDispatch records the acceptance's dispatch intent. The run id is
+	// the identity: a replayed acceptance converges on the one row instead of
+	// queueing a second dispatch.
+	EnqueueRunDispatch(ctx context.Context, arg EnqueueRunDispatchParams) (int64, error)
 	// EnqueueRunEventOutbox records a stored event's publication intent. The
 	// outbox row is a claim check — the event's identity and nothing else — and
 	// the conflict clause keeps a replayed append from queueing a fact that is
@@ -195,6 +233,8 @@ type Querier interface {
 	// GetProcessStatusByIdempotencyKey resolves a status update through its
 	// tenant-scoped idempotency key.
 	GetProcessStatusByIdempotencyKey(ctx context.Context, arg GetProcessStatusByIdempotencyKeyParams) ([]byte, error)
+	// GetRunAttempt loads one attempt row.
+	GetRunAttempt(ctx context.Context, attemptID string) (GetRunAttemptRow, error)
 	// Run backend ownership: which backend kind and name owns each run, keyed by
 	// run id and deduplicated per tenant by idempotency key. The run/event outbox
 	// claim joins this table for the tenant, so resolution here is on the
@@ -206,6 +246,8 @@ type Querier interface {
 	// GetRunBackendIndexByIdempotencyKey resolves an ownership row through the
 	// tenant-scoped idempotency key, so a replayed bind finds its original run.
 	GetRunBackendIndexByIdempotencyKey(ctx context.Context, arg GetRunBackendIndexByIdempotencyKeyParams) (GetRunBackendIndexByIdempotencyKeyRow, error)
+	// GetRunCommand loads one command row.
+	GetRunCommand(ctx context.Context, commandID string) (GetRunCommandRow, error)
 	// GetWorkflowTemplate loads one template by ID.
 	// GetWorkflowTemplate reads a template by id, scoped to its owning account. The
 	// account is part of the lookup rather than a check afterwards: a foreign id
@@ -339,6 +381,14 @@ type Querier interface {
 	// plan/account/project/action filters are empty-string-means-absent; a NULL
 	// row_limit is LIMIT ALL.
 	ListRecoverablePlanCommands(ctx context.Context, arg ListRecoverablePlanCommandsParams) ([]PlanCommand, error)
+	// ListRunAttempts loads a run's attempts oldest-first: attempt ids derive
+	// from the run id and a dispatch ordinal, so lexical order is dispatch order.
+	ListRunAttempts(ctx context.Context, runID string) ([]ListRunAttemptsRow, error)
+	// ListRunCommands loads a run's commands oldest-first.
+	ListRunCommands(ctx context.Context, runID string) ([]ListRunCommandsRow, error)
+	// ListRunCommandsInState loads a run's commands in one state — the
+	// observation path reads the delivered ones it may settle.
+	ListRunCommandsInState(ctx context.Context, arg ListRunCommandsInStateParams) ([]ListRunCommandsInStateRow, error)
 	// ListRunEvents reads a run's projected milestones in sequence order,
 	// resuming after a cursor. This is the run's authoritative history: the same
 	// durable timeline the projector wrote, minus the transient byte deltas that
@@ -370,6 +420,20 @@ type Querier interface {
 	// still unpublished, so an outbox that is being drained stays bounded and an
 	// empty outbox is the whole delivery state.
 	MarkConversationOutboxPublished(ctx context.Context, eventIds []string) error
+	// MarkRunCommandDelivered moves an accepted command to delivered. The state
+	// guard is the protocol: a refused or failed command cannot be delivered
+	// late, and a duplicate delivery settles idempotently.
+	MarkRunCommandDelivered(ctx context.Context, commandID string) (int64, error)
+	// MarkRunCommandEffectObserved settles a delivered command whose effect the
+	// backend's observable state showed. Only observation reaches it; a
+	// duplicate observation settles idempotently.
+	MarkRunCommandEffectObserved(ctx context.Context, commandID string) (int64, error)
+	// MarkRunCommandFailed records a failed handoff. Idempotent on its own
+	// terminal state.
+	MarkRunCommandFailed(ctx context.Context, arg MarkRunCommandFailedParams) (int64, error)
+	// MarkRunCommandUnsupported records a capability refusal. Idempotent on its
+	// own terminal state.
+	MarkRunCommandUnsupported(ctx context.Context, arg MarkRunCommandUnsupportedParams) (int64, error)
 	// MarkRunOutboxFailed records a failed attempt and defers the row by the
 	// supplied backoff, computed against the database clock the readiness
 	// comparison uses.
@@ -377,10 +441,32 @@ type Querier interface {
 	// MarkRunOutboxPublished drops the rows whose publish succeeded. There is no
 	// published flag: a row exists exactly while its fact is still unpublished.
 	MarkRunOutboxPublished(ctx context.Context, eventIds []string) error
+	// ReclaimFailedRunAttempt moves a definitively refused attempt back to
+	// dispatching so the same identity is re-dispatched. The WHERE guard keeps
+	// every other state untouched: started/dispatching/unknown attempts are not
+	// claimable.
+	ReclaimFailedRunAttempt(ctx context.Context, attemptID string) (int64, error)
 	// RecordPlanMetric appends one metric sample. DO NOTHING keeps the first
 	// sample for an identity; zero affected rows means the identity already
 	// exists and the caller resolves the collision through the key.
 	RecordPlanMetric(ctx context.Context, arg RecordPlanMetricParams) (int64, error)
+	// RecordRunAttemptFailed settles a dispatching attempt as definitively
+	// refused before any execution existed. A probe-confirmed absence resolves an
+	// unknown attempt the same way — the outcome is settled, only late. A
+	// duplicate failure for an already-failed attempt is the same fact twice and
+	// settles idempotently.
+	RecordRunAttemptFailed(ctx context.Context, attemptID string) (int64, error)
+	// RecordRunAttemptReceipt settles a dispatching or unknown attempt as
+	// started. The state guard is the protocol: a failed attempt cannot be
+	// started by a late receipt. A receipt for an already-started attempt is the
+	// same fact twice (the dispatcher and a reconciler can both hold it), so it
+	// is idempotent — the CASE and COALESCE keep the first task id and receipt
+	// time rather than letting the later writer move them.
+	RecordRunAttemptReceipt(ctx context.Context, arg RecordRunAttemptReceiptParams) (int64, error)
+	// RecordRunAttemptUnknown settles a dispatching attempt as explicitly
+	// unresolved: the dispatch may have reached the backend and nothing
+	// established otherwise. A duplicate unknown is the same fact twice.
+	RecordRunAttemptUnknown(ctx context.Context, attemptID string) (int64, error)
 	// SavePlanMetricCheckpoint writes a checkpoint, updating only when the stored
 	// sequence has not moved past the incoming one. Zero affected rows is the
 	// caller's backward-sequence case.

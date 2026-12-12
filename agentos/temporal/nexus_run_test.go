@@ -99,17 +99,30 @@ func (f *fakeNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agento
 	return next, nil
 }
 
-func (f *fakeNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (f *fakeNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if control == nil {
-		return agentoscore.ErrInvalidControlOperation
+		return nil, agentoscore.ErrInvalidControlOperation
 	}
 
 	f.controls[ref.RunID] = append(f.controls[ref.RunID], control.Operation)
 
-	return nil
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (f *fakeNexusRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
+}
+
+func (f *fakeNexusRuntime) GetRunAttempts(_ context.Context, _ agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (f *fakeNexusRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {

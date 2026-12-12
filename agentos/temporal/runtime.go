@@ -44,6 +44,12 @@ func (r *runtime) ResolveBackend(ref agentos.BackendRef) (agentosruntime.AgentBa
 
 type runtimeRunBackendIndexFactory func(cfg *RuntimeConfig) (RunBackendIndex, func() error, error)
 
+type runtimeRunAttemptStoreFactory func(cfg *RuntimeConfig) (agentosruntime.RunAttemptStore, func() error, error)
+
+type runtimeRunCommandStoreFactory func(cfg *RuntimeConfig) (agentosruntime.RunCommandStore, func() error, error)
+
+type runtimeRunDispatchOutboxFactory func(cfg *RuntimeConfig) (agentosruntime.RunDispatchOutbox, func() error, error)
+
 var (
 	// ErrRuntimePostgresURLRequired reports a missing Postgres URL in the runtime config.
 	ErrRuntimePostgresURLRequired = errors.New("agentos temporal runtime: postgres url is required")
@@ -52,6 +58,9 @@ var (
 	errRuntimeNilTemporalClient       = errors.New("agentos temporal runtime: nil temporal client")
 	errRuntimeNotConfigured           = errors.New("agentos temporal runtime: runtime is not configured")
 	errRuntimeRunBackendIndexRequired = errors.New("agentos temporal runtime: run backend index is required")
+	errRuntimeRunAttemptsRequired     = errors.New("agentos temporal runtime: run attempt store is required")
+	errRuntimeRunCommandsRequired     = errors.New("agentos temporal runtime: run command store is required")
+	errRuntimeRunDispatchesRequired   = errors.New("agentos temporal runtime: run dispatch outbox is required")
 )
 
 func runtimeRunBackendIndexFromPostgres(cfg *RuntimeConfig) (backend RunBackendIndex, cleanup func() error, err error) {
@@ -65,6 +74,57 @@ func runtimeRunBackendIndexFromPostgres(cfg *RuntimeConfig) (backend RunBackendI
 	}
 
 	return temporalrepo.NewRunBackendIndexRepo(pg), func() error {
+		pg.Close()
+
+		return nil
+	}, nil
+}
+
+func runtimeRunAttemptStoreFromPostgres(cfg *RuntimeConfig) (store agentosruntime.RunAttemptStore, cleanup func() error, err error) {
+	if cfg.PostgresURL == "" {
+		return nil, nil, ErrRuntimePostgresURLRequired
+	}
+
+	pg, err := newRuntimePostgres(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("agentos temporal runtime postgres: %w", err)
+	}
+
+	return temporalrepo.NewRunAttemptRepo(pg), func() error {
+		pg.Close()
+
+		return nil
+	}, nil
+}
+
+func runtimeRunCommandStoreFromPostgres(cfg *RuntimeConfig) (store agentosruntime.RunCommandStore, cleanup func() error, err error) {
+	if cfg.PostgresURL == "" {
+		return nil, nil, ErrRuntimePostgresURLRequired
+	}
+
+	pg, err := newRuntimePostgres(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("agentos temporal runtime postgres: %w", err)
+	}
+
+	return temporalrepo.NewRunCommandRepo(pg), func() error {
+		pg.Close()
+
+		return nil
+	}, nil
+}
+
+func runtimeRunDispatchOutboxFromPostgres(cfg *RuntimeConfig) (outbox agentosruntime.RunDispatchOutbox, cleanup func() error, err error) {
+	if cfg.PostgresURL == "" {
+		return nil, nil, ErrRuntimePostgresURLRequired
+	}
+
+	pg, err := newRuntimePostgres(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("agentos temporal runtime postgres: %w", err)
+	}
+
+	return temporalrepo.NewRunDispatchOutboxRepo(pg), func() error {
 		pg.Close()
 
 		return nil
@@ -182,12 +242,28 @@ func (r *runtime) Status(ctx context.Context, ref agentos.RunRef) (agentos.RunSt
 	return r.router.Status(ctx, ref)
 }
 
-func (r *runtime) Control(ctx context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r *runtime) GetRunAttempts(ctx context.Context, ref agentos.RunRef) ([]agentos.RunAttempt, error) {
 	if r == nil || r.router == nil {
-		return errRuntimeNotConfigured
+		return nil, errRuntimeNotConfigured
+	}
+
+	return r.router.GetRunAttempts(ctx, ref)
+}
+
+func (r *runtime) Control(ctx context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
+	if r == nil || r.router == nil {
+		return nil, errRuntimeNotConfigured
 	}
 
 	return r.router.Control(ctx, ref, control)
+}
+
+func (r *runtime) GetRunCommands(ctx context.Context, ref agentos.RunRef) ([]agentos.RunCommand, error) {
+	if r == nil || r.router == nil {
+		return nil, errRuntimeNotConfigured
+	}
+
+	return r.router.GetRunCommands(ctx, ref)
 }
 
 func (r *runtime) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
@@ -230,12 +306,16 @@ func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConf
 
 	r.closers = append(r.closers, closers...)
 
-	if opts.runBackendIndex == nil {
-		return errRuntimeRunBackendIndexRequired
+	if err := requireRunStores(opts); err != nil {
+		return err
 	}
 
-	router, err := agentosruntime.NewRouter(registry, opts.runBackendIndex)
+	router, err := agentosruntime.NewRouter(registry, opts.runBackendIndex, opts.runAttempts, opts.runCommands, opts.runDispatches)
 	if err != nil {
+		return err
+	}
+
+	if err := r.startDispatchRelay(router, opts); err != nil {
 		return err
 	}
 
@@ -244,6 +324,25 @@ func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConf
 	}
 
 	r.router = router
+
+	return nil
+}
+
+// requireRunStores refuses router construction without the durable records:
+// the dispatch and command protocols are not optional layers a router can
+// run without, so their absence is a configuration error, not a degraded
+// mode.
+func requireRunStores(opts *runtimeOptions) error {
+	switch {
+	case opts.runBackendIndex == nil:
+		return errRuntimeRunBackendIndexRequired
+	case opts.runAttempts == nil:
+		return errRuntimeRunAttemptsRequired
+	case opts.runCommands == nil:
+		return errRuntimeRunCommandsRequired
+	case opts.runDispatches == nil:
+		return errRuntimeRunDispatchesRequired
+	}
 
 	return nil
 }
@@ -299,7 +398,107 @@ func (r *runtime) runtimeOptionsWithDefaultRunBackendIndex(cfg *RuntimeConfig, o
 		}
 	}
 
+	if err := r.fillDefaultRunStores(cfg, opts); err != nil {
+		return nil, err
+	}
+
 	return opts, nil
+}
+
+// fillDefaultRunStores builds the Postgres-backed attempt and command
+// stores when no explicit ones were provided, mirroring the run backend
+// index default. An explicitly provided nil (no store) is a configuration
+// error caught at router construction, not something this default papers
+// over.
+func (r *runtime) fillDefaultRunStores(cfg *RuntimeConfig, opts *runtimeOptions) error {
+	// A hand-built runtimeOptions may carry no factory at all (tests, and
+	// callers assembling options field by field): leave the store as given.
+	// NewRuntime's buildRuntimeOptions always installs the factories, so the
+	// default path is the only one this guard affects.
+	if opts.runAttempts == nil && opts.runAttemptsFactory != nil {
+		if err := fillDefaultStore(cfg, opts.runAttemptsFactory, func(store agentosruntime.RunAttemptStore) {
+			opts.runAttempts = store
+		}, r.addCloser); err != nil {
+			return err
+		}
+	}
+
+	if opts.runCommands == nil && opts.runCommandsFactory != nil {
+		if err := fillDefaultStore(cfg, opts.runCommandsFactory, func(store agentosruntime.RunCommandStore) {
+			opts.runCommands = store
+		}, r.addCloser); err != nil {
+			return err
+		}
+	}
+
+	if opts.runDispatches == nil && opts.runDispatchesFactory != nil {
+		if err := fillDefaultStore(cfg, opts.runDispatchesFactory, func(outbox agentosruntime.RunDispatchOutbox) {
+			opts.runDispatches = outbox
+		}, r.addCloser); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// fillDefaultStore is the one default-build shape both stores share: build,
+// keep, and register the cleanup the runtime owes on shutdown.
+func fillDefaultStore[T any](
+	cfg *RuntimeConfig,
+	factory func(*RuntimeConfig) (T, func() error, error),
+	keep func(T),
+	addCloser func(func() error),
+) error {
+	store, closeFn, err := factory(cfg)
+	if err != nil {
+		return err
+	}
+
+	// A factory may answer "nothing to build" with an untyped nil in its
+	// interface position; compared through any() because T is unconstrained.
+	if any(store) == nil {
+		return nil
+	}
+
+	keep(store)
+
+	addCloser(closeFn)
+
+	return nil
+}
+
+// addCloser registers a cleanup the runtime owes on shutdown; nil is a
+// factory that opened nothing.
+// startDispatchRelay runs the outbox relay for the lifetime of the runtime:
+// accepted runs whose dispatch never settled are re-driven without the
+// caller's help. The relay is the control plane's own loop — not an opt-in —
+// because an acceptance the platform does not finish is a broken promise.
+func (r *runtime) startDispatchRelay(router *agentosruntime.Router, opts *runtimeOptions) error {
+	relay, err := agentosruntime.NewRunDispatchRelay(router, opts.runDispatches)
+	if err != nil {
+		return fmt.Errorf("agentos temporal runtime - dispatch relay: %w", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		relay.Run(ctx)
+	}()
+
+	r.addCloser(func() error {
+		cancel()
+
+		<-done
+
+		return nil
+	})
+
+	return nil
 }
 
 func (r *runtime) addCloser(closeFn func() error) {
@@ -311,6 +510,9 @@ func (r *runtime) addCloser(closeFn func() error) {
 func buildRuntimeOptions(options []RuntimeOption) runtimeOptions {
 	opts := runtimeOptions{
 		runBackendIndexFactory: runtimeRunBackendIndexFromPostgres,
+		runAttemptsFactory:     runtimeRunAttemptStoreFromPostgres,
+		runCommandsFactory:     runtimeRunCommandStoreFromPostgres,
+		runDispatchesFactory:   runtimeRunDispatchOutboxFromPostgres,
 	}
 
 	for _, option := range options {

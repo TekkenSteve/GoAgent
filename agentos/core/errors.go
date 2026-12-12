@@ -59,6 +59,22 @@ var (
 	ErrInvalidTrigger = errors.New("agentos: invalid trigger")
 	// ErrInvalidTriggerScope reports an invalid trigger scope.
 	ErrInvalidTriggerScope = errors.New("agentos: invalid trigger scope")
+	// ErrUnsupportedByBackend reports an operation the addressed backend does
+	// not implement. It is a capability fact, not a failure: the caller asked
+	// for something the backend never claimed to do.
+	ErrUnsupportedByBackend = errors.New("agentos: operation not supported by backend")
+	// ErrRunNotFound reports a backend's definitive answer that a run it owns
+	// does not exist. It is the negative a dispatch reconciliation relies on:
+	// a backend that answers with it is asserting the run was never started
+	// there (or is gone), not that it is momentarily unreachable. Backends
+	// whose remote cannot answer that reliably must not wrap it.
+	ErrRunNotFound = errors.New("agentos: run not found by backend")
+	// ErrAttemptDispatchUnknown reports a dispatch whose outcome could not be
+	// established: the remote call was made (or may have been made) and no
+	// definitive answer — receipt, rejection, or the backend's own negative —
+	// exists. The run is not re-dispatched on this error; a human or a
+	// reconciliation loop resolves it against the backend first.
+	ErrAttemptDispatchUnknown = errors.New("agentos: run dispatch outcome unknown")
 	// ErrInvalidTenantScope reports a missing or malformed tenant identity.
 	ErrInvalidTenantScope = errors.New("agentos: invalid tenant scope")
 	// ErrInvalidPrincipal reports an incomplete or unknown-source principal.

@@ -29,8 +29,10 @@ func TestBackendConformance(t *testing.T) {
 
 	probe := &agentosruntimetest.SubscriberProbe{}
 
+	remote := &conformanceRemote{}
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handleConformanceRequest(t, w, r)
+		handleConformanceRequest(t, remote, w, r)
 	}))
 	defer server.Close()
 
@@ -47,34 +49,44 @@ func TestBackendConformance(t *testing.T) {
 		Backend:         backend,
 		Ref:             backend.config.Ref(),
 		StatusState:     "running",
+		NegativeTrust:   agentosruntimetest.NegativeConservative,
 		SubscriberProbe: probe,
 	})
 }
 
-func handleConformanceRequest(t *testing.T, w http.ResponseWriter, r *http.Request) {
+// conformanceRemote is the honest remote behind the conformance backend: it
+// knows the one run it started and answers not-found for anything else —
+// absence the backend surfaces without claiming it as proven.
+type conformanceRemote struct {
+	startedRun string
+}
+
+func handleConformanceRequest(t *testing.T, remote *conformanceRemote, w http.ResponseWriter, r *http.Request) {
 	t.Helper()
 
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == _RUNS:
-		handleConformanceStart(t, w, r)
+		handleConformanceStart(t, remote, w, r)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/signals"):
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/control"):
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/status"):
-		writeConformanceStatus(w)
+		writeConformanceStatusForRun(t, remote, w, r)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func handleConformanceStart(t *testing.T, w http.ResponseWriter, r *http.Request) {
+func handleConformanceStart(t *testing.T, remote *conformanceRemote, w http.ResponseWriter, r *http.Request) {
 	t.Helper()
 
 	var req startRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		t.Fatalf("decode start: %v", err)
 	}
+
+	remote.startedRun = req.RunID
 
 	status := agentos.RunStatus{
 		RunID:          req.RunID,
@@ -84,9 +96,19 @@ func handleConformanceStart(t *testing.T, w http.ResponseWriter, r *http.Request
 	writeJSONStatus(w, &status)
 }
 
-func writeConformanceStatus(w http.ResponseWriter) {
+func writeConformanceStatusForRun(t *testing.T, remote *conformanceRemote, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+
+	// The remote knows the run it started; anything else is not-found — the
+	// absence the backend surfaces without claiming it as proven.
+	if !strings.HasSuffix(r.URL.Path, "/"+remote.startedRun+"/status") {
+		http.NotFound(w, r)
+
+		return
+	}
+
 	writeJSONStatus(w, &agentos.RunStatus{
-		RunID:          "agentos-conformance-run",
+		RunID:          remote.startedRun,
 		LifecycleState: "running",
 		UpdatedAt:      time.Date(2026, 6, 16, 12, 1, 0, 0, time.UTC),
 	})

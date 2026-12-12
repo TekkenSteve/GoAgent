@@ -10,6 +10,7 @@ import (
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime/agentosruntimetest"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 )
@@ -57,6 +58,7 @@ func TestBackendConformance(t *testing.T) {
 		Backend:         backend,
 		Ref:             backend.config.Ref(),
 		StatusState:     "running",
+		NegativeTrust:   agentosruntimetest.NegativeDefinitive,
 		SubscriberProbe: probe,
 	})
 }
@@ -245,6 +247,9 @@ func TestBackendStatusUsesQueryWhenConfigured(t *testing.T) {
 	t.Parallel()
 
 	temporalClient := &fakeTemporalClient{
+		// The workflow exists: the query path answers it; absence has its own
+		// tests below.
+		startedWorkflowID: agentosExternalRun1,
 		queryValue: &encodedStatus{status: agentos.RunStatus{
 			RunID:          "run-1",
 			LifecycleState: "paused",
@@ -265,6 +270,51 @@ func TestBackendStatusUsesQueryWhenConfigured(t *testing.T) {
 
 	if temporalClient.queryType != "agentos_status" || status.LifecycleState != "paused" || status.Progress == nil || status.Progress.Current != 7 {
 		t.Fatalf("unexpected status/query: status=%#v query=%q", status, temporalClient.queryType)
+	}
+}
+
+// A query against a workflow id that does not exist is the definitive
+// negative dispatch reconciliation re-arms an attempt on: it must surface as
+// the core contract's ErrRunNotFound, not as an opaque query failure.
+func TestBackendStatusNotFoundIsDefinitive(t *testing.T) {
+	t.Parallel()
+
+	temporalClient := &fakeTemporalClient{
+		queryErr: &serviceerror.NotFound{
+			Message: "workflow not found: run-gone",
+		},
+	}
+	backend := newTestBackend(t, temporalClient, &Config{
+		Name:         "langgraph-main",
+		TaskQueue:    "langgraph-queue",
+		WorkflowType: "langgraph.agent.v1",
+		QueryType:    "agentos_status",
+	})
+
+	_, err := backend.Status(context.Background(), "run-gone")
+	if !errors.Is(err, agentoscore.ErrRunNotFound) {
+		t.Fatalf("Status error = %v, want ErrRunNotFound", err)
+	}
+}
+
+// Any other query failure is not a negative: it leaves the dispatch outcome
+// unresolved, and unresolved must not masquerade as "never started".
+func TestBackendStatusOtherQueryErrorsAreNotNotFound(t *testing.T) {
+	t.Parallel()
+
+	temporalClient := &fakeTemporalClient{
+		queryErr: &serviceerror.Unavailable{Message: "temporal down"},
+	}
+	backend := newTestBackend(t, temporalClient, &Config{
+		Name:         "langgraph-main",
+		TaskQueue:    "langgraph-queue",
+		WorkflowType: "langgraph.agent.v1",
+		QueryType:    "agentos_status",
+	})
+
+	_, err := backend.Status(context.Background(), "run-1")
+	if errors.Is(err, agentoscore.ErrRunNotFound) {
+		t.Fatalf("Status error = %v, an unavailable service is not a definitive negative", err)
 	}
 }
 
@@ -334,19 +384,22 @@ func TestBackendPublishesLifecycleToDataPlane(t *testing.T) {
 }
 
 type fakeTemporalClient struct {
-	runID            string
-	startOptions     client.StartWorkflowOptions
-	workflow         any
-	startArgs        []any
-	signalWorkflowID string
-	signalName       string
-	signalArg        any
-	queryType        string
-	queryValue       converter.EncodedValue
+	queryErr          error
+	startedWorkflowID string
+	runID             string
+	startOptions      client.StartWorkflowOptions
+	workflow          any
+	startArgs         []any
+	signalWorkflowID  string
+	signalName        string
+	signalArg         any
+	queryType         string
+	queryValue        converter.EncodedValue
 }
 
 func (c *fakeTemporalClient) ExecuteWorkflow(_ context.Context, options *client.StartWorkflowOptions, workflow any, args ...any) (client.WorkflowRun, error) {
 	c.startOptions = *options
+	c.startedWorkflowID = options.ID
 	c.workflow = workflow
 	c.startArgs = args
 
@@ -361,8 +414,19 @@ func (c *fakeTemporalClient) SignalWorkflow(_ context.Context, workflowID, _, si
 	return nil
 }
 
-func (c *fakeTemporalClient) QueryWorkflow(_ context.Context, _, _, queryType string, _ ...any) (converter.EncodedValue, error) {
+// QueryWorkflow answers like Temporal: a workflow the client started is
+// queryable, anything else is NotFound — the definitive negative the
+// production backend maps onto ErrRunNotFound.
+func (c *fakeTemporalClient) QueryWorkflow(_ context.Context, workflowID, _, queryType string, _ ...any) (converter.EncodedValue, error) {
 	c.queryType = queryType
+
+	if c.queryErr != nil {
+		return nil, c.queryErr
+	}
+
+	if workflowID != c.startedWorkflowID {
+		return nil, serviceerror.NewNotFound("workflow not found")
+	}
 
 	return c.queryValue, nil
 }

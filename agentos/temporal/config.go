@@ -147,6 +147,12 @@ type RunBackendIndex = agentosruntime.RunBackendIndex
 type runtimeOptions struct {
 	runBackendIndex        RunBackendIndex
 	runBackendIndexFactory runtimeRunBackendIndexFactory
+	runAttempts            agentosruntime.RunAttemptStore
+	runAttemptsFactory     runtimeRunAttemptStoreFactory
+	runCommands            agentosruntime.RunCommandStore
+	runCommandsFactory     runtimeRunCommandStoreFactory
+	runDispatches          agentosruntime.RunDispatchOutbox
+	runDispatchesFactory   runtimeRunDispatchOutboxFactory
 	backendSelector        RunBackendSelector
 }
 
@@ -157,6 +163,28 @@ type RunBackendSelector interface {
 
 // RuntimeOption customizes runtime construction.
 type RuntimeOption func(*runtimeOptions)
+
+// WithRunAttempts provides the durable run dispatch record.
+func WithRunAttempts(store agentosruntime.RunAttemptStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runAttempts = store
+	}
+}
+
+// WithRunDispatches provides the durable dispatch-intent outbox: the relay
+// re-drives accepted runs whose dispatch never settled.
+func WithRunDispatches(outbox agentosruntime.RunDispatchOutbox) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runDispatches = outbox
+	}
+}
+
+// WithRunCommands provides the durable control-intent record.
+func WithRunCommands(store agentosruntime.RunCommandStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runCommands = store
+	}
+}
 
 // WithRunBackendIndex provides a durable run -> backend route index.
 func WithRunBackendIndex(index RunBackendIndex) RuntimeOption {

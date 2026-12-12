@@ -16,6 +16,26 @@ var errProbeSubscriptionClosed = errors.New("subscription already closed")
 
 const conformanceAfterSequence = 41
 
+// NegativeTrust states what the backend's absence answers may claim — the
+// dual-backend contract the dispatch reconciliation depends on. The router
+// re-arms a dispatch on ErrRunNotFound, so the distinction is a protocol,
+// not a preference: a backend that can prove absence (an in-process
+// registry, a stable workflow id) must wrap ErrRunNotFound; one that cannot
+// must not — claiming an unverified absence would make the router re-dispatch
+// on a lie.
+type NegativeTrust int
+
+const (
+	// NegativeConservative: absence cannot be proven, and the backend's
+	// answers must not wrap ErrRunNotFound. The zero value, because
+	// unclaimed trust is the safe default — a backend that forgot to declare
+	// its trust is held to the answer it may always give.
+	NegativeConservative NegativeTrust = iota
+	// NegativeDefinitive: the backend can prove absence, and its not-found
+	// answers must wrap ErrRunNotFound — the negative the probe re-arms on.
+	NegativeDefinitive
+)
+
 // BackendConformanceCase describes a backend implementation under test.
 type BackendConformanceCase struct {
 	Name            string
@@ -23,6 +43,7 @@ type BackendConformanceCase struct {
 	Ref             agentos.BackendRef
 	RunID           string
 	StatusState     string
+	NegativeTrust   NegativeTrust
 	SubscriberProbe *SubscriberProbe
 }
 
@@ -56,6 +77,38 @@ func RunBackendConformance(t *testing.T, tc *BackendConformanceCase) {
 		assertBackendStatus(ctx, t, tc.Backend, tc.RunID, tc.StatusState)
 		assertBackendSubscribe(ctx, t, tc)
 	})
+
+	t.Run(tc.Name+"/negative-protocol", func(t *testing.T) {
+		assertBackendNegativeProtocol(t, tc.Backend, tc.RunID, tc.NegativeTrust)
+	})
+}
+
+// assertBackendNegativeProtocol locks the absence answer's contract: a
+// status request for a run the backend never started must error —
+// fabricating a status is the one forbidden answer — and what the error may
+// claim is exactly the trust the backend declared. The probe re-arms a
+// dispatch on ErrRunNotFound alone, so a conservative backend claiming it is
+// as much a violation as a definitive one failing to.
+func assertBackendNegativeProtocol(t *testing.T, backend agentosruntime.AgentBackend, runID string, trust NegativeTrust) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	status, err := backend.Status(ctx, runID+":never-started")
+	if err == nil {
+		t.Fatalf("Status for a never-started run returned %#v — a status may not be fabricated", status)
+	}
+
+	switch trust {
+	case NegativeDefinitive:
+		if !errors.Is(err, agentoscore.ErrRunNotFound) {
+			t.Fatalf("definitive backend's absence error = %v, want it wrapped in ErrRunNotFound", err)
+		}
+	case NegativeConservative:
+		if errors.Is(err, agentoscore.ErrRunNotFound) {
+			t.Fatalf("conservative backend claimed ErrRunNotFound (%v) — the probe would re-arm a dispatch on it", err)
+		}
+	}
 }
 
 func assertBackendStart(ctx context.Context, t *testing.T, backend agentosruntime.AgentBackend, spec *agentos.RunSpec, runID string) {
@@ -71,20 +124,48 @@ func assertBackendStart(ctx context.Context, t *testing.T, backend agentosruntim
 	}
 }
 
+// assertBackendSignal verifies both directions of the signal contract: a
+// backend that claims the feature must deliver, and one that does not must
+// reject with ErrUnsupportedByBackend — accepting and dropping is the one
+// forbidden answer.
 func assertBackendSignal(ctx context.Context, t *testing.T, backend agentosruntime.AgentBackend, runID string) {
 	t.Helper()
 
 	signal := agentoscore.Signal{Type: agentoscore.SignalUserMessage, IdempotencyKey: "agentos-conformance-signal", Payload: map[string]any{"content": "continue"}, SentAt: time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)}
-	if err := backend.Signal(ctx, runID, &signal); err != nil {
+
+	err := backend.Signal(ctx, runID, &signal)
+
+	if !agentosruntime.SignalSupported(backend, &signal) {
+		if !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Signal user.message without the capability: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		return
+	}
+
+	if err != nil {
 		t.Fatalf("Signal user.message: %v", err)
 	}
 }
 
+// assertBackendControl verifies cancel in both capability directions, the same
+// way assertBackendSignal does for signals.
 func assertBackendControl(ctx context.Context, t *testing.T, backend agentosruntime.AgentBackend, runID string) {
 	t.Helper()
 
 	control := agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}
-	if err := backend.Control(ctx, runID, &control); err != nil {
+
+	err := backend.Control(ctx, runID, &control)
+
+	if !agentosruntime.ControlSupported(backend, control.Operation) {
+		if !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Control cancel without the capability: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		return
+	}
+
+	if err != nil {
 		t.Fatalf("Control cancel: %v", err)
 	}
 }
