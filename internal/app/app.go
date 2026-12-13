@@ -39,6 +39,11 @@ func Run(cfg *config.Config) {
 	// shutdown stops consuming before the client it calls goes away.
 	defer startAppIngressForComponents(ctx, l, cfg, tc)()
 
+	// Expire governed-action approvals whose deadline passed. Registered
+	// after the platform runtimes it reads from, so shutdown stops the sweep
+	// before the Temporal components it depends on go away.
+	defer startAgentOSApprovalExpirySweepForComponents(ctx, l, tc)()
+
 	logActiveRuntime(l, tc)
 
 	runHTTPServer(buildHTTPServerDeps(cfg, l, infra, tc))

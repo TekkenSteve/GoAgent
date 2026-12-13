@@ -41,13 +41,25 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (account_id, project_id, action_id, idempotency_key) DO NOTHING
 RETURNING status_json;
 
--- UpdateGovernedActionProjection writes the claimed status into the
--- projection. Zero affected rows means the action vanished mid-update — a
--- tenant-scope error to the caller, never a silent success.
--- name: UpdateGovernedActionProjection :execrows
+-- LockGovernedActionProjection serializes transitions before wall-clock deadline checks.
+-- name: LockGovernedActionProjection :one
+SELECT action_id FROM governed_actions
+WHERE action_id = sqlc.arg(action_id) AND account_id = sqlc.arg(account_id) AND project_id = sqlc.arg(project_id)
+FOR UPDATE;
+
+-- CompareAndSwapGovernedActionProjection atomically checks the complete prior document.
+-- The deadline uses database wall time after lock acquisition, not a client timestamp.
+-- name: CompareAndSwapGovernedActionProjection :execrows
 UPDATE governed_actions
-SET lifecycle_state = $1, status_json = $2, updated_at = $3
-WHERE action_id = $4 AND account_id = $5 AND project_id = $6;
+SET lifecycle_state = sqlc.arg(lifecycle_state), status_json = sqlc.arg(status_json), updated_at = sqlc.arg(updated_at)
+WHERE action_id = sqlc.arg(action_id) AND account_id = sqlc.arg(account_id) AND project_id = sqlc.arg(project_id)
+  AND status_json = sqlc.arg(expected_status)::jsonb
+  AND lifecycle_state NOT IN ('executed', 'failed', 'canceled')
+  AND (NOT sqlc.arg(resolve_approval)::boolean OR (
+    lifecycle_state = 'waiting_approval' AND status_json->>'approval_state' = 'pending'
+    AND (COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) <= 0
+      OR updated_at + make_interval(secs => (spec_json->>'approval_timeout_seconds')::bigint) > clock_timestamp())
+  ));
 
 -- ListGovernedActions pages action statuses newest-first inside a tenant,
 -- with the same empty-string-means-absent filters as ListWorksets.
@@ -62,3 +74,33 @@ WHERE account_id = $1
   AND (sqlc.arg(lifecycle_state)::text = '' OR lifecycle_state = sqlc.arg(lifecycle_state)::text)
 ORDER BY updated_at DESC, action_id ASC
 LIMIT sqlc.narg(row_limit)::bigint;
+
+-- ListGovernedActionsApprovalExpired sweeps actions still waiting for
+-- approval past their configured deadline. No tenant filter: the expiry
+-- sweep is a system concern. The deadline anchors on updated_at — the moment
+-- the action entered waiting_approval, since no transition touches a waiting
+-- action without leaving that state — and the timeout lives in the spec
+-- document the projection row stores.
+-- name: ListGovernedActionsApprovalExpired :many
+SELECT action_id, account_id, project_id, spec_json, status_json
+FROM governed_actions
+WHERE lifecycle_state = 'waiting_approval'
+  AND COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) > 0
+  AND updated_at + make_interval(secs => COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0)) <= $1
+ORDER BY updated_at ASC, action_id ASC
+LIMIT $2;
+
+-- ExpireGovernedApproval conditionally cancels one expired action: the write
+-- applies only while the action still waits for approval past its deadline,
+-- so a concurrent human decision always wins over the sweep. Zero affected
+-- rows means the precondition no longer held.
+-- name: ExpireGovernedApproval :execrows
+UPDATE governed_actions
+SET lifecycle_state = sqlc.arg(lifecycle_state), status_json = sqlc.arg(status_json), updated_at = sqlc.arg(updated_at)
+WHERE action_id = sqlc.arg(action_id)
+  AND account_id = sqlc.arg(account_id) AND project_id = sqlc.arg(project_id)
+  AND status_json = sqlc.arg(expected_status)::jsonb
+  AND status_json->>'approval_state' = 'pending'
+  AND lifecycle_state = 'waiting_approval'
+  AND COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) > 0
+  AND updated_at + make_interval(secs => COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0)) <= sqlc.arg(updated_at);

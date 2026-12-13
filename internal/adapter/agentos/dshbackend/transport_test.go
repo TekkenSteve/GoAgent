@@ -199,7 +199,9 @@ func emitFakeStream(w io.Writer, params json.RawMessage) {
 		{Type: eventAssistantChunk, Seq: 3, Time: now, Data: json.RawMessage(`{"turn":1,"step":1,"chunk":{"type":"text-delta","index":0,"text":"world"}}`)},
 		{Type: eventToolCall, Seq: 4, Time: now, Data: json.RawMessage(`{"turn":1,"step":1,"callId":"call_1","name":"web_search","arguments":"{}"}`)},
 		{Type: eventToolResult, Seq: 5, Time: now, Data: json.RawMessage(`{"turn":1,"step":1,"message":{"content":[{"type":"tool-result","toolCallId":"call_1","content":[{"type":"text","text":"results"}]}]}}`)},
-		{Type: eventTurnEnd, Seq: 6, Time: now, Data: json.RawMessage(`{"turn":1,"reason":"completed"}`)},
+		{Type: eventAssistantChunk, Seq: 6, Time: now, Data: json.RawMessage(`{"turn":1,"step":1,"chunk":{"type":"usage","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150,"cacheReadTokens":8,"cacheWriteTokens":4,"reasoningTokens":10}}}`)},
+		{Type: eventAssistantChunk, Seq: 7, Time: now, Data: json.RawMessage(`{"turn":1,"step":2,"chunk":{"type":"usage","usage":{"inputTokens":40,"outputTokens":10,"totalTokens":50}}}`)},
+		{Type: eventTurnEnd, Seq: 8, Time: now, Data: json.RawMessage(`{"turn":1,"reason":"completed"}`)},
 	}
 
 	for _, ev := range events {
@@ -280,7 +282,16 @@ func TestSDKClientDispatchesNotifications(t *testing.T) {
 	_, err := client.prompt(ctx, testSessionID, testPromptText)
 	require.NoError(t, err)
 
-	wantEvents := []string{eventTurnStart, eventAssistantChunk, eventAssistantChunk, eventToolCall, eventToolResult, eventTurnEnd}
+	wantEvents := []string{
+		eventTurnStart,
+		eventAssistantChunk,
+		eventAssistantChunk,
+		eventToolCall,
+		eventToolResult,
+		eventAssistantChunk, // usage report, LLM call 1
+		eventAssistantChunk, // usage report, LLM call 2
+		eventTurnEnd,
+	}
 
 	for _, want := range wantEvents {
 		select {

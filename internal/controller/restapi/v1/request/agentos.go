@@ -20,18 +20,19 @@ var errAgentOSProjectRequired = errors.New("project_id is required")
 // principal. Only the project is named by the caller, and the pair is
 // authorized before the run starts.
 type AgentOSStart struct {
-	RunID          string             `json:"run_id" validate:"required"`
-	ThreadID       string             `json:"thread_id,omitempty"`
-	ProjectID      string             `json:"project_id" validate:"required"`
-	AgentID        string             `json:"agent_id,omitempty"`
-	ModelRef       string             `json:"model_ref,omitempty"`
-	SystemPrompt   string             `json:"system_prompt,omitempty"`
-	UserMessage    string             `json:"user_message,omitempty"`
-	IdempotencyKey string             `json:"idempotency_key,omitempty"`
-	RequestedAt    time.Time          `json:"requested_at,omitzero"`
-	Metadata       map[string]string  `json:"metadata,omitempty"`
-	Backend        agentos.BackendRef `json:"backend" validate:"required"`
-	Input          map[string]any     `json:"input,omitempty"`
+	RunID          string                       `json:"run_id" validate:"required"`
+	ThreadID       string                       `json:"thread_id,omitempty"`
+	ProjectID      string                       `json:"project_id" validate:"required"`
+	AgentID        string                       `json:"agent_id,omitempty"`
+	ModelRef       string                       `json:"model_ref,omitempty"`
+	SystemPrompt   string                       `json:"system_prompt,omitempty"`
+	UserMessage    string                       `json:"user_message,omitempty"`
+	IdempotencyKey string                       `json:"idempotency_key,omitempty"`
+	RequestedAt    time.Time                    `json:"requested_at,omitzero"`
+	Metadata       map[string]string            `json:"metadata,omitempty"`
+	Backend        agentos.BackendRef           `json:"backend" validate:"required"`
+	Input          map[string]any               `json:"input,omitempty"`
+	Environment    *agentos.EnvironmentManifest `json:"environment,omitempty"`
 }
 
 // AgentOSSignal sends business input to a generic AgentOS run.

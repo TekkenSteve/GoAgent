@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"sort"
 	"sync"
+	"time"
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
@@ -129,20 +131,15 @@ func (s *MemoryStore) ListActions(_ context.Context, scope *agentos.ActionScope)
 // UpdateActionStatus updates the latest action projection idempotently.
 func (s *MemoryStore) UpdateActionStatus(
 	_ context.Context,
-	status *agentos.GovernedActionStatus,
+	expected, status *agentos.GovernedActionStatus,
 	idempotencyKey string,
 ) (agentos.GovernedActionStatus, error) {
-	if err := validateUpdateActionStatusInput(status, idempotencyKey); err != nil {
+	if err := ValidateActionStatusTransitionInput(expected, status, idempotencyKey); err != nil {
 		return agentos.GovernedActionStatus{}, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	key := actionStatusKey{ActionID: status.ActionID, IdempotencyKey: idempotencyKey}
-	if existing, exists := s.statusKeys[key]; exists {
-		return cloneActionStatus(&existing), nil
-	}
 
 	spec, exists := s.specs[status.ActionID]
 	if !exists {
@@ -153,11 +150,136 @@ func (s *MemoryStore) UpdateActionStatus(
 		return agentos.GovernedActionStatus{}, err
 	}
 
+	key := actionStatusKey{ActionID: status.ActionID, IdempotencyKey: idempotencyKey}
+	if existing, exists := s.statusKeys[key]; exists {
+		return cloneActionStatus(&existing), nil
+	}
+
+	current := s.statuses[status.ActionID]
+	if !reflect.DeepEqual(&current, expected) || actionTerminal(&current) {
+		return agentos.GovernedActionStatus{}, ActionStateConflict(status.ActionID)
+	}
+
+	if approvalTransitionInvalid(&spec, &current, status) {
+		return agentos.GovernedActionStatus{}, ActionStateConflict(status.ActionID)
+	}
+
 	prepared := normalizeActionStatus(&spec, status)
 	s.statuses[status.ActionID] = prepared
 	s.statusKeys[key] = prepared
 
 	return cloneActionStatus(&prepared), nil
+}
+
+// ReplayActionStatus returns the status a prior idempotent update recorded.
+// The action must exist in the caller's tenant; a key with no record is not
+// a replay.
+func (s *MemoryStore) ReplayActionStatus(_ context.Context, ref agentos.ActionRef, idempotencyKey string) (agentos.GovernedActionStatus, bool, error) {
+	if err := agentos.ValidateActionRef(ref); err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	spec, exists := s.specs[ref.ActionID]
+	if !exists || spec.AccountID != ref.AccountID || spec.ProjectID != ref.ProjectID {
+		return agentos.GovernedActionStatus{}, false, nil
+	}
+
+	existing, exists := s.statusKeys[actionStatusKey{ActionID: ref.ActionID, IdempotencyKey: idempotencyKey}]
+	if !exists {
+		return agentos.GovernedActionStatus{}, false, nil
+	}
+
+	return cloneActionStatus(&existing), true, nil
+}
+
+// ListActionsApprovalExpired returns actions still waiting for approval past
+// their configured deadline. The anchor is the status UpdatedAt — the moment
+// the action entered waiting_approval — because no other transition touches a
+// waiting action without leaving that state.
+func (s *MemoryStore) ListActionsApprovalExpired(_ context.Context, now time.Time) ([]ExpiredApproval, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	expired := make([]ExpiredApproval, 0)
+
+	for actionID := range s.statuses {
+		status := s.statuses[actionID]
+		if status.LifecycleState != agentos.ActionWaitingApproval {
+			continue
+		}
+
+		spec, exists := s.specs[actionID]
+		if !exists || spec.ApprovalTimeoutSeconds <= 0 {
+			continue
+		}
+
+		if now.Sub(status.UpdatedAt) < time.Duration(spec.ApprovalTimeoutSeconds)*time.Second {
+			continue
+		}
+
+		expired = append(expired, ExpiredApproval{
+			Spec:   cloneActionSpec(&spec),
+			Status: cloneActionStatus(&status),
+		})
+	}
+
+	sort.SliceStable(expired, func(i, j int) bool {
+		return expired[i].Spec.ActionID < expired[j].Spec.ActionID
+	})
+
+	return expired, nil
+}
+
+// ExpireApproval cancels one expired action under the store lock, so the
+// still-waiting precondition and the write are decided atomically: a human
+// decision that landed first is final, and the sweep reports applied=false.
+func (s *MemoryStore) ExpireApproval(
+	_ context.Context,
+	spec *agentos.GovernedActionSpec,
+	expected, status *agentos.GovernedActionStatus,
+	idempotencyKey string,
+) (agentos.GovernedActionStatus, bool, error) {
+	if spec == nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("%w: expiry spec is required", agentoscore.ErrInvalidGovernedAction)
+	}
+
+	if err := ValidateActionStatusTransitionInput(expected, status, idempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	stored, exists := s.specs[spec.ActionID]
+	if !exists {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("%w: action %q not found", agentoscore.ErrInvalidGovernedActionScope, spec.ActionID)
+	}
+
+	if err := validateActionStatusScope(status, &stored); err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	key := actionStatusKey{ActionID: spec.ActionID, IdempotencyKey: idempotencyKey}
+	if existing, exists := s.statusKeys[key]; exists {
+		return cloneActionStatus(&existing), true, nil
+	}
+
+	current := s.statuses[spec.ActionID]
+
+	// The conditional core: only an action still waiting past its deadline
+	// may be expired by the sweep.
+	if !expiryMatches(&stored, &current, expected, status.UpdatedAt) {
+		return cloneActionStatus(&current), false, nil
+	}
+
+	prepared := normalizeActionStatus(&stored, status)
+	s.statuses[spec.ActionID] = prepared
+	s.statusKeys[key] = prepared
+
+	return cloneActionStatus(&prepared), true, nil
 }
 
 func validateCreateActionInput(spec *agentos.GovernedActionSpec, status *agentos.GovernedActionStatus) error {
@@ -339,4 +461,34 @@ func cloneLedgerDataRefs(refs []agentos.LedgerDataRef) []agentos.LedgerDataRef {
 	}
 
 	return clone
+}
+
+// ValidateActionStatusTransitionInput validates the identity and expected projection of a CAS write.
+func ValidateActionStatusTransitionInput(expected, status *agentos.GovernedActionStatus, key string) error {
+	if err := validateUpdateActionStatusInput(status, key); err != nil {
+		return err
+	}
+
+	if expected == nil || expected.ActionID != status.ActionID || expected.AccountID != status.AccountID || expected.ProjectID != status.ProjectID {
+		return fmt.Errorf("%w: matching expected action status is required", agentoscore.ErrInvalidGovernedAction)
+	}
+
+	return nil
+}
+
+// ActionStateConflict reports a stale or no longer admissible lifecycle transition.
+func ActionStateConflict(actionID string) error {
+	return fmt.Errorf("%w: action %q state changed or transition expired", agentoscore.ErrInvalidGovernedAction, actionID)
+}
+
+func expiryMatches(spec *agentos.GovernedActionSpec, current, expected *agentos.GovernedActionStatus, now time.Time) bool {
+	return reflect.DeepEqual(current, expected) && current.LifecycleState == agentos.ActionWaitingApproval && current.ApprovalState == agentos.ActionApprovalPending && approvalDeadlinePassed(spec, current, now)
+}
+
+func approvalTransitionInvalid(spec *agentos.GovernedActionSpec, current, next *agentos.GovernedActionStatus) bool {
+	if current.ApprovalState != agentos.ActionApprovalPending || next.ApprovalState == agentos.ActionApprovalPending {
+		return false
+	}
+
+	return current.LifecycleState != agentos.ActionWaitingApproval || approvalDeadlinePassed(spec, current, time.Now())
 }

@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosprocess "github.com/TekkenSteve/GoAgent/agentos/process"
+	"github.com/TekkenSteve/GoAgent/internal/authz"
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1/request"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
@@ -370,6 +372,110 @@ func routeJSON[T any](t *testing.T, app *fiber.App, method, target, body string,
 	}
 
 	return value
+}
+
+// denyActionAuthorizer answers one action with a denial and delegates the
+// rest to the tenant authorizer, so a test can pin the authority a route
+// demands without rebuilding the account boundary.
+type denyActionAuthorizer struct {
+	denied agentoscore.Action
+}
+
+func (a denyActionAuthorizer) Authorize(ctx context.Context, req *agentoscore.AuthorizeRequest) error {
+	if req.Action == a.denied {
+		return fmt.Errorf("%w: %s is not granted to this principal", agentoscore.ErrForbidden, req.Action)
+	}
+
+	return authz.TenantAuthorizer{}.Authorize(ctx, req)
+}
+
+// TestAgentOSApprovalDemandsTheApproveAuthority pins the regression the
+// approval route used to have: it authorized with action:read, so any reader
+// could resolve a governance gate. Approving is its own authority, and the
+// lifecycle writer the approval decision carries still fails closed when it
+// is missing.
+func TestAgentOSApprovalDemandsTheApproveAuthority(t *testing.T) {
+	t.Parallel()
+
+	runtime := &fakePlatformRuntime{}
+	app := fiber.New()
+	withTestPrincipal(t, app)
+	registerTestRoutesWithAuthorizer(app, nil, nil, runtime, nil, denyActionAuthorizer{denied: agentoscore.ActionActionApprove})
+
+	body := `{"idempotency_key":"action-1:approval","approved":true,"actor":{"kind":"user","actor_id":"approver-1"}}`
+
+	resp := doAgentOSRouteRequest(t, app, http.MethodPost, "/v1/agentos/actions/"+action1+"/approval?project_id="+project1, body)
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("approval without action:approve status = %d, want 403", resp.StatusCode)
+	}
+
+	if runtime.actionApprovalRef.ActionID != "" {
+		t.Fatalf("approval reached the runtime without its authority: ref=%#v", runtime.actionApprovalRef)
+	}
+
+	// The read route still answers under the same denial, proving the two
+	// authorities are distinct and the wrapper did not just break the route.
+	status := routeJSON[agentosprocess.GovernedActionStatus](t, app, http.MethodGet, "/v1/agentos/actions/"+action1+"?project_id="+project1, "", http.StatusOK, "action status")
+	if status.ActionID != action1 {
+		t.Fatalf("action status = %#v, want the projection", status)
+	}
+}
+
+// TestAgentOSActionLifecycleTransitionsDemandWriteAuthority pins the sibling
+// regression: the dry-run, execution, and cancel transitions used to
+// authorize with action:read too. They are writes, and a caller without
+// action:write never reaches the runtime.
+func TestAgentOSActionLifecycleTransitionsDemandWriteAuthority(t *testing.T) {
+	t.Parallel()
+
+	runtime := &fakePlatformRuntime{}
+	app := fiber.New()
+	withTestPrincipal(t, app)
+	registerTestRoutesWithAuthorizer(app, nil, nil, runtime, nil, denyActionAuthorizer{denied: agentoscore.ActionActionWrite})
+
+	cases := map[string]struct {
+		target string
+		body   string
+	}{
+		"dry-run": {
+			target: "/v1/agentos/actions/" + action1 + "/dry-run?project_id=" + project1,
+			body:   `{"idempotency_key":"action-1:dry-run","succeeded":true}`,
+		},
+		"execution": {
+			target: "/v1/agentos/actions/" + action1 + "/execution?project_id=" + project1,
+			body:   `{"idempotency_key":"action-1:execution","succeeded":true}`,
+		},
+		"cancel": {
+			target: "/v1/agentos/actions/" + action1 + "/cancel?project_id=" + project1,
+			body:   `{"idempotency_key":"action-1:cancel"}`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := doAgentOSRouteRequest(t, app, http.MethodPost, tc.target, tc.body)
+			defer func() {
+				if err := resp.Body.Close(); err != nil {
+					t.Errorf("close response body: %v", err)
+				}
+			}()
+
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s without action:write status = %d, want 403", name, resp.StatusCode)
+			}
+		})
+	}
+
+	if runtime.actionDryRunRef.ActionID != "" || runtime.actionExecutionRef.ActionID != "" {
+		t.Fatalf("a transition reached the runtime without its authority: dry-run=%#v execution=%#v", runtime.actionDryRunRef, runtime.actionExecutionRef)
+	}
 }
 
 func validProcessResourceListScope[K comparable](processID string, resource agentosprocess.ResourceRef, kind K, lifecycleState string, limit int, wantProcessID string, wantKind K, wantLifecycleState string, wantLimit, rowCount int) bool {

@@ -253,7 +253,7 @@ func (r *V1) listAgentOSActions(ctx *fiber.Ctx) error {
 // @Router      /agentos/actions/{action_id} [get]
 // The status reports the action lifecycle state.
 func (r *V1) statusAgentOSAction(ctx *fiber.Ctx) error {
-	return r.withActionRef(ctx, func(ref agentosprocess.ActionRef) error {
+	return r.withActionRef(ctx, agentoscore.ActionActionRead, func(ref agentosprocess.ActionRef) error {
 		status, err := r.platformRuntime.StatusAction(ctx.UserContext(), ref)
 		if err != nil {
 			return agentOSError(ctx, err)
@@ -279,7 +279,7 @@ func (r *V1) statusAgentOSAction(ctx *fiber.Ctx) error {
 // @Router      /agentos/actions/{action_id}/dry-run [post]
 // The dry-run records the intended action without executing it.
 func (r *V1) recordAgentOSActionDryRun(ctx *fiber.Ctx) error {
-	return withAgentOSActionTransition[agentosprocess.ActionDryRunResult](r, ctx, func(ref agentosprocess.ActionRef, result *agentosprocess.ActionDryRunResult) (agentosprocess.GovernedActionStatus, error) {
+	return withAgentOSActionTransition[agentosprocess.ActionDryRunResult](r, ctx, agentoscore.ActionActionWrite, func(ref agentosprocess.ActionRef, result *agentosprocess.ActionDryRunResult) (agentosprocess.GovernedActionStatus, error) {
 		return r.platformRuntime.RecordActionDryRun(ctx.UserContext(), ref, result)
 	})
 }
@@ -300,7 +300,7 @@ func (r *V1) recordAgentOSActionDryRun(ctx *fiber.Ctx) error {
 // @Router      /agentos/actions/{action_id}/approval [post]
 // The approval resolves the action's pending decision.
 func (r *V1) resolveAgentOSActionApproval(ctx *fiber.Ctx) error {
-	return withAgentOSActionTransition[agentosprocess.ActionApprovalDecision](r, ctx, func(ref agentosprocess.ActionRef, decision *agentosprocess.ActionApprovalDecision) (agentosprocess.GovernedActionStatus, error) {
+	return withAgentOSActionTransition[agentosprocess.ActionApprovalDecision](r, ctx, agentoscore.ActionActionApprove, func(ref agentosprocess.ActionRef, decision *agentosprocess.ActionApprovalDecision) (agentosprocess.GovernedActionStatus, error) {
 		return r.platformRuntime.ResolveActionApproval(ctx.UserContext(), ref, decision)
 	})
 }
@@ -321,7 +321,7 @@ func (r *V1) resolveAgentOSActionApproval(ctx *fiber.Ctx) error {
 // @Router      /agentos/actions/{action_id}/execution [post]
 // The execution is recorded for the completed action.
 func (r *V1) completeAgentOSAction(ctx *fiber.Ctx) error {
-	return withAgentOSActionTransition[agentosprocess.ActionExecutionResult](r, ctx, func(ref agentosprocess.ActionRef, result *agentosprocess.ActionExecutionResult) (agentosprocess.GovernedActionStatus, error) {
+	return withAgentOSActionTransition[agentosprocess.ActionExecutionResult](r, ctx, agentoscore.ActionActionWrite, func(ref agentosprocess.ActionRef, result *agentosprocess.ActionExecutionResult) (agentosprocess.GovernedActionStatus, error) {
 		return r.platformRuntime.CompleteAction(ctx.UserContext(), ref, result)
 	})
 }
@@ -342,7 +342,7 @@ func (r *V1) completeAgentOSAction(ctx *fiber.Ctx) error {
 // @Router      /agentos/actions/{action_id}/cancel [post]
 // The cancellation transitions the action out of pending state.
 func (r *V1) cancelAgentOSAction(ctx *fiber.Ctx) error {
-	return withAgentOSActionTransition[agentosprocess.ActionCancelRequest](r, ctx, func(ref agentosprocess.ActionRef, req *agentosprocess.ActionCancelRequest) (agentosprocess.GovernedActionStatus, error) {
+	return withAgentOSActionTransition[agentosprocess.ActionCancelRequest](r, ctx, agentoscore.ActionActionWrite, func(ref agentosprocess.ActionRef, req *agentosprocess.ActionCancelRequest) (agentosprocess.GovernedActionStatus, error) {
 		return r.platformRuntime.CancelAction(ctx.UserContext(), ref, req)
 	})
 }
@@ -477,10 +477,13 @@ func (r *V1) withProcessRef(ctx *fiber.Ctx, fn func(agentosprocess.Ref) error) e
 	})
 }
 
-func (r *V1) withActionRef(ctx *fiber.Ctx, fn func(agentosprocess.ActionRef) error) error {
+// withActionRef resolves one action reference under the action the caller
+// names: reading a projection and moving one through its lifecycle are
+// different authorities, so the wrapper never guesses a default.
+func (r *V1) withActionRef(ctx *fiber.Ctx, action agentoscore.Action, fn func(agentosprocess.ActionRef) error) error {
 	var req request.AgentOSActionRef
 
-	return withPlatformRef(r, ctx, "action scope", agentoscore.ActionActionRead, "action", &req, func(tenant agentoscore.TenantScope) error {
+	return withPlatformRef(r, ctx, "action scope", action, "action", &req, func(tenant agentoscore.TenantScope) error {
 		return fn(agentosprocess.ActionRef{
 			ActionID:  ctx.Params("action_id"),
 			AccountID: tenant.AccountID,
@@ -489,12 +492,15 @@ func (r *V1) withActionRef(ctx *fiber.Ctx, fn func(agentosprocess.ActionRef) err
 	})
 }
 
+// withAgentOSActionTransition decodes one lifecycle-transition body and runs
+// it under the transition's own authority.
 func withAgentOSActionTransition[T any](
 	r *V1,
 	ctx *fiber.Ctx,
+	action agentoscore.Action,
 	fn func(agentosprocess.ActionRef, *T) (agentosprocess.GovernedActionStatus, error),
 ) error {
-	return r.withActionRef(ctx, func(ref agentosprocess.ActionRef) error {
+	return r.withActionRef(ctx, action, func(ref agentosprocess.ActionRef) error {
 		var body T
 		if err := ctx.BodyParser(&body); err != nil {
 			return errorResponse(ctx, http.StatusBadRequest, "invalid request body")

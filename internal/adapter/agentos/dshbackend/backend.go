@@ -77,6 +77,23 @@ type runState struct {
 	done   bool
 }
 
+// addSpentTokens accumulates one usage report into the run's budget view.
+// dsh emits a usage chunk per LLM call inside a turn, so a run's total is the
+// sum of those per-call counters. The terminal status reports that total
+// exactly once — the delta shape the plan budget pipeline consumes. Negative
+// counters are a protocol violation; ignoring them keeps the run's budget a
+// sum of real observations rather than failing the run over telemetry.
+func (s *runState) addSpentTokens(tokens int64) {
+	if tokens <= 0 {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.status.BudgetUsage.SpentTokens += tokens
+}
+
 var _ agentosruntime.AgentBackend = (*Backend)(nil)
 
 // NewBackend wires a dsh backend. The publisher is required: a dsh run's whole
@@ -301,6 +318,13 @@ func (b *Backend) handleNotification(ctx context.Context, state *runState, notif
 	stampToolNames(events, names)
 
 	for _, event := range events {
+		// Usage is the one event that also feeds the run's budget view: every
+		// other milestone lives on the bus alone, but the plan budget pipeline
+		// reads BudgetUsage off the terminal RunStatus.
+		if usage, ok := event.(*entity.UsageFinishEvent); ok {
+			state.addSpentTokens(int64(usage.Usage.TotalTokens))
+		}
+
 		// A fact that cannot be persisted ends the run here: continuing would
 		// stream a timeline the durable copy does not have, and the run would
 		// finish as if nothing were missing.
@@ -349,7 +373,9 @@ func (b *Backend) finishRun(ctx context.Context, state *runState, terminal strin
 
 	state.mu.Lock()
 	state.done = true
-	state.status = agentos.RunStatus{RunID: state.status.RunID, LifecycleState: terminal}
+	// The accumulated budget survives the terminal transition: the plan
+	// workflow reads it exactly here, once, as the run's total spend.
+	state.status = agentos.RunStatus{RunID: state.status.RunID, LifecycleState: terminal, BudgetUsage: state.status.BudgetUsage}
 	state.mu.Unlock()
 }
 

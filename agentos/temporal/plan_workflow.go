@@ -1414,11 +1414,11 @@ func hasPlanDeltaArtifact(artifacts []agentoscore.ArtifactRef) bool {
 }
 
 func applyRunBudgetUsage(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, state *agentosplan.State, node *agentos.PlanNodeSpec, status *agentos.RunStatus) error {
-	if status.BudgetUsage.SpentCents == 0 {
+	if status.BudgetUsage.SpentTokens == 0 && status.BudgetUsage.SpentCents == 0 {
 		return nil
 	}
 
-	if status.BudgetUsage.SpentCents < 0 {
+	if status.BudgetUsage.SpentTokens < 0 || status.BudgetUsage.SpentCents < 0 {
 		return fmt.Errorf("%w: run %q reported negative budget usage", agentoscore.ErrInvalidRunPlan, status.RunID)
 	}
 
@@ -1530,7 +1530,7 @@ func applyPlanBudgetGuard(activityCtx, workflowCtx workflow.Context, spec *agent
 		return false, nil
 	}
 
-	key, err := agentosplan.BudgetExceededControlIdempotencyKey(spec.PlanID, state.Status.BudgetUsage, spec.Policy.BudgetCents)
+	key, err := agentosplan.BudgetExceededControlIdempotencyKey(spec.PlanID, spec.Policy, state.Status.BudgetUsage)
 	if err != nil {
 		return false, err
 	}

@@ -489,17 +489,57 @@ func TestPlanWorkflowAutoRejectsBlockedPlanAfterApprovalTimeout(t *testing.T) {
 	require.NotEmpty(t, mocks.controls[0].Control.IdempotencyKey)
 }
 
+// TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded locks the budget guard
+// on both axes: a run that reports terminal spend past the plan's budget —
+// cents or tokens — fails the plan and cancels active siblings. Tokens are the
+// axis every backend can report without a price source.
 func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 	t.Parallel()
 
+	t.Run("cents axis", func(t *testing.T) {
+		t.Parallel()
+
+		requireBudgetGuardTripsPlan(t, &budgetGuardCase{
+			name:       "plan-budget-cents",
+			policy:     agentos.PlanPolicy{BudgetCents: 50, MaxParallelNodes: 2},
+			expensive:  agentos.PlanBudgetUsage{SpentCents: 60},
+			wantUsage:  agentos.PlanBudgetUsage{SpentCents: 60},
+			wantReason: "plan budget exceeded: spent 60 cents exceeds budget 50 cents",
+		})
+	})
+
+	t.Run("token axis", func(t *testing.T) {
+		t.Parallel()
+
+		requireBudgetGuardTripsPlan(t, &budgetGuardCase{
+			name:       "plan-budget-tokens",
+			policy:     agentos.PlanPolicy{TokenBudget: 500, MaxParallelNodes: 2},
+			expensive:  agentos.PlanBudgetUsage{SpentTokens: 600},
+			wantUsage:  agentos.PlanBudgetUsage{SpentTokens: 600},
+			wantReason: "plan budget exceeded: spent 600 tokens exceeds budget 500 tokens",
+		})
+	})
+}
+
+// budgetGuardCase is one axis of the budget-guard scenario: the plan policy,
+// the terminal spend the expensive node reports, and what the plan status and
+// failure reason must show afterwards.
+type budgetGuardCase struct {
+	name       string
+	policy     agentos.PlanPolicy
+	expensive  agentos.PlanBudgetUsage
+	wantUsage  agentos.PlanBudgetUsage
+	wantReason string
+}
+
+func requireBudgetGuardTripsPlan(t *testing.T, tc *budgetGuardCase) {
+	t.Helper()
+
 	ref := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
 	spec := agentos.RunPlanSpec{
-		PlanID:         "plan-budget",
-		IdempotencyKey: "plan-start-budget",
-		Policy: agentos.PlanPolicy{
-			BudgetCents:      50,
-			MaxParallelNodes: 2,
-		},
+		PlanID:         tc.name,
+		IdempotencyKey: "plan-start-" + tc.name,
+		Policy:         tc.policy,
 		Nodes: []agentos.PlanNodeSpec{
 			{NodeID: "expensive", Run: agentos.RunSpec{RunID: "run-expensive", Backend: ref}},
 			{NodeID: "slow", Run: agentos.RunSpec{RunID: "run-slow", Backend: ref}},
@@ -510,7 +550,7 @@ func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 			"run-expensive": {
 				RunID:          "run-expensive",
 				LifecycleState: "completed",
-				BudgetUsage:    agentos.PlanBudgetUsage{SpentCents: 60},
+				BudgetUsage:    tc.expensive,
 			},
 			"run-slow": {RunID: "run-slow", LifecycleState: RUNNING},
 		},
@@ -527,8 +567,8 @@ func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 	var result agentos.RunPlanStatus
 	require.NoError(t, env.GetWorkflowResult(&result))
 	require.Equal(t, agentos.PlanLifecycleFailed, result.LifecycleState)
-	require.Equal(t, int64(60), result.BudgetUsage.SpentCents)
-	require.Contains(t, result.Reason, "budget exceeded")
+	require.Equal(t, tc.wantUsage, result.BudgetUsage)
+	require.Contains(t, result.Reason, tc.wantReason)
 	requireStartedNodes(t, mocks, "run-expensive", "run-slow")
 	require.Len(t, mocks.controls, 1)
 	require.Equal(t, "run-slow", mocks.controls[0].RunID)

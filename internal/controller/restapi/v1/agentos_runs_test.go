@@ -62,6 +62,31 @@ func TestAgentOSRunRoutesUseRuntimeControlPlane(t *testing.T) {
 	}
 }
 
+func TestAgentOSRunRoutePreservesEnvironmentDeclaration(t *testing.T) {
+	t.Parallel()
+
+	runtime := &fakeAgentOSRuntime{}
+	app := fiber.New()
+	newTestRoutes(t, app, runtime, nil, nil, nil)
+
+	body := `{"run_id":"run-env","project_id":"proj-1","backend":{"kind":"temporal_external","name":"env"},"environment":{"image_digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","runtime":"node-22","preparation_version":"prep-1","policy_ref":"policy@1"}}`
+	resp := doAgentOSRouteRequest(t, app, http.MethodPost, "/v1/agentos/runs", body)
+
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close response: %v", err)
+		}
+	}()
+
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start status = %d", resp.StatusCode)
+	}
+
+	if runtime.started.Environment == nil || runtime.started.Environment.PolicyRef != "policy@1" {
+		t.Fatalf("environment declaration lost: %#v", runtime.started.Environment)
+	}
+}
+
 func assertRunStartRoute(t *testing.T, resp *http.Response, runtime *fakeAgentOSRuntime) {
 	t.Helper()
 

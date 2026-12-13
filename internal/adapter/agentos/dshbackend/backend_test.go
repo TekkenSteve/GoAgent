@@ -196,6 +196,33 @@ func TestBackendStreamsToBus(t *testing.T) {
 
 	got := collectBusEvents(t, sub, stream.EventRunFinished)
 	requireStreamShape(t, got)
+
+	// The run's budget view carries the summed per-call usage counters, and
+	// the terminal transition preserves it: this is exactly what the plan
+	// budget pipeline reads off the run's final status.
+	status := waitRunTerminal(t, backend, Run1)
+	require.Equal(t, stateCompleted, status.LifecycleState)
+	require.Equal(t, int64(200), status.BudgetUsage.SpentTokens)
+}
+
+// waitRunTerminal polls a run's status until it leaves the running state.
+func waitRunTerminal(t *testing.T, backend *Backend, runID string) agentos.RunStatus {
+	t.Helper()
+
+	var status agentos.RunStatus
+
+	require.Eventually(t, func() bool {
+		s, err := backend.Status(t.Context(), runID)
+		if err != nil {
+			return false
+		}
+
+		status = s
+
+		return s.LifecycleState != stateRunning
+	}, 10*time.Second, 20*time.Millisecond, "the run must reach a terminal state")
+
+	return status
 }
 
 // requireStreamShape asserts the exact run timeline the fake stream script
@@ -215,6 +242,8 @@ func requireStreamShape(t *testing.T, got []stream.StoredEvent) {
 		stream.EventToolCallEnd,
 		stream.EventCustom,
 		stream.EventToolCallResult,
+		stream.EventCustom,
+		stream.EventCustom,
 		stream.EventRunFinished,
 	}, typesOf(got))
 
@@ -237,7 +266,12 @@ func requireStreamShape(t *testing.T, got []stream.StoredEvent) {
 	toolResult := got[8].Event
 	require.Equal(t, testToolOutput, toolResult.Payload[stream.FieldResult])
 
-	require.Equal(t, "stop", got[9].Event.Payload["finishReason"])
+	// The two usage reports land as llm.usage customs between the tool result
+	// and the terminal, carrying the per-call token counters.
+	require.Equal(t, "agentos.llm.usage", got[9].Event.Payload[stream.FieldName])
+	require.Equal(t, "agentos.llm.usage", got[10].Event.Payload[stream.FieldName])
+
+	require.Equal(t, "stop", got[11].Event.Payload["finishReason"])
 
 	// Sequences are strictly increasing and exactly one terminal lands.
 	for i := 1; i < len(got); i++ {

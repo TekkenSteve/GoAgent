@@ -113,7 +113,7 @@ func addPlanEventArtifactPayload(payload map[string]any, event *StateEvent) {
 }
 
 func addPlanEventBudgetPayload(payload map[string]any, status *agentos.RunPlanStatus, event *StateEvent) {
-	if event.BudgetDelta.SpentCents != 0 {
+	if event.BudgetDelta.SpentTokens != 0 || event.BudgetDelta.SpentCents != 0 {
 		payload[planEventPayloadBudgetDelta] = event.BudgetDelta
 		payload[planEventPayloadBudgetUsage] = status.BudgetUsage
 	}
@@ -447,8 +447,9 @@ func ArtifactPublishIdempotencyKey(planID, nodeID, runID, artifactName string) (
 }
 
 // BudgetExceededControlIdempotencyKey creates the parent idempotency key for
-// propagating cancellation after a plan budget guard trips.
-func BudgetExceededControlIdempotencyKey(planID string, usage agentos.PlanBudgetUsage, budgetCents int64) (string, error) {
+// propagating cancellation after a plan budget guard trips. The whole policy
+// participates: whichever axis trips, the key stays stable for that breach.
+func BudgetExceededControlIdempotencyKey(planID string, policy agentos.PlanPolicy, usage agentos.PlanBudgetUsage) (string, error) {
 	if planID == "" {
 		return "", fmt.Errorf("%w: plan id is required", agentoscore.ErrInvalidRunPlan)
 	}
@@ -456,13 +457,17 @@ func BudgetExceededControlIdempotencyKey(planID string, usage agentos.PlanBudget
 	return idempotencyHash(planID, struct {
 		Operation   string `json:"operation"`
 		PlanID      string `json:"plan_id"`
+		SpentTokens int64  `json:"spent_tokens"`
+		TokenBudget int64  `json:"token_budget"`
 		SpentCents  int64  `json:"spent_cents"`
 		BudgetCents int64  `json:"budget_cents"`
 	}{
 		Operation:   idempotencyOperationBudgetExceeded,
 		PlanID:      planID,
+		SpentTokens: usage.SpentTokens,
+		TokenBudget: policy.TokenBudget,
 		SpentCents:  usage.SpentCents,
-		BudgetCents: budgetCents,
+		BudgetCents: policy.BudgetCents,
 	})
 }
 

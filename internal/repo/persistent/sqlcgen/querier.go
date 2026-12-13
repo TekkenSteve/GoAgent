@@ -99,6 +99,9 @@ type Querier interface {
 	// plus RETURNING means no row comes back when the key already exists, and
 	// the caller then reads the stored status instead.
 	ClaimWorksetStatusUpdate(ctx context.Context, arg ClaimWorksetStatusUpdateParams) ([]byte, error)
+	// CompareAndSwapGovernedActionProjection atomically checks the complete prior document.
+	// The deadline uses database wall time after lock acquisition, not a client timestamp.
+	CompareAndSwapGovernedActionProjection(ctx context.Context, arg CompareAndSwapGovernedActionProjectionParams) (int64, error)
 	// CompleteRunDispatch drops the row whose dispatch settled. A row exists
 	// exactly while its acceptance still owes a dispatch.
 	CompleteRunDispatch(ctx context.Context, runID string) (int64, error)
@@ -134,6 +137,11 @@ type Querier interface {
 	// the conflict clause keeps a replayed append from queueing a fact that is
 	// already queued or already published.
 	EnqueueRunEventOutbox(ctx context.Context, arg EnqueueRunEventOutboxParams) error
+	// ExpireGovernedApproval conditionally cancels one expired action: the write
+	// applies only while the action still waits for approval past its deadline,
+	// so a concurrent human decision always wins over the sweep. Zero affected
+	// rows means the precondition no longer held.
+	ExpireGovernedApproval(ctx context.Context, arg ExpireGovernedApprovalParams) (int64, error)
 	// GetAgent loads one agent by ID.
 	GetAgent(ctx context.Context, agentID string) (Agent, error)
 	// GetAgentVersion loads one version snapshot by ID.
@@ -349,6 +357,13 @@ type Querier interface {
 	// ListGovernedActions pages action statuses newest-first inside a tenant,
 	// with the same empty-string-means-absent filters as ListWorksets.
 	ListGovernedActions(ctx context.Context, arg ListGovernedActionsParams) ([][]byte, error)
+	// ListGovernedActionsApprovalExpired sweeps actions still waiting for
+	// approval past their configured deadline. No tenant filter: the expiry
+	// sweep is a system concern. The deadline anchors on updated_at — the moment
+	// the action entered waiting_approval, since no transition touches a waiting
+	// action without leaving that state — and the timeout lives in the spec
+	// document the projection row stores.
+	ListGovernedActionsApprovalExpired(ctx context.Context, arg ListGovernedActionsApprovalExpiredParams) ([]ListGovernedActionsApprovalExpiredRow, error)
 	// ListLedgerEntries pages a tenant's entries by sequence ascending, starting
 	// after the given sequence. Optional filters are empty-string-means-absent; a
 	// NULL row_limit is LIMIT ALL.
@@ -401,6 +416,8 @@ type Querier interface {
 	// predicate, preserving the caller's filter semantics. A NULL row_limit is
 	// LIMIT ALL.
 	ListWorksets(ctx context.Context, arg ListWorksetsParams) ([][]byte, error)
+	// LockGovernedActionProjection serializes transitions before wall-clock deadline checks.
+	LockGovernedActionProjection(ctx context.Context, arg LockGovernedActionProjectionParams) (string, error)
 	// LockPlanEventSequence takes the plan row lock that serializes event
 	// appends and returns the current sequence plus the tenant scope.
 	LockPlanEventSequence(ctx context.Context, planID string) (LockPlanEventSequenceRow, error)
@@ -474,10 +491,6 @@ type Querier interface {
 	// UpdateAgent applies a partial update: every NULL parameter keeps the stored
 	// value, so a caller only sends what changed.
 	UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent, error)
-	// UpdateGovernedActionProjection writes the claimed status into the
-	// projection. Zero affected rows means the action vanished mid-update — a
-	// tenant-scope error to the caller, never a silent success.
-	UpdateGovernedActionProjection(ctx context.Context, arg UpdateGovernedActionProjectionParams) (int64, error)
 	// UpdatePlanCommandStatus transitions a command's lifecycle state using an
 	// optimistic CAS predicate on expected_status so concurrent writers cannot
 	// race past terminal states without relying on PL/pgSQL state-machine triggers.

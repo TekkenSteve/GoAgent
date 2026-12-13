@@ -43,6 +43,91 @@ func (q *Queries) ClaimGovernedActionStatusUpdate(ctx context.Context, arg Claim
 	return status_json, err
 }
 
+const compareAndSwapGovernedActionProjection = `-- name: CompareAndSwapGovernedActionProjection :execrows
+UPDATE governed_actions
+SET lifecycle_state = $1, status_json = $2, updated_at = $3
+WHERE action_id = $4 AND account_id = $5 AND project_id = $6
+  AND status_json = $7::jsonb
+  AND lifecycle_state NOT IN ('executed', 'failed', 'canceled')
+  AND (NOT $8::boolean OR (
+    lifecycle_state = 'waiting_approval' AND status_json->>'approval_state' = 'pending'
+    AND (COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) <= 0
+      OR updated_at + make_interval(secs => (spec_json->>'approval_timeout_seconds')::bigint) > clock_timestamp())
+  ))
+`
+
+type CompareAndSwapGovernedActionProjectionParams struct {
+	LifecycleState  string
+	StatusJson      []byte
+	UpdatedAt       time.Time
+	ActionID        string
+	AccountID       string
+	ProjectID       string
+	ExpectedStatus  []byte
+	ResolveApproval bool
+}
+
+// CompareAndSwapGovernedActionProjection atomically checks the complete prior document.
+// The deadline uses database wall time after lock acquisition, not a client timestamp.
+func (q *Queries) CompareAndSwapGovernedActionProjection(ctx context.Context, arg CompareAndSwapGovernedActionProjectionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, compareAndSwapGovernedActionProjection,
+		arg.LifecycleState,
+		arg.StatusJson,
+		arg.UpdatedAt,
+		arg.ActionID,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.ExpectedStatus,
+		arg.ResolveApproval,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const expireGovernedApproval = `-- name: ExpireGovernedApproval :execrows
+UPDATE governed_actions
+SET lifecycle_state = $1, status_json = $2, updated_at = $3
+WHERE action_id = $4
+  AND account_id = $5 AND project_id = $6
+  AND status_json = $7::jsonb
+  AND status_json->>'approval_state' = 'pending'
+  AND lifecycle_state = 'waiting_approval'
+  AND COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) > 0
+  AND updated_at + make_interval(secs => COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0)) <= $3
+`
+
+type ExpireGovernedApprovalParams struct {
+	LifecycleState string
+	StatusJson     []byte
+	UpdatedAt      time.Time
+	ActionID       string
+	AccountID      string
+	ProjectID      string
+	ExpectedStatus []byte
+}
+
+// ExpireGovernedApproval conditionally cancels one expired action: the write
+// applies only while the action still waits for approval past its deadline,
+// so a concurrent human decision always wins over the sweep. Zero affected
+// rows means the precondition no longer held.
+func (q *Queries) ExpireGovernedApproval(ctx context.Context, arg ExpireGovernedApprovalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, expireGovernedApproval,
+		arg.LifecycleState,
+		arg.StatusJson,
+		arg.UpdatedAt,
+		arg.ActionID,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.ExpectedStatus,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getGovernedActionByID = `-- name: GetGovernedActionByID :one
 SELECT spec_json, status_json
 FROM governed_actions
@@ -222,35 +307,77 @@ func (q *Queries) ListGovernedActions(ctx context.Context, arg ListGovernedActio
 	return items, nil
 }
 
-const updateGovernedActionProjection = `-- name: UpdateGovernedActionProjection :execrows
-UPDATE governed_actions
-SET lifecycle_state = $1, status_json = $2, updated_at = $3
-WHERE action_id = $4 AND account_id = $5 AND project_id = $6
+const listGovernedActionsApprovalExpired = `-- name: ListGovernedActionsApprovalExpired :many
+SELECT action_id, account_id, project_id, spec_json, status_json
+FROM governed_actions
+WHERE lifecycle_state = 'waiting_approval'
+  AND COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0) > 0
+  AND updated_at + make_interval(secs => COALESCE((spec_json->>'approval_timeout_seconds')::bigint, 0)) <= $1
+ORDER BY updated_at ASC, action_id ASC
+LIMIT $2
 `
 
-type UpdateGovernedActionProjectionParams struct {
-	LifecycleState string
-	StatusJson     []byte
-	UpdatedAt      time.Time
-	ActionID       string
-	AccountID      string
-	ProjectID      string
+type ListGovernedActionsApprovalExpiredParams struct {
+	UpdatedAt time.Time
+	Limit     int32
 }
 
-// UpdateGovernedActionProjection writes the claimed status into the
-// projection. Zero affected rows means the action vanished mid-update — a
-// tenant-scope error to the caller, never a silent success.
-func (q *Queries) UpdateGovernedActionProjection(ctx context.Context, arg UpdateGovernedActionProjectionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateGovernedActionProjection,
-		arg.LifecycleState,
-		arg.StatusJson,
-		arg.UpdatedAt,
-		arg.ActionID,
-		arg.AccountID,
-		arg.ProjectID,
-	)
+type ListGovernedActionsApprovalExpiredRow struct {
+	ActionID   string
+	AccountID  string
+	ProjectID  string
+	SpecJson   []byte
+	StatusJson []byte
+}
+
+// ListGovernedActionsApprovalExpired sweeps actions still waiting for
+// approval past their configured deadline. No tenant filter: the expiry
+// sweep is a system concern. The deadline anchors on updated_at — the moment
+// the action entered waiting_approval, since no transition touches a waiting
+// action without leaving that state — and the timeout lives in the spec
+// document the projection row stores.
+func (q *Queries) ListGovernedActionsApprovalExpired(ctx context.Context, arg ListGovernedActionsApprovalExpiredParams) ([]ListGovernedActionsApprovalExpiredRow, error) {
+	rows, err := q.db.Query(ctx, listGovernedActionsApprovalExpired, arg.UpdatedAt, arg.Limit)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []ListGovernedActionsApprovalExpiredRow
+	for rows.Next() {
+		var i ListGovernedActionsApprovalExpiredRow
+		if err := rows.Scan(
+			&i.ActionID,
+			&i.AccountID,
+			&i.ProjectID,
+			&i.SpecJson,
+			&i.StatusJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockGovernedActionProjection = `-- name: LockGovernedActionProjection :one
+SELECT action_id FROM governed_actions
+WHERE action_id = $1 AND account_id = $2 AND project_id = $3
+FOR UPDATE
+`
+
+type LockGovernedActionProjectionParams struct {
+	ActionID  string
+	AccountID string
+	ProjectID string
+}
+
+// LockGovernedActionProjection serializes transitions before wall-clock deadline checks.
+func (q *Queries) LockGovernedActionProjection(ctx context.Context, arg LockGovernedActionProjectionParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockGovernedActionProjection, arg.ActionID, arg.AccountID, arg.ProjectID)
+	var action_id string
+	err := row.Scan(&action_id)
+	return action_id, err
 }

@@ -62,6 +62,49 @@ func TestBudgetExceeded(t *testing.T) {
 	if !BudgetExceeded(policy, agentos.PlanBudgetUsage{SpentCents: 101}) {
 		t.Fatal("budget should be exceeded above the limit")
 	}
+
+	tokenPolicy := agentos.PlanPolicy{TokenBudget: 1000}
+	if BudgetExceeded(tokenPolicy, agentos.PlanBudgetUsage{SpentTokens: 1000}) {
+		t.Fatal("token budget should not be exceeded at the exact limit")
+	}
+
+	if !BudgetExceeded(tokenPolicy, agentos.PlanBudgetUsage{SpentTokens: 1001}) {
+		t.Fatal("token budget should be exceeded above the limit")
+	}
+
+	// Either axis trips on its own, even when the other axis is far under.
+	dual := agentos.PlanPolicy{TokenBudget: 1000, BudgetCents: 100}
+	if !BudgetExceeded(dual, agentos.PlanBudgetUsage{SpentTokens: 2000, SpentCents: 1}) {
+		t.Fatal("token axis should trip the guard on its own")
+	}
+
+	if !BudgetExceeded(dual, agentos.PlanBudgetUsage{SpentTokens: 1, SpentCents: 200}) {
+		t.Fatal("cents axis should trip the guard on its own")
+	}
+
+	if BudgetExceeded(dual, agentos.PlanBudgetUsage{SpentTokens: 1000, SpentCents: 100}) {
+		t.Fatal("neither axis should trip the guard at or under both limits")
+	}
+}
+
+func TestBudgetExceededReason(t *testing.T) {
+	t.Parallel()
+
+	tokenReason := BudgetExceededReason(
+		agentos.PlanPolicy{TokenBudget: 500},
+		agentos.PlanBudgetUsage{SpentTokens: 600},
+	)
+	if tokenReason != "plan budget exceeded: spent 600 tokens exceeds budget 500 tokens" { //nolint:gosec // budget reason string, not a credential
+		t.Fatalf("token reason = %q", tokenReason)
+	}
+
+	centsReason := BudgetExceededReason(
+		agentos.PlanPolicy{BudgetCents: 50},
+		agentos.PlanBudgetUsage{SpentCents: 60},
+	)
+	if centsReason != "plan budget exceeded: spent 60 cents exceeds budget 50 cents" {
+		t.Fatalf("cents reason = %q", centsReason)
+	}
 }
 
 // assertDeadlinePolicy checks the four corners of a plan deadline predicate:

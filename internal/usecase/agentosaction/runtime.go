@@ -75,7 +75,13 @@ func (r *Runtime) RecordActionDryRun(
 		return agentos.GovernedActionStatus{}, err
 	}
 
-	if status.DryRunState == "" {
+	if replayed, ok, err := r.replayActionStatus(ctx, ref, result.IdempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, err
+	} else if ok {
+		return replayed, nil
+	}
+
+	if status.LifecycleState != agentos.ActionWaitingDryRun || status.DryRunState != agentos.ActionDryRunPending {
 		return agentos.GovernedActionStatus{}, fmt.Errorf("%w: action %q does not require dry-run", agentoscore.ErrInvalidGovernedAction, ref.ActionID)
 	}
 
@@ -86,7 +92,7 @@ func (r *Runtime) RecordActionDryRun(
 		next.Risk = status.Risk
 	}
 
-	next.UpdatedAt = actionTimestamp(result.RecordedAt)
+	next.UpdatedAt = time.Now().UTC()
 	if result.Succeeded {
 		next.DryRunState = agentos.ActionDryRunSucceeded
 		next.LifecycleState = lifecycleAfterDryRun(&spec)
@@ -97,10 +103,13 @@ func (r *Runtime) RecordActionDryRun(
 		next.Reason = result.Summary
 	}
 
-	return r.store.UpdateActionStatus(ctx, &next, result.IdempotencyKey)
+	return r.store.UpdateActionStatus(ctx, &status, &next, result.IdempotencyKey)
 }
 
-// ResolveActionApproval records approval gate resolution.
+// ResolveActionApproval records approval gate resolution. The decision must
+// name the actor who made it — who approved is the audit fact the governance
+// trail exists to carry — and the requester of an action can never be the one
+// who resolves its gate: a self-approved action is an ungoverned one.
 func (r *Runtime) ResolveActionApproval(
 	ctx context.Context,
 	ref agentos.ActionRef,
@@ -115,13 +124,24 @@ func (r *Runtime) ResolveActionApproval(
 		return agentos.GovernedActionStatus{}, err
 	}
 
-	if status.ApprovalState == "" {
-		return agentos.GovernedActionStatus{}, fmt.Errorf("%w: action %q does not require approval", agentoscore.ErrInvalidGovernedAction, ref.ActionID)
+	if replayed, ok, err := r.replayActionStatus(ctx, ref, decision.IdempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, err
+	} else if ok {
+		return replayed, nil
+	}
+
+	if err := validateApprovalActor(&spec, &status, decision); err != nil {
+		return agentos.GovernedActionStatus{}, err
 	}
 
 	next := status
 
-	next.UpdatedAt = actionTimestamp(decision.DecidedAt)
+	now := time.Now().UTC()
+	if approvalDeadlinePassed(&spec, &status, now) {
+		return agentos.GovernedActionStatus{}, fmt.Errorf("%w: approval deadline passed", agentoscore.ErrInvalidGovernedAction)
+	}
+
+	next.UpdatedAt = now
 	if decision.Approved {
 		next.ApprovalState = agentos.ActionApprovalApproved
 		next.LifecycleState = lifecycleAfterApproval(&spec, next.DryRunState)
@@ -131,7 +151,7 @@ func (r *Runtime) ResolveActionApproval(
 		next.Reason = decision.Reason
 	}
 
-	return r.store.UpdateActionStatus(ctx, &next, decision.IdempotencyKey)
+	return r.store.UpdateActionStatus(ctx, &status, &next, decision.IdempotencyKey)
 }
 
 // CompleteAction records the external execution outcome.
@@ -149,13 +169,19 @@ func (r *Runtime) CompleteAction(
 		return agentos.GovernedActionStatus{}, err
 	}
 
+	if replayed, ok, err := r.replayActionStatus(ctx, ref, result.IdempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, err
+	} else if ok {
+		return replayed, nil
+	}
+
 	if !actionReadyForExecution(&status) {
 		return agentos.GovernedActionStatus{}, fmt.Errorf("%w: action %q is not ready for execution", agentoscore.ErrInvalidGovernedAction, ref.ActionID)
 	}
 
 	next := status
 
-	next.UpdatedAt = actionTimestamp(result.RecordedAt)
+	next.UpdatedAt = time.Now().UTC()
 	if result.Succeeded {
 		next.LifecycleState = agentos.ActionExecuted
 		next.ExecutionState = agentos.ActionExecutionSucceeded
@@ -165,7 +191,7 @@ func (r *Runtime) CompleteAction(
 		next.Reason = result.Summary
 	}
 
-	return r.store.UpdateActionStatus(ctx, &next, result.IdempotencyKey)
+	return r.store.UpdateActionStatus(ctx, &status, &next, result.IdempotencyKey)
 }
 
 // CancelAction records an action cancellation.
@@ -183,16 +209,86 @@ func (r *Runtime) CancelAction(
 		return agentos.GovernedActionStatus{}, err
 	}
 
-	if status.LifecycleState == agentos.ActionExecuted {
+	if replayed, ok, err := r.replayActionStatus(ctx, ref, req.IdempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, err
+	} else if ok {
+		return replayed, nil
+	}
+
+	if actionTerminal(&status) {
 		return agentos.GovernedActionStatus{}, fmt.Errorf("%w: action %q is already executed", agentoscore.ErrInvalidGovernedAction, ref.ActionID)
 	}
 
 	next := status
 	next.LifecycleState = agentos.ActionCanceled
 	next.Reason = req.Reason
-	next.UpdatedAt = actionTimestamp(req.RequestedAt)
+	next.UpdatedAt = time.Now().UTC()
 
-	return r.store.UpdateActionStatus(ctx, &next, req.IdempotencyKey)
+	return r.store.UpdateActionStatus(ctx, &status, &next, req.IdempotencyKey)
+}
+
+// ExpiredApproval pairs a pending action whose approval window closed with
+// the status it was waiting in, so callers can observe what the sweep saw.
+type ExpiredApproval struct {
+	Spec   agentos.GovernedActionSpec
+	Status agentos.GovernedActionStatus
+}
+
+// ExpirePendingApprovals resolves every approval whose deadline passed: the
+// pending approval becomes system-rejected and the action canceled. A
+// governed action that can wait forever is a governance bypass, not a gate.
+// Each expiry is idempotent through its stable transition key, and the store
+// applies it conditionally — a concurrent human decision always wins over
+// the sweep. Expired returns the actions this call actually canceled.
+func (r *Runtime) ExpirePendingApprovals(ctx context.Context, now time.Time) (expired []ExpiredApproval, err error) {
+	pending, err := r.store.ListActionsApprovalExpired(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(pending) == 0 {
+		return nil, nil
+	}
+
+	expired = make([]ExpiredApproval, 0, len(pending))
+
+	for i := range pending {
+		item := pending[i]
+
+		next := item.Status
+		next.ApprovalState = agentos.ActionApprovalRejected
+		next.LifecycleState = agentos.ActionCanceled
+		next.Reason = approvalTimeoutReason(&item.Spec, &item.Status)
+		next.UpdatedAt = actionTimestamp(now)
+
+		final, applied, err := r.store.ExpireApproval(ctx, &item.Spec, &item.Status, &next, ApprovalExpiryIdempotencyKey(item.Spec.ActionID))
+		if err != nil {
+			return expired, err
+		}
+
+		if !applied {
+			continue
+		}
+
+		expired = append(expired, ExpiredApproval{Spec: item.Spec, Status: final})
+	}
+
+	return expired, nil
+}
+
+// ApprovalExpiryIdempotencyKey mints the stable key for one action's timeout
+// rejection, so a replayed sweep records the same decision instead of a
+// second transition.
+func ApprovalExpiryIdempotencyKey(actionID string) string {
+	return "approval-timeout:" + actionID
+}
+
+// approvalTimeoutReason names the window that closed: the deadline is when
+// the action entered waiting_approval plus the configured timeout.
+func approvalTimeoutReason(spec *agentos.GovernedActionSpec, status *agentos.GovernedActionStatus) string {
+	deadline := status.UpdatedAt.Add(time.Duration(spec.ApprovalTimeoutSeconds) * time.Second)
+
+	return fmt.Sprintf("approval timed out after %ds (deadline %s)", spec.ApprovalTimeoutSeconds, deadline.UTC().Format(time.RFC3339))
 }
 
 func (r *Runtime) requireAction(
@@ -215,8 +311,19 @@ func (r *Runtime) requireAction(
 	return spec, status, nil
 }
 
+// replayActionStatus answers a transition replay: a key that already
+// recorded a status returns it unchanged, before any state precondition can
+// reject the call the replay legitimately repeats.
+func (r *Runtime) replayActionStatus(ctx context.Context, ref agentos.ActionRef, idempotencyKey string) (agentos.GovernedActionStatus, bool, error) {
+	if idempotencyKey == "" {
+		return agentos.GovernedActionStatus{}, false, nil
+	}
+
+	return r.store.ReplayActionStatus(ctx, ref, idempotencyKey)
+}
+
 func initialActionStatus(spec *agentos.GovernedActionSpec) agentos.GovernedActionStatus {
-	now := actionTimestamp(spec.RequestedAt)
+	now := time.Now().UTC()
 	status := agentos.GovernedActionStatus{
 		ActionID:       spec.ActionID,
 		AccountID:      spec.AccountID,
@@ -331,4 +438,28 @@ func actionTimestamp(ts time.Time) time.Time {
 	}
 
 	return ts
+}
+
+func actionTerminal(status *agentos.GovernedActionStatus) bool {
+	return status.LifecycleState == agentos.ActionExecuted || status.LifecycleState == agentos.ActionFailed || status.LifecycleState == agentos.ActionCanceled
+}
+
+func approvalDeadlinePassed(spec *agentos.GovernedActionSpec, status *agentos.GovernedActionStatus, now time.Time) bool {
+	return spec.ApprovalTimeoutSeconds > 0 && !now.Before(status.UpdatedAt.Add(time.Duration(spec.ApprovalTimeoutSeconds)*time.Second))
+}
+
+func validateApprovalActor(spec *agentos.GovernedActionSpec, status *agentos.GovernedActionStatus, decision *agentos.ActionApprovalDecision) error {
+	if decision.Actor.ActorID == "" {
+		return fmt.Errorf("%w: approval decision must name its actor", agentoscore.ErrInvalidGovernedAction)
+	}
+
+	if spec.RequestedBy.ActorID != "" && spec.RequestedBy.ActorID == decision.Actor.ActorID {
+		return fmt.Errorf("%w: requester %q cannot resolve the approval of their own action", agentoscore.ErrForbidden, decision.Actor.ActorID)
+	}
+
+	if status.LifecycleState != agentos.ActionWaitingApproval || status.ApprovalState != agentos.ActionApprovalPending {
+		return fmt.Errorf("%w: action %q does not require approval", agentoscore.ErrInvalidGovernedAction, spec.ActionID)
+	}
+
+	return nil
 }

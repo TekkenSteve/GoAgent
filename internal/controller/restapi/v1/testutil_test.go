@@ -81,6 +81,20 @@ func registerTestRoutes(
 	platformRuntime agentosplatform.Runtime,
 	runEventReader RunEventReader,
 ) {
+	registerTestRoutesWithAuthorizer(app, agentOSRuntime, planRuntime, platformRuntime, runEventReader, authz.TenantAuthorizer{})
+}
+
+// registerTestRoutesWithAuthorizer registers the agentOS routes under a
+// caller-named authorizer, for the tests that pin which authority a route
+// demands rather than the account boundary.
+func registerTestRoutesWithAuthorizer(
+	app *fiber.App,
+	agentOSRuntime agentos.Runtime,
+	planRuntime agentos.PlanRuntime,
+	platformRuntime agentosplatform.Runtime,
+	runEventReader RunEventReader,
+	authorizer agentoscore.Authorizer,
+) {
 	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil,
-		agentOSRuntime, planRuntime, platformRuntime, runEventReader, authz.TenantAuthorizer{})
+		agentOSRuntime, planRuntime, platformRuntime, runEventReader, authorizer)
 }

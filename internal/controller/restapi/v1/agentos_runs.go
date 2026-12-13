@@ -64,6 +64,7 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 		Metadata:       req.Metadata,
 		Backend:        req.Backend,
 		Input:          req.Input,
+		Environment:    req.Environment,
 	}
 
 	status, err := r.agentOSRuntime.Start(ctx.UserContext(), &spec)
@@ -278,6 +279,7 @@ func (r *V1) listAgentOSRunCommands(ctx *fiber.Ctx) error {
 func agentOSError(ctx *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, agentoscore.ErrInvalidRunSpec),
+		errors.Is(err, agentoscore.ErrInvalidEnvironment),
 		errors.Is(err, agentoscore.ErrInvalidBackendRef),
 		errors.Is(err, agentoscore.ErrInvalidSignal),
 		errors.Is(err, agentoscore.ErrInvalidControlOperation),

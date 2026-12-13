@@ -76,6 +76,48 @@
               "input": {
                 "type": "object",
                 "additionalProperties": true
+              },
+              "environment": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "image_digest": {
+                    "type": "string"
+                  },
+                  "image_repo": {
+                    "type": "string"
+                  },
+                  "template_uid": {
+                    "type": "string"
+                  },
+                  "template_version": {
+                    "type": "string"
+                  },
+                  "golden_tag": {
+                    "type": "string"
+                  },
+                  "runtime": {
+                    "type": "string"
+                  },
+                  "volume_layout": {
+                    "type": "string"
+                  },
+                  "preparation_version": {
+                    "type": "string"
+                  },
+                  "policy_ref": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image_digest",
+                  "runtime",
+                  "preparation_version",
+                  "policy_ref"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

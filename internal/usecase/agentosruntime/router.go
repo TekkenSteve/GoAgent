@@ -196,6 +196,15 @@ func (r *Router) prepareRunStart(ctx context.Context, spec *agentos.RunSpec) (ag
 		return agentos.RunSpec{}, nil, err
 	}
 
+	// Version verification starts at the contract stage (总纲 §11): an
+	// environment declaration that does not validate is refused at
+	// acceptance, before any dispatch, before any outbox row.
+	if prepared.Environment != nil {
+		if err := prepared.Environment.Validate(); err != nil {
+			return agentos.RunSpec{}, nil, err
+		}
+	}
+
 	selectedBackend, err := r.selectBackend(ctx, &prepared)
 	if err != nil {
 		return agentos.RunSpec{}, nil, err
@@ -955,6 +964,11 @@ func cloneRunSpec(spec *agentos.RunSpec) agentos.RunSpec {
 	clone := *spec
 	clone.Metadata = cloneStringMap(spec.Metadata)
 	clone.Input = cloneAnyMap(spec.Input)
+
+	if spec.Environment != nil {
+		environment := *spec.Environment
+		clone.Environment = &environment
+	}
 
 	return clone
 }

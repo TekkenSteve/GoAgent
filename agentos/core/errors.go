@@ -5,6 +5,10 @@ import "errors"
 var (
 	// ErrInvalidRunSpec reports a malformed run spec.
 	ErrInvalidRunSpec = errors.New("agentos: invalid run spec")
+	// ErrInvalidEnvironment reports an environment contract violation: an
+	// unpinned manifest, an unbindable lease, or a readiness proof that
+	// claims more than its evidence supports.
+	ErrInvalidEnvironment = errors.New("agentos: invalid environment")
 	// ErrInvalidBackendRef reports an invalid backend reference.
 	ErrInvalidBackendRef = errors.New("agentos: invalid backend ref")
 	// ErrBackendNotFound reports that a backend was not found.

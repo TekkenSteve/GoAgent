@@ -24,6 +24,12 @@ type RunSpec struct {
 	// it owns (the native backend reads "native") and ignores the rest, so a
 	// caller may keep its own metadata here without a backend tripping over it.
 	Input map[string]any `json:"input,omitempty"`
+	// Environment optionally declares the pinned execution environment the
+	// run demands (联合版本清单). Absent means the backend's own execution
+	// context — sandboxed execution is a declaration, never a default. When
+	// present it must validate: acceptance refuses unpinned manifests rather
+	// than dispatching into an environment nobody can reconstruct.
+	Environment *EnvironmentManifest `json:"environment,omitempty"`
 }
 
 // BackendKind identifies the execution substrate used by an agent backend.

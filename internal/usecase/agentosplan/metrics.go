@@ -36,8 +36,12 @@ const (
 	PlanMetricBackendErrorsTotal PlanMetricName = "agentos_plan_backend_errors_total"
 	// PlanMetricArtifactPublishedBytes measures the bytes of artifacts published by nodes.
 	PlanMetricArtifactPublishedBytes PlanMetricName = "agentos_plan_artifact_published_bytes"
+	// PlanMetricBudgetDeltaTokens measures plan budget deltas in tokens.
+	PlanMetricBudgetDeltaTokens PlanMetricName = "agentos_plan_budget_delta_tokens" //nolint:gosec // metric name, not a credential
 	// PlanMetricBudgetDeltaCents measures plan budget deltas in cents.
 	PlanMetricBudgetDeltaCents PlanMetricName = "agentos_plan_budget_delta_cents"
+	// PlanMetricBudgetSpentTokens measures plan budget spent in tokens.
+	PlanMetricBudgetSpentTokens PlanMetricName = "agentos_plan_budget_spent_tokens" //nolint:gosec // metric name, not a credential
 	// PlanMetricBudgetSpentCents measures plan budget spent in cents.
 	PlanMetricBudgetSpentCents PlanMetricName = "agentos_plan_budget_spent_cents"
 	// PlanMetricDynamicExpansionsTotal counts dynamic plan expansions.
@@ -53,6 +57,7 @@ const (
 	metricUnitSeconds           = "seconds"
 	metricUnitBytes             = "bytes"
 	metricUnitCents             = "cents"
+	metricUnitTokens            = "tokens"
 )
 
 const planMetricSampleTimestampPrecision = time.Microsecond
@@ -400,7 +405,10 @@ func budgetMetricSamples(spec *agentos.RunPlanSpec, event *agentos.PlanEvent) ([
 			return nil, err
 		}
 
-		samples = append(samples, metricSample(spec, event, PlanMetricBudgetDeltaCents, float64(delta.SpentCents), metricUnitCents, nil))
+		samples = append(samples,
+			metricSample(spec, event, PlanMetricBudgetDeltaTokens, float64(delta.SpentTokens), metricUnitTokens, nil),
+			metricSample(spec, event, PlanMetricBudgetDeltaCents, float64(delta.SpentCents), metricUnitCents, nil),
+		)
 	}
 
 	if value, ok := event.Payload[planEventPayloadBudgetUsage]; ok {
@@ -409,7 +417,10 @@ func budgetMetricSamples(spec *agentos.RunPlanSpec, event *agentos.PlanEvent) ([
 			return nil, err
 		}
 
-		samples = append(samples, metricSample(spec, event, PlanMetricBudgetSpentCents, float64(usage.SpentCents), metricUnitCents, nil))
+		samples = append(samples,
+			metricSample(spec, event, PlanMetricBudgetSpentTokens, float64(usage.SpentTokens), metricUnitTokens, nil),
+			metricSample(spec, event, PlanMetricBudgetSpentCents, float64(usage.SpentCents), metricUnitCents, nil),
+		)
 	}
 
 	return samples, nil

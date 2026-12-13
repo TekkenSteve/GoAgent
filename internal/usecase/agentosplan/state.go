@@ -473,7 +473,7 @@ func (s *State) retryNode(nodeID string, event *StateEvent, at time.Time) error 
 }
 
 func (s *State) reportBudget(event *StateEvent, at time.Time) error {
-	if event.BudgetDelta.SpentCents < 0 {
+	if event.BudgetDelta.SpentTokens < 0 || event.BudgetDelta.SpentCents < 0 {
 		return fmt.Errorf("%w: budget delta cannot be negative", agentoscore.ErrInvalidRunPlan)
 	}
 
@@ -483,11 +483,13 @@ func (s *State) reportBudget(event *StateEvent, at time.Time) error {
 			return fmt.Errorf("%w: unknown node %q", agentoscore.ErrInvalidRunPlan, event.NodeID)
 		}
 
+		node.BudgetUsage.SpentTokens += event.BudgetDelta.SpentTokens
 		node.BudgetUsage.SpentCents += event.BudgetDelta.SpentCents
 		node.UpdatedAt = at
 		s.nodes[event.NodeID] = node
 	}
 
+	s.Status.BudgetUsage.SpentTokens += event.BudgetDelta.SpentTokens
 	s.Status.BudgetUsage.SpentCents += event.BudgetDelta.SpentCents
 	s.refresh(at)
 	s.transitions++

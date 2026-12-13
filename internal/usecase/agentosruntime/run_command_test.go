@@ -556,3 +556,60 @@ func TestRouterRearmRespectsDeliveredCancel(t *testing.T) {
 		t.Fatalf("commands = %#v, want the observed effect recorded", recorded)
 	}
 }
+
+// Acceptance refuses environment declarations that do not validate — version
+// verification starts at the contract stage, before any dispatch and before
+// any outbox row exists.
+func TestRouterStartRefusesUnpinnedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stub := &stubBackend{}
+	router, dispatches := newRelayTestRouter(t, stub)
+
+	spec := commandTestSpec("run-env-1")
+	spec.Environment = &agentos.EnvironmentManifest{Runtime: "node-22"}
+
+	if _, err := router.Start(ctx, spec); err == nil {
+		t.Fatal("unpinned environment accepted at Start")
+	}
+
+	if stub.startCount != 0 {
+		t.Fatalf("start count = %d, want 0", stub.startCount)
+	}
+
+	// Nothing was enqueued: an acceptance that refused never owed a dispatch.
+	pending, err := dispatches.ClaimPending(ctx, 10, time.Nanosecond)
+	if err != nil {
+		t.Fatalf("claim pending: %v", err)
+	}
+
+	if len(pending) != 0 {
+		t.Fatalf("pending = %d, want 0 — a refused acceptance owes nothing", len(pending))
+	}
+}
+
+func TestRouterStartAcceptsPinnedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stub := &stubBackend{}
+	router, _ := newRelayTestRouter(t, stub)
+
+	spec := commandTestSpec("run-env-2")
+	spec.Environment = &agentos.EnvironmentManifest{
+		ImageDigest:        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		Runtime:            "node-22",
+		PreparationVersion: "prep-7",
+		PolicyRef:          "policy/env-default@4",
+	}
+
+	status, err := router.Start(ctx, spec)
+	if err != nil {
+		t.Fatalf("pinned environment rejected: %v", err)
+	}
+
+	if status.RunID != "run-env-2" {
+		t.Fatalf("status run id = %q", status.RunID)
+	}
+}

@@ -213,6 +213,7 @@ type agentOSPlanConsoleStatusView struct {
 	LifecycleState string
 	StateClass     string
 	Reason         string
+	SpentTokens    string
 	SpentCents     string
 	UpdatedAt      string
 	NodeCount      int
@@ -228,6 +229,7 @@ type agentOSPlanConsoleNodeView struct {
 	LifecycleState string
 	StateClass     string
 	Attempts       string
+	SpentTokens    string
 	SpentCents     string
 	Reason         string
 	ArtifactCount  int
@@ -350,6 +352,7 @@ func newAgentOSPlanConsoleStatusView(status *agentos.RunPlanStatus) agentOSPlanC
 		LifecycleState: status.LifecycleState,
 		StateClass:     agentOSPlanConsoleStateClass(status.LifecycleState),
 		Reason:         status.Reason,
+		SpentTokens:    strconv.FormatInt(status.BudgetUsage.SpentTokens, 10),
 		SpentCents:     strconv.FormatInt(status.BudgetUsage.SpentCents, 10),
 		UpdatedAt:      agentOSPlanConsoleTime(status.UpdatedAt),
 		NodeCount:      len(status.Nodes),
@@ -371,6 +374,7 @@ func newAgentOSPlanConsoleNodeViews(nodes []agentos.PlanTopologyNode) []agentOSP
 			LifecycleState: status.LifecycleState,
 			StateClass:     agentOSPlanConsoleStateClass(status.LifecycleState),
 			Attempts:       strconv.FormatInt(int64(status.Attempts), 10),
+			SpentTokens:    strconv.FormatInt(status.BudgetUsage.SpentTokens, 10),
 			SpentCents:     strconv.FormatInt(status.BudgetUsage.SpentCents, 10),
 			Reason:         status.Reason,
 			ArtifactCount:  len(status.Artifacts),
@@ -961,6 +965,7 @@ pre {
     <div class="metric"><strong>{{ .Status.NodeCount }}</strong><span>Nodes</span></div>
     <div class="metric"><strong>{{ .Status.ActiveRunCount }}</strong><span>Active Runs</span></div>
     <div class="metric"><strong>{{ .Status.ArtifactCount }}</strong><span>Status Artifacts</span></div>
+    <div class="metric"><strong>{{ .Status.SpentTokens }}</strong><span>Spent Tokens</span></div>
     <div class="metric"><strong>{{ .Status.SpentCents }}</strong><span>Spent Cents</span></div>
     <div class="metric"><strong>{{ .Status.UpdatedAt }}</strong><span>Updated</span></div>
   </section>
@@ -1039,7 +1044,7 @@ pre {
             <td>{{ .Capability }}</td>
             <td class="mono">{{ .RunID }}</td>
             <td>{{ .Attempts }}</td>
-            <td>{{ .SpentCents }}</td>
+            <td>{{ .SpentTokens }} / {{ .SpentCents }}c</td>
             <td>{{ .ArtifactCount }}</td>
             <td>{{ .UpdatedAt }}</td>
             <td>{{ .Reason }}</td>

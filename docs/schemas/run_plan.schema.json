@@ -104,6 +104,48 @@
               "input": {
                 "type": "object",
                 "additionalProperties": true
+              },
+              "environment": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "image_digest": {
+                    "type": "string"
+                  },
+                  "image_repo": {
+                    "type": "string"
+                  },
+                  "template_uid": {
+                    "type": "string"
+                  },
+                  "template_version": {
+                    "type": "string"
+                  },
+                  "golden_tag": {
+                    "type": "string"
+                  },
+                  "runtime": {
+                    "type": "string"
+                  },
+                  "volume_layout": {
+                    "type": "string"
+                  },
+                  "preparation_version": {
+                    "type": "string"
+                  },
+                  "policy_ref": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image_digest",
+                  "runtime",
+                  "preparation_version",
+                  "policy_ref"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -312,6 +354,9 @@
           "type": "integer",
           "minimum": -2147483648,
           "maximum": 2147483647
+        },
+        "token_budget": {
+          "type": "integer"
         },
         "budget_cents": {
           "type": "integer"

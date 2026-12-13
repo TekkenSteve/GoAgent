@@ -162,6 +162,95 @@ func TestAgentOSProcessPlatformPostgresDurablePersistence(t *testing.T) {
 	}
 }
 
+// TestAgentOSActionApprovalExpiryPostgres proves the approval-expiry sweep
+// against real SQL: the sweep finds only actions past their deadline, cancels
+// them conditionally, replays as a no-op, and loses to a human decision that
+// landed first.
+func TestAgentOSActionApprovalExpiryPostgres(t *testing.T) {
+	t.Parallel()
+
+	ctx, pg, suffix := newAgentOSPlanPostgresIntegrationDB(t)
+	actionStore := NewAgentOSActionRepo(pg)
+
+	actionRuntime, err := agentosaction.NewRuntime(actionStore)
+	if err != nil {
+		t.Fatalf("NewActionRuntime: %v", err)
+	}
+
+	resource := postgresIntegrationResource(suffix)
+	requestedAt := time.Now().UTC()
+
+	timedOut := agentos.GovernedActionSpec{
+		ActionID:               "action-expiry-" + suffix,
+		IdempotencyKey:         "action-expiry-key-" + suffix,
+		AccountID:              resource.AccountID,
+		ProjectID:              resource.ProjectID,
+		Resource:               resource,
+		Kind:                   "isolate_host",
+		Intent:                 "contain confirmed host compromise",
+		RequestedBy:            agentos.ActorRef{Kind: "user", ActorID: "requester-1"},
+		RequestedAt:            requestedAt,
+		ApprovalRequired:       true,
+		ApprovalTimeoutSeconds: 60,
+	}
+
+	if _, err := actionRuntime.RequestAction(ctx, &timedOut); err != nil {
+		t.Fatalf("RequestAction: %v", err)
+	}
+
+	approved := timedOut
+	approved.ActionID = "action-expiry-approved-" + suffix
+	approved.IdempotencyKey = "action-expiry-approved-key-" + suffix
+
+	if _, err := actionRuntime.RequestAction(ctx, &approved); err != nil {
+		t.Fatalf("RequestAction approved: %v", err)
+	}
+
+	// The human decision lands before the sweep runs.
+	if _, err := actionRuntime.ResolveActionApproval(ctx, actionRefFromPlatformSpec(&approved), &agentos.ActionApprovalDecision{
+		IdempotencyKey: "action-expiry-approval-" + suffix,
+		Approved:       true,
+		Actor:          agentos.ActorRef{Kind: "user", ActorID: "approver-1"},
+		DecidedAt:      requestedAt.Add(30 * time.Second),
+	}); err != nil {
+		t.Fatalf("ResolveActionApproval: %v", err)
+	}
+
+	// One second past the 60s deadline.
+	expired, err := actionRuntime.ExpirePendingApprovals(ctx, requestedAt.Add(61*time.Second))
+	if err != nil {
+		t.Fatalf("ExpirePendingApprovals: %v", err)
+	}
+
+	if len(expired) != 1 || expired[0].Status.ActionID != timedOut.ActionID {
+		t.Fatalf("expired = %#v, want only the timed-out action", expired)
+	}
+
+	if got := expired[0].Status; got.LifecycleState != agentos.ActionCanceled || got.ApprovalState != agentos.ActionApprovalRejected {
+		t.Fatalf("expired status = %#v, want canceled with approval rejected", got)
+	}
+
+	// The sweep replays as a no-op: the canceled action no longer matches the
+	// sweep query, and the approved one never did.
+	replayed, err := actionRuntime.ExpirePendingApprovals(ctx, requestedAt.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("ExpirePendingApprovals replay: %v", err)
+	}
+
+	if len(replayed) != 0 {
+		t.Fatalf("replayed sweep expired %d action(s), want 0", len(replayed))
+	}
+
+	got, err := actionRuntime.StatusAction(ctx, actionRefFromPlatformSpec(&approved))
+	if err != nil {
+		t.Fatalf("StatusAction: %v", err)
+	}
+
+	if got.LifecycleState != agentos.ActionReady || got.ApprovalState != agentos.ActionApprovalApproved {
+		t.Fatalf("approved action status = %#v, want ready and approved", got)
+	}
+}
+
 func postgresIntegrationResource(suffix string) agentos.ResourceRef {
 	return agentos.ResourceRef{
 		Kind:       "case",

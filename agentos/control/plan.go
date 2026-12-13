@@ -156,8 +156,12 @@ type PlanPolicy struct {
 	MaxHistoryEvents    int32 `json:"max_history_events,omitempty"`
 	ContinueAsNewEvents int32 `json:"continue_as_new_events,omitempty"`
 	MaxParallelNodes    int32 `json:"max_parallel_nodes,omitempty"`
-	BudgetCents         int64 `json:"budget_cents,omitempty"`
-	TimeoutSeconds      int64 `json:"timeout_seconds,omitempty"`
+	// TokenBudget caps the plan's total reported token spend across all node
+	// runs; 0 disables the axis. BudgetCents caps monetary spend the same way.
+	// Either axis trips the budget guard on its own.
+	TokenBudget    int64 `json:"token_budget,omitempty"`
+	BudgetCents    int64 `json:"budget_cents,omitempty"`
+	TimeoutSeconds int64 `json:"timeout_seconds,omitempty"`
 	// ApprovalTimeoutSeconds bounds how long a plan may stay blocked waiting
 	// for human approval (approve/reject signal). When it elapses the plan is
 	// auto-rejected. 0 disables the gate (plan waits indefinitely).
@@ -318,9 +322,13 @@ type PlanNodeStatus struct {
 	UpdatedAt      time.Time          `json:"updated_at,omitzero" schema:"optional"`
 }
 
-// PlanBudgetUsage reports plan-level resource consumption.
+// PlanBudgetUsage reports plan-level resource consumption. Tokens are the
+// primary axis: every backend observes token counts natively, while money is
+// derived data that only exists where a price source does. Either field may
+// stay zero; consumers treat the pair as independent facts.
 type PlanBudgetUsage struct {
-	SpentCents int64 `json:"spent_cents,omitempty"`
+	SpentTokens int64 `json:"spent_tokens,omitempty"`
+	SpentCents  int64 `json:"spent_cents,omitempty"`
 }
 
 // Plan lifecycle constants.
