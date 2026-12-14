@@ -42,6 +42,10 @@ var (
 	// is the workflow anchor and the ordering key, so a fact without one cannot
 	// be placed anywhere.
 	ErrEnvelopeMissingEntity = errors.New("eventlog: envelope carries no entity")
+	// ErrEnvelopePayloadConflict reports an envelope that carries both a
+	// payload and a payload reference. A fact's body lives in exactly one
+	// place; an envelope that says both is unreadable rather than guessable.
+	ErrEnvelopePayloadConflict = errors.New("eventlog: envelope carries both payload and payload reference")
 )
 
 // EntityRef is what a fact is about: its kind and the entity's own id. The id
@@ -58,6 +62,19 @@ type EntityRef struct {
 type TenantRef struct {
 	AccountID string `json:"account_id,omitempty"`
 	ProjectID string `json:"project_id,omitempty"`
+}
+
+// PayloadReference names where an externalized fact body lives. The producer
+// stores the body first and publishes the referencing fact second, so a
+// consumer that resolves a ref finds the bytes the fact was written with.
+type PayloadReference struct {
+	// URI addresses the body in the producer's blob store.
+	URI string `json:"uri"`
+	// SizeBytes is the body's size, for accounting and sanity checks.
+	SizeBytes int64 `json:"size_bytes"`
+	// Digest is the body's content digest, so a resolver can verify what it
+	// read is what was externalized.
+	Digest string `json:"digest"`
 }
 
 // Envelope is the versioned wire form of a fact on the log — the one contract
@@ -90,9 +107,15 @@ type Envelope struct {
 	Tenant TenantRef `json:"tenant"`
 
 	// Payload is the fact's body: the domain event as the producer stores it.
-	// Records too large for the log put a storage reference here instead; the
-	// envelope itself never grows with the payload.
+	// Records too large for the log carry a PayloadRef instead — the envelope
+	// itself never grows with the payload.
 	Payload json.RawMessage `json:"payload,omitempty"`
+
+	// PayloadRef names where the fact's body lives when it is too large for
+	// the log: an externalized payload, stored before the referencing fact
+	// was published, so a ref is never a dangling promise. Exactly one of
+	// Payload and PayloadRef is set.
+	PayloadRef *PayloadReference `json:"payload_ref,omitempty"`
 
 	// TraceID carries the producer's trace, when there is one, so a fact can
 	// be tied back to the run that produced it.
@@ -115,6 +138,8 @@ func (e *Envelope) Encode() ([]byte, error) {
 		return nil, ErrEnvelopeMissingEventType
 	case e.Entity.ID == "" || e.Entity.Kind == "":
 		return nil, ErrEnvelopeMissingEntity
+	case len(e.Payload) > 0 && e.PayloadRef != nil:
+		return nil, ErrEnvelopePayloadConflict
 	}
 
 	value, err := json.Marshal(e)
@@ -147,6 +172,8 @@ func DecodeEnvelope(value []byte) (Envelope, error) {
 		return Envelope{}, ErrEnvelopeMissingEventType
 	case envelope.Entity.ID == "" || envelope.Entity.Kind == "":
 		return Envelope{}, ErrEnvelopeMissingEntity
+	case len(envelope.Payload) > 0 && envelope.PayloadRef != nil:
+		return Envelope{}, ErrEnvelopePayloadConflict
 	}
 
 	return envelope, nil

@@ -115,6 +115,8 @@ func TestNewDomainDrainersRegisterDomains(t *testing.T) {
 		logger.New("error"),
 		&idlePublisher{},
 		&postgres.Postgres{},
+		&config.Config{},
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("newDomainDrainers: %v", err)

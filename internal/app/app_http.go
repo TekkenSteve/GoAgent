@@ -33,6 +33,7 @@ type httpServerDeps struct {
 	platformRuntime agentosplatform.Runtime
 	temporalRuntime *agentfwruntime.TemporalRuntime
 	runEventReader  restapiv1.RunEventReader
+	usageFacts      restapiv1.UsageFactService
 }
 
 // initAuth builds the HTTP surface's authentication and authorization
@@ -68,7 +69,8 @@ func runHTTPServer(deps *httpServerDeps) {
 	httpServer := httpserver.New(deps.logger, httpserver.Port(deps.cfg.HTTP.Port), httpserver.Prefork(deps.cfg.HTTP.UsePreforkMode))
 	restapi.NewRouter(httpServer.App, deps.cfg, deps.logger,
 		deps.cancelWorkflow, deps.signalWorkflow, deps.templateUC, deps.eventIngest,
-		deps.agentOSRuntime, deps.planRuntime, deps.platformRuntime, deps.runEventReader, authDeps)
+		deps.agentOSRuntime, deps.planRuntime, deps.platformRuntime, deps.runEventReader, authDeps,
+		restapiv1.WithUsageFacts(deps.usageFacts))
 	httpServer.Start()
 
 	interrupt := make(chan os.Signal, 1)

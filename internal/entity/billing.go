@@ -46,3 +46,22 @@ const (
 	TxnRefund   = "refund"
 	TxnAdjust   = "adjustment"
 )
+
+// UsageSettlement is the identity of one usage fact being settled into the
+// credit ledger. Key is the stable business key of the fact — retries of the
+// same settlement reuse it, so replays converge on the recorded movement
+// instead of charging again. Digest binds the key to the settled content:
+// the same key with a different digest is a conflict, never a replay.
+type UsageSettlement struct {
+	Key    string `json:"key"`
+	RunID  string `json:"run_id"`
+	Digest string `json:"digest"`
+}
+
+// CreditSettlement is the outcome of settling one usage fact. Replay reports
+// that the identical settlement was already recorded: the caller's charge
+// succeeded before (possibly on another worker) and nothing moved this time.
+type CreditSettlement struct {
+	Transaction CreditTransaction `json:"transaction"`
+	Replay      bool              `json:"replay"`
+}

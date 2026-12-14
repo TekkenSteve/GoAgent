@@ -78,13 +78,14 @@ type Result struct {
 
 // Drainer publishes outbox rows onto the log.
 type Drainer struct {
-	source      PendingSource
-	publisher   eventlog.Publisher
-	deadLetter  func(domain string) string
-	logger      logger.Interface
-	batchSize   int
-	maxAttempts int
-	interval    time.Duration
+	source       PendingSource
+	publisher    eventlog.Publisher
+	externalizer *PayloadExternalizer
+	deadLetter   func(domain string) string
+	logger       logger.Interface
+	batchSize    int
+	maxAttempts  int
+	interval     time.Duration
 }
 
 // Option tunes a Drainer.
@@ -123,6 +124,17 @@ func WithInterval(interval time.Duration) Option {
 func WithDeadLetter(domain func(string) string) Option {
 	return func(d *Drainer) {
 		d.deadLetter = domain
+	}
+}
+
+// WithPayloadExternalizer keeps oversized fact bodies out of the log: the
+// body is stored in the blob store and the fact carries the reference.
+// Without it, a record larger than the broker's ceiling fails its publish —
+// which is the pre-claim-check behavior, preserved for deployments that have
+// not set a payload threshold.
+func WithPayloadExternalizer(externalizer *PayloadExternalizer) Option {
+	return func(d *Drainer) {
+		d.externalizer = externalizer
 	}
 }
 
@@ -261,6 +273,12 @@ func (d *Drainer) Run(ctx context.Context) error {
 }
 
 func (d *Drainer) publish(ctx context.Context, domain string, record *Pending, attempts int) error {
+	if d.externalizer != nil {
+		if err := d.externalizer.Externalize(ctx, record); err != nil {
+			return fmt.Errorf("outbox drainer - externalize %s: %w", record.ID, err)
+		}
+	}
+
 	headers := make(map[string]string, len(record.Headers)+1)
 	maps.Copy(headers, record.Headers)
 

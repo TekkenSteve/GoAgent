@@ -11,6 +11,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"
+	"github.com/stretchr/testify/require"
 )
 
 // Test-side static errors: err113 rejects dynamic errors even in tests, and a
@@ -317,4 +318,138 @@ func TestNewLogProjectorRequiresReaderAndStore(t *testing.T) {
 	if _, err := NewLogProjector(LogConfig{Reader: reader}); !errors.Is(err, ErrLogStoreRequired) {
 		t.Fatalf("error = %v, want ErrLogStoreRequired", err)
 	}
+}
+
+// errTestUnresolvedRef fails a test resolver asked for an unknown body.
+var errTestUnresolvedRef = errors.New("test resolver: no such body")
+
+// fakeResolver answers payload references from a fixed body map.
+type fakeResolver struct {
+	bodies map[string]json.RawMessage
+	calls  int
+}
+
+func (r *fakeResolver) ResolvePayload(_ context.Context, ref *eventlog.PayloadReference) (json.RawMessage, error) {
+	r.calls++
+
+	body, ok := r.bodies[ref.URI]
+	if !ok {
+		return nil, errTestUnresolvedRef
+	}
+
+	return body, nil
+}
+
+// referencedFactRecord publishes one fact whose body was externalized: the
+// envelope carries the reference, the body lives in the resolver's store.
+func referencedFactRecord(t *testing.T, ev *agentoscore.Event, sequence uint64, uri string) eventlog.ConsumedRecord {
+	t.Helper()
+
+	body, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("%v: marshal fact: %v", errTestFailed, err)
+	}
+
+	envelope := eventlog.Envelope{
+		EventID:    ev.RunID + ":" + itoa(ev.Sequence),
+		EventType:  string(ev.EventType),
+		Entity:     eventlog.EntityRef{Kind: "agentos_run", ID: ev.RunID},
+		PayloadRef: &eventlog.PayloadReference{URI: uri, SizeBytes: int64(len(body)), Digest: "sha256:x"},
+	}
+
+	value, err := envelope.Encode()
+	if err != nil {
+		t.Fatalf("%v: encode envelope: %v", errTestFailed, err)
+	}
+
+	return eventlog.ConsumedRecord{Domain: eventlog.DomainRunTimeline, Sequence: sequence, Value: value}
+}
+
+// TestLogProjectorResolvesExternalizedFacts pins the consumer side of
+// claim-check: a referenced body is fetched and projected exactly as an
+// inline one, and the durable row is the fact the writer externalized.
+func TestLogProjectorResolvesExternalizedFacts(t *testing.T) {
+	t.Parallel()
+
+	externalized := milestone("run-9", 1, agentoscore.EventToolCallCompleted)
+	uri := "blob://eventlog/run.timeline/run-9:1"
+
+	records := []eventlog.ConsumedRecord{
+		runFactRecord(t, milestone("run-9", 1, agentoscore.EventRunStarted), 1),
+		referencedFactRecord(t, externalized, 2, uri),
+	}
+
+	reader := &fakeReader{blocks: make(chan struct{})}
+	batch := reader.queue(records)
+
+	store := &fakeStore{}
+	resolver := &fakeResolver{bodies: map[string]json.RawMessage{
+		uri: mustMarshalFact(t, externalized),
+	}}
+
+	projector, err := NewLogProjector(LogConfig{Reader: reader, Store: store, Resolver: resolver})
+	if err != nil {
+		t.Fatalf("NewLogProjector: %v", err)
+	}
+
+	result, err := projector.ProjectBatch(t.Context())
+	if err != nil {
+		t.Fatalf("ProjectBatch: %v", err)
+	}
+
+	if !batch.acked {
+		t.Fatal("batch was not acknowledged")
+	}
+
+	if result.Projected != 2 || result.Skipped != 0 {
+		t.Fatalf("result = %+v, want 2 projected / 0 skipped", result)
+	}
+
+	requireRowsMatch(t, []*agentoscore.Event{milestone("run-9", 1, agentoscore.EventRunStarted), externalized}, store.stored())
+}
+
+// TestLogProjectorSkipsUnresolvableReferences keeps the strand policy for
+// referenced bodies: a projection with no resolver — or a resolver that
+// cannot answer — skips the fact with a warning instead of stalling the
+// timeline behind an unfetchable body; the log keeps the fact for a consumer
+// that can resolve it.
+func TestLogProjectorSkipsUnresolvableReferences(t *testing.T) {
+	t.Parallel()
+
+	records := []eventlog.ConsumedRecord{
+		referencedFactRecord(t, milestone("run-10", 1, agentoscore.EventRunStarted), 1, "blob://nowhere"),
+		runFactRecord(t, milestone("run-10", 2, agentoscore.EventRunCompleted), 2),
+	}
+
+	reader := &fakeReader{blocks: make(chan struct{})}
+	batch := reader.queue(records)
+
+	store := &fakeStore{}
+
+	projector, err := NewLogProjector(LogConfig{Reader: reader, Store: store})
+	require.NoError(t, err)
+
+	result, err := projector.ProjectBatch(t.Context())
+	require.NoError(t, err)
+
+	require.True(t, batch.acked, "batch was not acknowledged despite the skipped reference")
+
+	if result.Projected != 1 || result.Skipped != 1 {
+		t.Fatalf("result = %+v, want 1 projected / 1 skipped", result)
+	}
+
+	if rows := store.stored(); len(rows) != 1 || rows[0].Sequence != 2 {
+		t.Fatalf("stored %+v, want only the inline fact", rows)
+	}
+}
+
+func mustMarshalFact(t *testing.T, ev *agentoscore.Event) json.RawMessage {
+	t.Helper()
+
+	body, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("%v: marshal fact: %v", errTestFailed, err)
+	}
+
+	return body
 }

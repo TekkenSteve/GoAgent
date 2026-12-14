@@ -39,6 +39,10 @@ compose-up: ### Run docker compose (without backend and reverse proxy)
 	$(BASE_STACK) up --build -d db redis centrifugo temporal temporal-create-namespace && docker compose logs -f
 .PHONY: compose-up
 
+compose-up-gateway: ### Start standalone Bifrost AI Gateway hub on http://127.0.0.1:8088
+	$(BASE_STACK) --profile gateway up -d bifrost
+.PHONY: compose-up-gateway
+
 compose-up-all: ### Run docker compose (with backend and reverse proxy)
 	$(BASE_STACK) up --build -d
 .PHONY: compose-up-all

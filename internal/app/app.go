@@ -4,9 +4,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"slices"
 
 	"github.com/TekkenSteve/GoAgent/config"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
+	billingpkg "github.com/TekkenSteve/GoAgent/internal/usecase/billing"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 )
 
@@ -35,14 +39,14 @@ func Run(cfg *config.Config) {
 		defer tc.Stop(l)
 	}
 
-	// Bridge friend-cell facts into Temporal. Registered after tc.Stop so
-	// shutdown stops consuming before the client it calls goes away.
-	defer startAppIngressForComponents(ctx, l, cfg, tc)()
-
 	// Expire governed-action approvals whose deadline passed. Registered
 	// after the platform runtimes it reads from, so shutdown stops the sweep
 	// before the Temporal components it depends on go away.
 	defer startAgentOSApprovalExpirySweepForComponents(ctx, l, tc)()
+
+	// Bridge friend-cell facts into Temporal. Registered after tc.Stop so
+	// shutdown stops consuming before the client it calls goes away.
+	defer startAppIngressForComponents(ctx, l, cfg, tc)()
 
 	logActiveRuntime(l, tc)
 
@@ -66,6 +70,10 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 		templateUC:     infra.templateUC,
 		eventIngest:    infra.eventIngest,
 		runEventReader: temporalrepo.NewAgentOSRunEventRepo(infra.pg),
+	}
+
+	if enabledModules, err := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES")); err == nil && slices.Contains(enabledModules, migrations.ModuleMetering) {
+		deps.usageFacts = billingpkg.NewFactRecorder(temporalrepo.NewUsageFactRepo(infra.pg))
 	}
 
 	if tc != nil {

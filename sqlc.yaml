@@ -11,6 +11,7 @@ sql:
     queries:
       - "internal/repo/persistent/queries/run_outbox.sql"
       - "internal/repo/persistent/queries/conversation_outbox.sql"
+      - "internal/repo/persistent/queries/usage_fact.sql"
       - "internal/repo/persistent/queries/run_backend_index.sql"
       - "internal/repo/persistent/queries/run_attempt.sql"
       - "internal/repo/persistent/queries/run_command.sql"

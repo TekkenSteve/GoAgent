@@ -105,6 +105,7 @@ type Querier interface {
 	// CompleteRunDispatch drops the row whose dispatch settled. A row exists
 	// exactly while its acceptance still owes a dispatch.
 	CompleteRunDispatch(ctx context.Context, runID string) (int64, error)
+	CountUsageFacts(ctx context.Context, accountID string) (int64, error)
 	// DeferRunDispatch records a failed redrive and parks the row behind the
 	// supplied backoff. The backoff is the caller's: it knows whether the
 	// failure was a lease-gated unknown (wait out the dispatch lease) or a
@@ -256,6 +257,7 @@ type Querier interface {
 	GetRunBackendIndexByIdempotencyKey(ctx context.Context, arg GetRunBackendIndexByIdempotencyKeyParams) (GetRunBackendIndexByIdempotencyKeyRow, error)
 	// GetRunCommand loads one command row.
 	GetRunCommand(ctx context.Context, commandID string) (GetRunCommandRow, error)
+	GetUsageFact(ctx context.Context, arg GetUsageFactParams) (UsageFact, error)
 	// GetWorkflowTemplate loads one template by ID.
 	// GetWorkflowTemplate reads a template by id, scoped to its owning account. The
 	// account is part of the lookup rather than a check afterwards: a foreign id
@@ -321,6 +323,7 @@ type Querier interface {
 	// same event, so a replay conflict is success rather than an error. :execrows
 	// distinguishes a stored row from a replayed one.
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (int64, error)
+	InsertUsageFact(ctx context.Context, arg InsertUsageFactParams) (UsageFact, error)
 	// Workflow templates: named team specs an account can instantiate.
 	// InsertWorkflowTemplate creates a template and returns the stored row.
 	InsertWorkflowTemplate(ctx context.Context, arg InsertWorkflowTemplateParams) (WorkflowTemplate, error)

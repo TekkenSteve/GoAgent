@@ -4,12 +4,24 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosplatform "github.com/TekkenSteve/GoAgent/agentos/platform"
-	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/internal/usecase"
+	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
 )
+
+// RouteOption attaches optional control-plane surfaces onto v1 routes without
+// growing NewRoutes's positional argument list.
+type RouteOption func(*V1)
+
+// WithUsageFacts enables POST/GET /v1/agentos/usage-facts for immutable LLM
+// usage evidence reported by Bifrost or external agent runtimes.
+func WithUsageFacts(svc UsageFactService) RouteOption {
+	return func(v *V1) {
+		v.usageFacts = svc
+	}
+}
 
 // NewRoutes registers all v1 API routes under the given router group.
 // Matches go-clean-template pattern: single entry point, all usecase interfaces
@@ -23,8 +35,9 @@ func NewRoutes(apiV1Group fiber.Router, l logger.Interface,
 	platformRuntime agentosplatform.Runtime,
 	runEventReader RunEventReader,
 	authorizer agentoscore.Authorizer,
+	options ...RouteOption,
 ) {
-	r := newV1(l, cancelWorkflow, signalWorkflow, eventIngest, agentOSRuntime, planRuntime, platformRuntime, runEventReader, authorizer)
+	r := newV1(l, cancelWorkflow, signalWorkflow, eventIngest, agentOSRuntime, planRuntime, platformRuntime, runEventReader, authorizer, options...)
 	registerTemplateRoutes(apiV1Group, m, l)
 	registerAgentOSRoutes(apiV1Group, r, eventIngest, agentOSRuntime, planRuntime, platformRuntime, runEventReader)
 }
@@ -39,8 +52,9 @@ func newV1(
 	platformRuntime agentosplatform.Runtime,
 	runEventReader RunEventReader,
 	authorizer agentoscore.Authorizer,
+	options ...RouteOption,
 ) *V1 {
-	return &V1{
+	v := &V1{
 		l:              l,
 		v:              validator.New(validator.WithRequiredStructEnabled()),
 		cancelWorkflow: cancelWorkflow, signalWorkflow: signalWorkflow,
@@ -51,6 +65,14 @@ func newV1(
 		runEventReader:  runEventReader,
 		authorizer:      authorizer,
 	}
+
+	for _, opt := range options {
+		if opt != nil {
+			opt(v)
+		}
+	}
+
+	return v
 }
 
 func registerTemplateRoutes(apiV1Group fiber.Router, m usecase.TemplateManager, l logger.Interface) {
@@ -76,6 +98,11 @@ func registerAgentOSRoutes(
 	registerAgentOSRunRoutes(apiV1Group, r, eventIngest, agentOSRuntime, runEventReader)
 	registerAgentOSPlanRoutes(apiV1Group, r, planRuntime)
 	registerAgentOSProcessPlatformRoutes(apiV1Group, r, platformRuntime)
+
+	if r.usageFacts != nil {
+		apiV1Group.Post("/agentos/usage-facts", r.recordAgentOSUsageFact)
+		apiV1Group.Get("/agentos/usage-facts/:fact_id", r.getAgentOSUsageFact)
+	}
 }
 
 func registerAgentOSRunRoutes(apiV1Group fiber.Router, r *V1, eventIngest *eventing.Service, agentOSRuntime agentos.Runtime, runEventReader RunEventReader) {

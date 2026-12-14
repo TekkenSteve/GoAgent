@@ -75,11 +75,6 @@ x-backend-app-environment: &x-backend-app-environment
   # its issuer (or to the gateway that terminates authentication) and leaves
   # AUTH_HMAC_SECRET empty. The service refuses to start without one of them.
   AUTH_HMAC_SECRET: "dev-only-shared-secret-not-for-production"
-  # MCP transport policy: dev runs no MCP servers, so everything stays closed.
-  MCP_ALLOWED_COMMANDS: ""
-  MCP_INHERITED_ENV: "PATH,HOME"
-  MCP_CONFIG_ENV: ""
-  MCP_ALLOWED_HTTP_HOSTS: ""
   AUTH_ISSUER: "goagent-dev"
   AUTH_AUDIENCE: "goagent"
   # Probes must stay reachable; the API docs are public in development only.
@@ -335,6 +330,23 @@ services:
         aliases:
           - nginx.lvh.me
 
+  # Bifrost AI Gateway — central LLM hub (Web UI, multi-provider routing,
+  # fallback, Virtual Keys, MCP gateway, and authoritative cost tracking).
+  # Start on demand with `make compose-up-gateway`.
+  bifrost:
+    container_name: bifrost
+    image: "maximhq/bifrost:${BIFROST_VERSION:-v2.9.0}"
+    profiles: ["gateway"]
+    restart: on-failure:5
+    ports:
+      - "127.0.0.1:8088:8080"
+    volumes:
+      - bifrost_data:/app/data
+    networks:
+      app_network:
+        aliases:
+          - bifrost.lvh.me
+
 
 networks:
   app_network:
@@ -345,3 +357,4 @@ volumes:
   db_data:
   agentos_artifacts:
   nats_data:
+  bifrost_data:

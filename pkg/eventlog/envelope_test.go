@@ -122,3 +122,38 @@ func TestEnvelopeDecodeReportsMalformedJson(t *testing.T) {
 	var syntax *json.SyntaxError
 	require.True(t, errors.As(err, &syntax), "the json failure stays inspectable: %v", err)
 }
+
+// TestEnvelopePayloadReferenceRoundTrip pins the claim-check wire form: a
+// referenced payload survives encode/decode with its address intact, and an
+// envelope that claims both a payload and a reference is refused on both
+// sides — a fact's body lives in exactly one place.
+func TestEnvelopePayloadReferenceRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	envelope := Envelope{
+		EventID:    "evt-1",
+		EventType:  "RUN_TOOL_CALL_RESULT",
+		Entity:     EntityRef{Kind: "run", ID: "run-1"},
+		PayloadRef: &PayloadReference{URI: "file:///blobs/eventlog/run.timeline/evt-1", SizeBytes: 2 << 20, Digest: "sha256:abc"},
+	}
+
+	value, err := envelope.Encode()
+	require.NoError(t, err)
+
+	decoded, err := DecodeEnvelope(value)
+	require.NoError(t, err)
+	require.NotNil(t, decoded.PayloadRef)
+	require.Equal(t, envelope.PayloadRef.URI, decoded.PayloadRef.URI)
+	require.EqualValues(t, envelope.PayloadRef.SizeBytes, decoded.PayloadRef.SizeBytes)
+	require.Equal(t, envelope.PayloadRef.Digest, decoded.PayloadRef.Digest)
+	require.Empty(t, decoded.Payload)
+
+	conflict := envelope
+	conflict.Payload = json.RawMessage(`{"inline":true}`)
+
+	_, err = conflict.Encode()
+	require.ErrorIs(t, err, ErrEnvelopePayloadConflict)
+
+	_, err = DecodeEnvelope([]byte(`{"schema":1,"event_id":"evt-1","event_type":"RUN_TOOL_CALL_RESULT","entity":{"kind":"run","id":"run-1"},"payload":{"x":1},"payload_ref":{"uri":"file:///b"}}`))
+	require.ErrorIs(t, err, ErrEnvelopePayloadConflict)
+}

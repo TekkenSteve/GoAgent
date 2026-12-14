@@ -25,6 +25,10 @@ var (
 	ErrFactPayloadUndecodable = errors.New("run projection: fact payload undecodable")
 	// ErrEnvelopeUndecodable reports a record that is not a valid envelope.
 	ErrEnvelopeUndecodable = errors.New("run projection: envelope undecodable")
+	// ErrFactPayloadExternalized reports a fact whose body traveled as a
+	// reference this projector could not resolve. The fact is unusable here,
+	// not fatal: the log keeps it for a consumer that can resolve it.
+	ErrFactPayloadExternalized = errors.New("run projection: externalized fact body unresolvable")
 )
 
 const (
@@ -42,12 +46,25 @@ type AppendRunEventStore interface {
 	AppendRunEvent(ctx context.Context, ev *agentoscore.Event) error
 }
 
+// PayloadResolver reads an externalized fact body back from its blob store.
+// The projector needs it only for facts published above the log's payload
+// ceiling, whose bodies travel as references.
+type PayloadResolver interface {
+	ResolvePayload(ctx context.Context, ref *eventlog.PayloadReference) (json.RawMessage, error)
+}
+
 // LogConfig wires a log-consuming run projector.
 type LogConfig struct {
 	// Reader is the pull consumer over the run timeline domain of the fact log.
 	Reader eventlog.Reader
 	// Store persists each replayed fact idempotently.
 	Store AppendRunEventStore
+	// Resolver reads externalized fact bodies, when this deployment has a
+	// blob store to read them from. Optional: a referenced fact a resolver
+	// cannot answer is skipped with a warning — the log keeps what this
+	// consumer did not use — rather than stalling the projection on a body
+	// it has no way to fetch.
+	Resolver PayloadResolver
 	// Logger is optional; nil drops projection diagnostics.
 	Logger logger.Interface
 }
@@ -68,9 +85,10 @@ type LogConfig struct {
 // in it is stored, so a crash in between redelivers — and the idempotent
 // append makes that redelivery free.
 type LogProjector struct {
-	reader eventlog.Reader
-	store  AppendRunEventStore
-	logger logger.Interface
+	reader   eventlog.Reader
+	store    AppendRunEventStore
+	resolver PayloadResolver
+	logger   logger.Interface
 }
 
 // NewLogProjector creates a projector over the fact log.
@@ -84,9 +102,10 @@ func NewLogProjector(cfg LogConfig) (*LogProjector, error) {
 	}
 
 	return &LogProjector{
-		reader: cfg.Reader,
-		store:  cfg.Store,
-		logger: cfg.Logger,
+		reader:   cfg.Reader,
+		store:    cfg.Store,
+		resolver: cfg.Resolver,
+		logger:   cfg.Logger,
 	}, nil
 }
 
@@ -115,11 +134,11 @@ func (p *LogProjector) ProjectBatch(ctx context.Context) (Result, error) {
 	result := Result{Records: len(records)}
 
 	for i := range records {
-		ev, err := decodeRunFact(&records[i])
+		ev, err := p.decodeRunFact(ctx, &records[i])
 		if err != nil {
 			result.Skipped++
 
-			p.warnf("run projection - skipping undecodable record domain=%s sequence=%d: %v",
+			p.warnf("run projection - skipping unusable record domain=%s sequence=%d: %v",
 				records[i].Domain, records[i].Sequence, err)
 
 			continue
@@ -167,14 +186,21 @@ func (p *LogProjector) Run(ctx context.Context) error {
 // envelope's payload is the domain event as the writer stored it — the run
 // outbox publishes the event verbatim — so the decode is the writer's append
 // inverted, and the event's own (run_id, sequence) is the idempotency key.
-func decodeRunFact(record *eventlog.ConsumedRecord) (*agentoscore.Event, error) {
+// An externalized body is resolved first; a reference this projector cannot
+// resolve is unusable, not fatal — the caller skips it and the log moves on.
+func (p *LogProjector) decodeRunFact(ctx context.Context, record *eventlog.ConsumedRecord) (*agentoscore.Event, error) {
 	envelope, err := eventlog.DecodeEnvelope(record.Value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnvelopeUndecodable, err)
 	}
 
+	body, err := p.factBody(ctx, &envelope)
+	if err != nil {
+		return nil, err
+	}
+
 	var ev agentoscore.Event
-	if err := json.Unmarshal(envelope.Payload, &ev); err != nil {
+	if err := json.Unmarshal(body, &ev); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrFactPayloadUndecodable, envelope.EventID, err)
 	}
 
@@ -183,6 +209,28 @@ func decodeRunFact(record *eventlog.ConsumedRecord) (*agentoscore.Event, error) 
 	}
 
 	return &ev, nil
+}
+
+// factBody is the envelope's fact body: inline when it traveled inline, or
+// resolved from its blob store when it was externalized. A reference with no
+// resolver — or a resolver that cannot answer — is reported as an unusable
+// fact rather than a projection failure, because stalling the projection on
+// an unfetchable body would strand every fact behind it.
+func (p *LogProjector) factBody(ctx context.Context, envelope *eventlog.Envelope) (json.RawMessage, error) {
+	if envelope.PayloadRef == nil {
+		return envelope.Payload, nil
+	}
+
+	if p.resolver == nil {
+		return nil, fmt.Errorf("%w: %s: no payload resolver", ErrFactPayloadExternalized, envelope.EventID)
+	}
+
+	body, err := p.resolver.ResolvePayload(ctx, envelope.PayloadRef)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrFactPayloadExternalized, envelope.EventID, err)
+	}
+
+	return body, nil
 }
 
 // sleepContext waits for the duration or the context, reporting which one
