@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/streamadapter"
-	"github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
+	"github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/pkg/jobgroup"
 )
 

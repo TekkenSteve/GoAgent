@@ -41,10 +41,11 @@ const defaultHTTPTimeout = 30 * time.Second
 // Client is a lightweight HTTP client for the GoAgent REST API.
 // Stateless — safe for concurrent use.
 type Client struct {
-	baseURL   string
-	accountID string
-	projectID string
-	http      *http.Client
+	baseURL     string
+	accountID   string
+	projectID   string
+	bearerToken string
+	http        *http.Client
 }
 
 // defaultProjectID is the project runs are started in when a caller names none.
@@ -56,7 +57,8 @@ const defaultProjectID = "default"
 //
 // accountID is the default account sent with every request, and PROJECT_ID (or
 // defaultProjectID) the default project: both are needed to start a run,
-// because a run's work is authorized as its tenant.
+// because a run's work is authorized as its tenant. If AUTH_TOKEN is set in
+// the environment, requests carry it as a Bearer credential.
 func New(baseURL, accountID string) *Client {
 	projectID := os.Getenv("PROJECT_ID")
 	if projectID == "" {
@@ -64,10 +66,27 @@ func New(baseURL, accountID string) *Client {
 	}
 
 	return &Client{
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		accountID: accountID,
-		projectID: projectID,
-		http:      &http.Client{Timeout: defaultHTTPTimeout},
+		baseURL:     strings.TrimRight(baseURL, "/"),
+		accountID:   accountID,
+		projectID:   projectID,
+		bearerToken: os.Getenv("AUTH_TOKEN"),
+		http:        &http.Client{Timeout: defaultHTTPTimeout},
+	}
+}
+
+// WithBearerToken returns a copy of the client carrying the given Bearer JWT.
+func (c *Client) WithBearerToken(token string) *Client {
+	cp := *c
+	cp.bearerToken = token
+
+	return &cp
+}
+
+func (c *Client) setRequestHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+
+	if c.bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearerToken)
 	}
 }
 
@@ -90,7 +109,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result any) 
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	req.Header.Set("Content-Type", "application/json")
+	c.setRequestHeaders(req)
 
 	resp, err := c.http.Do(req)
 	if err != nil {

@@ -1,0 +1,81 @@
+# Minimal quickstart stack: Postgres + Temporal only.
+# Zero Redis, zero Centrifugo, zero NATS — GoAgent degrades those optional
+# transports cleanly for single-node local evaluation.
+#
+# Uses isolated host ports (15432, 17233) so it never collides with
+# existing local Postgres/Temporal instances.
+services:
+  db:
+    image: postgres:18.3-alpine
+    environment:
+      POSTGRES_DB: "db"
+      POSTGRES_USER: "user"
+      POSTGRES_HOST_AUTH_METHOD: "trust"
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d db"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  temporal-admin-tools:
+    image: temporalio/admin-tools:1.32.0
+    restart: on-failure:6
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB: "postgres12"
+      DB_PORT: "5432"
+      POSTGRES_USER: "user"
+      POSTGRES_SEEDS: "db"
+      SQL_PASSWORD: ""
+    volumes:
+      - ./scripts/temporal/setup-postgres.sh:/scripts/setup.sh:ro
+    entrypoint: ["/bin/sh"]
+    command: /scripts/setup.sh
+
+  temporal:
+    image: temporalio/server:1.32.0
+    restart: on-failure:5
+    depends_on:
+      db:
+        condition: service_healthy
+      temporal-admin-tools:
+        condition: service_completed_successfully
+    environment:
+      DB: "postgres12"
+      DB_PORT: "5432"
+      POSTGRES_USER: "user"
+      POSTGRES_SEEDS: "db"
+      BIND_ON_IP: "0.0.0.0"
+      DYNAMIC_CONFIG_FILE_PATH: "config/dynamicconfig/development-sql.yaml"
+    volumes:
+      - ./temporal/dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    ports:
+      - "127.0.0.1:17233:7233"
+
+  temporal-create-namespace:
+    image: temporalio/admin-tools:1.32.0
+    restart: on-failure:5
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: "temporal:7233"
+      DEFAULT_NAMESPACE: "default"
+      AGENTFW_TEMPORAL_NEXUS_ENDPOINT: "agentos"
+      AGENTFW_TEMPORAL_NEXUS_TASK_QUEUE: "agentos-nexus"
+      TEMPORAL_HEALTH_CHECK_SLEEP_SECONDS: "2"
+    volumes:
+      - ./scripts/temporal/create-namespace.sh:/scripts/create-namespace.sh:ro
+    entrypoint: ["/bin/sh"]
+    command: /scripts/create-namespace.sh

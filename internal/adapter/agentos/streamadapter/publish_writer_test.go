@@ -8,8 +8,8 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/agentos/stream"
-	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/stream/memstream"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 	"github.com/stretchr/testify/require"
 )
 

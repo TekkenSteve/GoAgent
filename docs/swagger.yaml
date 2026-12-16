@@ -46,6 +46,54 @@ definitions:
     - EdgeOnError
     - EdgeOnComplete
     - EdgeOnAlways
+  control.EnvironmentManifest:
+    properties:
+      golden_tag:
+        description: |-
+          GoldenTag names a pre-warmed snapshot path. Using it is a runtime
+          decision (the tag must be published before CreateActor); recording it
+          here pins which snapshot family the environment accepts.
+        type: string
+      image_digest:
+        description: |-
+          ImageDigest pins the environment image: "sha256:" followed by 64 hex
+          characters. Required — an unpinned image is not a version.
+        type: string
+      image_repo:
+        description: |-
+          ImageRepo is the human-readable repository the digest belongs to.
+          Informational; the digest is the pin.
+        type: string
+      policy_ref:
+        description: |-
+          PolicyRef references the policy the environment runs under (outbound
+          rules, capability grants). The reference is recorded, not inlined —
+          policy text lives in the policy system.
+        type: string
+      preparation_version:
+        description: |-
+          PreparationVersion pins the preparation and check tooling: the same
+          manifest with different check code is a different contract.
+        type: string
+      runtime:
+        description: |-
+          Runtime identifies the runtime inside the image (toolchain major,
+          language version) — the thing wakeup probes and checks run against.
+        type: string
+      template_uid:
+        description: |-
+          TemplateUID and TemplateVersion pin the Substrate template together:
+          a UID without a version points at whatever the provider latest-built,
+          which is the same unpinnedness a floating tag has.
+        type: string
+      template_version:
+        type: string
+      volume_layout:
+        description: |-
+          VolumeLayout versions the volume layout: mounts that move between
+          layouts are not the same environment.
+        type: string
+    type: object
   control.InputMapping:
     properties:
       expression:
@@ -163,6 +211,8 @@ definitions:
   control.PlanBudgetUsage:
     properties:
       spent_cents:
+        type: integer
+      spent_tokens:
         type: integer
     type: object
   control.PlanCapabilityTrace:
@@ -404,6 +454,12 @@ definitions:
         type: integer
       timeout_seconds:
         type: integer
+      token_budget:
+        description: |-
+          TokenBudget caps the plan's total reported token spend across all node
+          runs; 0 disables the axis. BudgetCents caps monetary spend the same way.
+          Either axis trips the budget guard on its own.
+        type: integer
     type: object
   control.PlanStateTransition:
     properties:
@@ -470,6 +526,82 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/control.PlanNodeStatus'
+    type: object
+  control.RunAttempt:
+    properties:
+      account_id:
+        description: |-
+          AccountID and ProjectID are the attempt's tenant scope — the same pair
+          the run carries, recorded with the dispatch so the record is readable
+          and isolated on its own.
+        type: string
+      attempt_id:
+        type: string
+      backend:
+        $ref: '#/definitions/control.BackendRef'
+      backend_task_id:
+        description: |-
+          BackendTaskID is the backend's own identifier for the dispatched work,
+          when the backend provides one; empty when it does not.
+        type: string
+      dispatch_state:
+        description: DispatchState is one of the Attempt* states above.
+        type: string
+      dispatched_at:
+        type: string
+      project_id:
+        type: string
+      receipt_at:
+        type: string
+      run_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  control.RunCommand:
+    properties:
+      account_id:
+        description: |-
+          AccountID and ProjectID are the command's tenant scope — the same pair
+          the run carries, recorded with the intent so the record is readable
+          and isolated on its own.
+        type: string
+      actor_id:
+        type: string
+      command_id:
+        type: string
+      delivered_at:
+        type: string
+      idempotency_key:
+        description: |-
+          IdempotencyKey, when the caller supplied one: the same key converges on
+          the same command.
+        type: string
+      operation:
+        allOf:
+        - $ref: '#/definitions/core.ControlOperation'
+        description: 'Operation is the control intent: cancel, pause, or resume.'
+      project_id:
+        type: string
+      reason:
+        description: |-
+          Reason carries the refusal or failure cause for terminal states that
+          have one; empty otherwise.
+        type: string
+      requested_at:
+        description: |-
+          RequestedAt is when the intent was accepted. DeliveredAt and SettledAt
+          carry the later phases' times, zero until they happened.
+        type: string
+      run_id:
+        type: string
+      settled_at:
+        type: string
+      state:
+        description: State is one of the Command* states above.
+        type: string
+      updated_at:
+        type: string
     type: object
   control.RunPlanDescription:
     properties:
@@ -578,6 +710,15 @@ definitions:
         type: string
       backend:
         $ref: '#/definitions/control.BackendRef'
+      environment:
+        allOf:
+        - $ref: '#/definitions/control.EnvironmentManifest'
+        description: |-
+          Environment optionally declares the pinned execution environment the
+          run demands (联合版本清单). Absent means the backend's own execution
+          context — sandboxed execution is a declaration, never a default. When
+          present it must validate: acceptance refuses unpinned manifests rather
+          than dispatching into an environment nobody can reconstruct.
       idempotency_key:
         type: string
       input:
@@ -982,6 +1123,13 @@ definitions:
         type: string
       approval_required:
         type: boolean
+      approval_timeout_seconds:
+        description: |-
+          ApprovalTimeoutSeconds bounds how long the action may wait for an
+          approval decision. Past the deadline a pending approval is rejected by
+          the system and the action is canceled: a governed action that can wait
+          forever is a governance bypass, not a gate. Zero waits indefinitely.
+        type: integer
       compensation_ref:
         $ref: '#/definitions/process.LedgerDataRef'
       dry_run_required:
@@ -1479,6 +1627,54 @@ definitions:
     - project_id
     - type
     type: object
+  request.AgentOSRecordUsageFact:
+    properties:
+      amount_nano_usd:
+        type: integer
+      fact_id:
+        type: string
+      invocation_id:
+        type: string
+      model:
+        type: string
+      node_id:
+        type: string
+      operation_id:
+        type: string
+      plan_id:
+        type: string
+      price_version:
+        type: string
+      pricing_state:
+        enum:
+        - priced
+        - unpriced
+        type: string
+      project_id:
+        type: string
+      provider:
+        type: string
+      provider_request_id:
+        type: string
+      raw_cost_decimal:
+        type: string
+      raw_usage:
+        items:
+          type: integer
+        type: array
+      run_id:
+        type: string
+    required:
+    - fact_id
+    - invocation_id
+    - model
+    - operation_id
+    - pricing_state
+    - project_id
+    - provider
+    - raw_usage
+    - run_id
+    type: object
   request.AgentOSSignal:
     properties:
       idempotency_key:
@@ -1499,6 +1695,8 @@ definitions:
         type: string
       backend:
         $ref: '#/definitions/control.BackendRef'
+      environment:
+        $ref: '#/definitions/control.EnvironmentManifest'
       idempotency_key:
         type: string
       input:
@@ -1526,6 +1724,52 @@ definitions:
     - backend
     - project_id
     - run_id
+    type: object
+  response.AgentOSStoredUsageFact:
+    properties:
+      account_id:
+        type: string
+      amount_nano_usd:
+        type: integer
+      fact_id:
+        type: string
+      invocation_id:
+        type: string
+      model:
+        type: string
+      node_id:
+        type: string
+      operation_id:
+        type: string
+      plan_id:
+        type: string
+      price_version:
+        type: string
+      pricing_state:
+        type: string
+      project_id:
+        type: string
+      provider:
+        type: string
+      provider_request_id:
+        type: string
+      raw_cost_decimal:
+        type: string
+      raw_usage:
+        items:
+          type: integer
+        type: array
+      recorded_at:
+        type: string
+      run_id:
+        type: string
+    type: object
+  response.AgentOSUsageFactReceipt:
+    properties:
+      fact:
+        $ref: '#/definitions/response.AgentOSStoredUsageFact'
+      replay:
+        type: boolean
     type: object
   response.Error:
     properties:
@@ -2820,6 +3064,72 @@ paths:
       summary: Start AgentOS run
       tags:
       - agentos
+  /agentos/runs/{run_id}/attempts:
+    get:
+      description: |-
+        One record per actual dispatch of the run, oldest first: the backend
+        called, and the state the platform proved for that dispatch
+        (dispatching / started / unknown / failed).
+      operationId: agentos-list-run-attempts
+      parameters:
+      - description: Run ID
+        in: path
+        name: run_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/control.RunAttempt'
+            type: array
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List AgentOS run dispatch attempts
+      tags:
+      - agentos
+  /agentos/runs/{run_id}/commands:
+    get:
+      description: |-
+        One record per stated control intent for the run, oldest
+        first — the operation, its current state (accepted / delivered /
+        effect_observed / unsupported / failed), and the phases' times.
+      operationId: agentos-list-run-commands
+      parameters:
+      - description: Run ID
+        in: path
+        name: run_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/control.RunCommand'
+            type: array
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List AgentOS run control commands
+      tags:
+      - agentos
   /agentos/runs/{run_id}/control:
     post:
       consumes:
@@ -2844,6 +3154,8 @@ paths:
       responses:
         "202":
           description: Accepted
+          schema:
+            $ref: '#/definitions/control.RunCommand'
         "400":
           description: Bad Request
           schema:
@@ -3009,6 +3321,104 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
       summary: Get AgentOS run status
+      tags:
+      - agentos
+  /agentos/usage-facts:
+    post:
+      consumes:
+      - application/json
+      description: Persists immutable token and gateway-cost evidence (e.g. from Bifrost)
+        scoped to the authenticated tenant. Identical replays converge idempotently.
+      operationId: agentos-record-usage-fact
+      parameters:
+      - description: Immutable usage fact payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSRecordUsageFact'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSUsageFactReceipt'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/response.AgentOSUsageFactReceipt'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Record an immutable LLM usage fact
+      tags:
+      - agentos
+  /agentos/usage-facts/{fact_id}:
+    get:
+      description: Fetches a previously recorded usage fact scoped to the authenticated
+        tenant and project.
+      operationId: agentos-get-usage-fact
+      parameters:
+      - description: Usage Fact ID
+        in: path
+        name: fact_id
+        required: true
+        type: string
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSStoredUsageFact'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Get an immutable LLM usage fact
       tags:
       - agentos
   /agentos/worksets:

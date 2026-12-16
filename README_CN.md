@@ -1,6 +1,6 @@
 # GoAgent
 
-> **GoAgent** 是一个开源 **AgentOS**：为内嵌 AI 的产品提供 Agent 执行层。产品团队只做产品——领域、交互、闭环；GoAgent 运行它的 Agent 那一半：耐久 run 与 plan、工具与 MCP 执行、流式输出、artifacts、审计、计费、多租户，全部收在一个控制平面后面。
+> **GoAgent** 是一个基于 Temporal 和 PostgreSQL 构建的开源 **Agent 长任务耐久控制平面**。接入你自己的 Agent 运行时——通过同一套 API 提交任务、对高危操作设置人工审批门禁、扛住 `kill -9` 进程崩溃并全程追踪执行事实。
 
 [![Web Framework](https://img.shields.io/badge/Fiber-Web%20Framework-blue)](https://github.com/gofiber/fiber)
 [![Workflow Engine](https://img.shields.io/badge/Temporal-Workflow%20Engine-blue)](https://temporal.io/)
@@ -10,7 +10,82 @@
 [![Logging](https://img.shields.io/badge/ZeroLog-Structured%20Logging-blue)](https://github.com/rs/zerolog)
 [![Metrics](https://img.shields.io/badge/Prometheus-Metrics%20Integration-blue)](https://github.com/ansrivas/fiberprometheus)
 
+## 你能得到什么
+
+- 🛡 **耐久的 run 与 plan** —— 跨三天的对话扛得住宕机、发版和长等待；生命周期在工作流里，不在内存里。
+- 🔌 **任意 Agent 后端** —— 原生 ReAct 循环、LangGraph、OpenCode 式运行时，或任何 HTTP/gRPC/Temporal 服务，收在同一个契约后面。
+- 🚦 **受治理的行动** —— 高危工作先过 dry-run、风险评估、审批、执行、补偿，才碰到真实世界。
+- 🧾 **经得起盘问的审计** —— 决策、证据、执行者、理由落进哈希链、防篡改的账本。
+- 📺 **内建流式** —— SSE 上的实时进度；大载荷留在 claim-check 存储，从不撑爆工作流历史。
+- 💳 **计费级计量** —— credit 账户与使用台账对每个 run 计量。
+- 🏢 **端到端多租户** —— account/project 隔离一直强制到 schema 的行级租户键。
+
+## 快速开始
+
+需要 Go 1.26+、Docker 和 Docker Compose。
+
+### 1. 运行 5 分钟崩溃恢复与审批演示（仅需 Postgres + Temporal）
+
+无需 LLM API Key、无需 Redis / Centrifugo / NATS。一条命令在隔离端口拉起最小栈（Postgres + Temporal + mock LLM），启动 GoAgent，提交耐久 Run 和高危 Governed Action，**在运行中途直接 `kill -9` 杀掉 GoAgent 进程**，重启全新进程，验证同一个 `run_id` 与待审批门禁完整存活，审批放行并恢复跑完：
+
+```sh
+make quickstart-demo
+```
+
+实测输出（[`examples/quickstart-crash-recovery`](examples/quickstart-crash-recovery/)）：
+
+```text
+=== PHASE 1: Submit Durable Agent Run & High-Risk Governed Action ===
+  [1] Run accepted     : run_id=incident-run-1796824699190 state=created
+  [2] Step 1 durable   : run_id=incident-run-1796824699190 state=waiting_input completed_steps=1
+  [3] Action gated     : action_id=action-restart-1796824699190 state=waiting_approval approval=pending
+  [4] Gate enforced    : unapproved execution rejected (HTTP 400)
+
+=== CRASH INJECTION: kill -9 136292 (SIGKILL) ===
+    Confirmed: PID 136292 is dead (HTTP connection refused; all in-memory state lost).
+
+==> Restarting GoAgent server (NEW PID=136423, was 136292)
+
+=== PHASE 2: Verify Survival After SIGKILL, Approve & Complete ===
+  [5] Run survived     : run_id=incident-run-1796824699190 state=waiting_input completed_steps=1 (step 1 NOT re-run)
+  [6] Action survived  : action_id=action-restart-1796824699190 state=waiting_approval approval=pending
+  [7] Operator approved: action_id=action-restart-1796824699190 state=ready approval=approved
+  [8] Action executed  : action_id=action-restart-1796824699190 state=executed execution=succeeded
+  [9] Run resumed      : run_id=incident-run-1796824699190 state=waiting_input completed_steps=2
+
+[PASS] Run and approval gate survived SIGKILL and completed cleanly.
+```
+
+### 2. 接入你自己的外部 Agent（Python AI SOC 演示，零内置 LLM）
+
+以纯控制平面模式运行 GoAgent，直接管控外部 Python HTTP Agent（[`examples/http-backend/python-soc-agent`](examples/http-backend/python-soc-agent/)）—— 仅需 Postgres + Temporal，零 Redis / Centrifugo / NATS，且无需配置内置 LLM：
+
+```sh
+make byo-agent-demo
+```
+
+### 3. 完整本地开发栈
+
+单节点开发时 Redis、Centrifugo 和 NATS JetStream 均为可选（URL 留空即降级为进程内默认实现）。启动完整多进程栈：
+
+```sh
+# 一次性：生成开发凭据（.env）。没有它栈拒绝启动，仓库也不自带任何凭据。
+make dev-secrets
+
+# 启动完整依赖：Postgres、Redis、NATS JetStream、Centrifugo、Temporal
+make compose-up
+
+# 运行应用（以 migrate 标签构建并应用迁移）
+make run
+```
+
+- REST API：`http://127.0.0.1:8080` —— [`/healthz`](http://127.0.0.1:8080/healthz)、[`/metrics`](http://127.0.0.1:8080/metrics)、[`/swagger`](http://127.0.0.1:8080/swagger)
+- Docker 全栈：`make compose-up-all`
+- 集成测试（mock LLM，容器网络内）：`make compose-up-integration-test`
+
 ## 问题
+
+事情总在凌晨三点前后以同样的方式落地：模型调了你的支付工具，pod 在 run 中途重启，频道里在问 Agent 到底对数据做了什么——而没有人能证明。
 
 模型是产品的一层，不是产品本身。模型升级让这一层免费变强——而它周围的一切原封不动。一个核心环节包含长时 AI 工作的产品，仍然必须用工程回答：进程跑到一半挂了怎么办、跨三天的对话怎么活过重启、那次工具调用是谁批准的、Agent 究竟对我的数据做了什么、花了多少钱。
 
@@ -69,6 +144,20 @@ graph TB
 - **控制平面管编排，后端管执行。** GoAgent 启动、发信号、控制和观察*后端持有*的 run，并把它们编排成跨后端的耐久 plan。后端可以是原生 ReAct 循环、一个 LangGraph 服务、一个 OpenCode 式运行时，或任何 HTTP/gRPC/Temporal 服务——它内部的图、步骤、工具都留在它那里。
 - **大载荷永不进入工作流历史。** prompt、工具 I/O、证据存在外部存储，以 claim-check 引用进入；工作流只保留状态、命令和引用。已提交的事实从事务性 outbox 流向 JetStream，供给投影、镜像和分析；REST、MCP、控制台读的是 Postgres 读模型，从不打高频 workflow query。
 
+## 一个事件的一生
+
+数据平面是事实的单向流动。跟着一条已提交的事实走完全程：
+
+1. **一个 run 在执行。** 后端——原生、LangGraph、任何 HTTP/gRPC 服务——做认知工作。大载荷（prompt、工具 I/O、证据）按 claim-check 存进外部存储；工作流历史只保留状态、命令和引用。
+2. **事实与状态同事务提交。** 领域把事件和它所描述的状态写进*同一个* Postgres 事务的 outbox。提交与发布之间崩溃也什么都不丢：事实已经耐久。
+3. **唯一的 drainer 发布它。** 每个部署一个发布者，把 outbox 记录变成 JetStream 记录——带版本号的 envelope、稳定的 event id（重投递按它去重）、entity ref（排序分片）和租户归属。
+4. **投影把它消费回来。** 一个 durable consumer 把日志重放进 Postgres 读模型。run 时间线可以只凭日志重建；重建的表靠重放愈合，而不是重新发布。
+5. **读取方永不触碰工作流。** REST、MCP、控制台查询 Postgres 读模型；UI 增量单独走 SSE/Centrifugo，从不进入 stream。
+
+扩展点从这个形状里自然掉出来：分析引擎只是第 2 个 consumer。当跨 run 聚合超出 Postgres 的舒适区——百万级 run 的成本核算、审计取证、评测指标——一个 ClickHouse sink 以自己的 durable 名字订阅同一条日志，从最旧的保留记录回填。生产者永远不知道它存在。唯一值得趁早定的决策是日志的 retention：stream 的限制是每一个消费者——现在的和未来的——重放所依赖的契约。
+
+骨干网按部署可选——URL 留空时服务照常运行，只是没有事实日志；往 outbox 入队的领域不受影响。
+
 ## 实际案例
 
 [Kardcraft](https://github.com/TekkenSteve/Kardcraft)——一个面向间隔重复的对话式抽认卡制作产品——运行在这个设计上：它的 LangGraph 卡片生产图是一个 AgentOS 后端；它的 Go 任务编排器是 `agentos.PlanRuntime` 的下游消费者。边界有多干净，一句话可以度量：编排器的 AgentOS 适配器按其自身契约，是*唯一知道 AgentOS 类型的 Kardcraft 包*。
@@ -79,9 +168,9 @@ graph TB
 
 - **耐久** —— run 和 plan 扛得住宕机、发版和跨天等待；Nexus 上的 `run.status` 是有界陈旧度快照（≈5s），从不阻塞调用后端。
 - **后端无关** —— 原生、LangGraph、OpenCode 式、HTTP、gRPC、外部 Temporal 的 run 在同一契约后面；批量条目由 capability 上界约束，不会爆成几千个 plan 节点。
-- **受治理** —— 高危工作走 dry-run、风险评估、审批、执行、取消、补偿（`GovernedActionRuntime`）。
+- **受治理** —— 高危工作走 dry-run、风险评估、审批、执行、取消、补偿（`GovernedActionRuntime`），绑定不可变调用内容并做原子状态转换；外部副作用幂等性仍取决于目标系统支持。
 - **可审计** —— 决策、证据引用、执行者、理由进入账本；审计日志哈希链化、防篡改。
-- **可计费** —— credit 账户与使用台账对每个 run 计量。
+- **可计量与计费** —— 原生 run 始终记录不可变用量事实；预充值余额拦截按需开启（`AGENTFW_BILLING_ENABLED=true`），自带 LLM Key 的团队开箱即用。
 - **多租户** —— account/project 维度端到端强制，包括 schema 里的行级租户键。
 - **引擎中立** —— 公共契约零 Temporal import；Temporal 只存在于 `agentos/temporal` 适配器里，可以整体更换而不动任何消费者。
 - **互操作边缘** —— `cmd/agentos-plan` 校验 plan、产出 JSON Schema 创作契约，并以 [Serverless Workflow](https://serverlessworkflow.io/) 作为交换格式导入导出。
@@ -100,32 +189,13 @@ Agent 技术栈的每一层都在风口上。它们解决的是不同的问题�
 
 **GoAgent 算 harness 吗？** 不算。harness 是*单个* Agent 循环的驾驶舱——为一个终端前的开发者驱动工具、沙箱和评审。GoAgent 是*众多*后端持有 run 的空管系统——面向整个工作负载的生命周期、治理与审计。二者是组合而非竞争：harness 构建的 Agent（或任何 HTTP/gRPC/Temporal 服务）作为一个后端接入控制平面——LangGraph 和 OpenCode 式运行时现在就是这么接进来的。GoAgent 也不是你在进程内编码的框架——它是你的产品*使用*的基础设施，通过 REST、Go 内嵌或纯类型契约接入。
 
-## 快速开始
-
-需要 Go 1.26+、Docker 和 Docker Compose。
-
-```sh
-# 一次性：生成开发凭据（.env）。没有它栈拒绝启动，仓库也不自带任何凭据。
-make dev-secrets
-
-# 启动依赖：Postgres、Redis、NATS JetStream、Centrifugo、Temporal
-make compose-up
-
-# 运行应用（以 migrate 标签构建并应用迁移）
-make run
-```
-
-- REST API：`http://127.0.0.1:8080` —— [`/healthz`](http://127.0.0.1:8080/healthz)、[`/metrics`](http://127.0.0.1:8080/metrics)、[`/swagger`](http://127.0.0.1:8080/swagger)
-- Docker 全栈：`make compose-up-all`
-- 集成测试（mock LLM，容器网络内）：`make compose-up-integration-test`
-
 ## API 一览
 
 REST 按 `/v1` 版本化；完整参考见 [`/swagger`](http://127.0.0.1:8080/swagger)。形状如下：
 
 | 领域 | 代表端点 |
 |---|---|
-| Runs | `POST /v1/agentos/runs` · `GET /runs/{id}/status` · `POST /runs/{id}/signals` · `POST /runs/{id}/control` |
+| Runs | `POST /v1/agentos/runs` · `GET /runs/{id}/status` · `GET /runs/{id}/attempts` · `POST /runs/{id}/control` · `GET /runs/{id}/commands` |
 | 耐久 Plans | `POST /v1/agentos/plans` · `GET /plans/{id}/status` · `GET /plans/{id}/events`（SSE）· `GET /plans/{id}/audits` · `GET /plans/{id}/artifacts/{id}` |
 | 创作工具 | `GET /v1/agentos/plans/schemas/{kind}` · `GET /v1/agentos/plans/author` · `cmd/agentos-plan`（validate / schema / Serverless Workflow 导入导出） |
 | 模板 | `POST /v1/templates/import` · `GET /v1/templates/` |
@@ -136,10 +206,12 @@ REST 按 `/v1` 版本化；完整参考见 [`/swagger`](http://127.0.0.1:8080/sw
 
 ```text
 公共端口（引擎中立，零 Temporal import）
-  agentos/core       # signals、controls、events、artifacts、tools、errors
-  agentos/control    # run 与 plan 契约、capabilities、backend refs
-  agentos/process    # resources、ledger、governed actions、batches、projections
-  agentos/platform   # 需要两个平面时的组合门面
+  agentos/core          # signals、controls、events、artifacts、tools、errors
+  agentos/control       # run 与 plan 契约、capabilities、backend refs
+  agentos/process       # resources、ledger、governed actions、batches、projections
+  agentos/platform      # 需要两个平面时的组合门面
+  agentos/conversation  # threads → runs → messages：可内嵌的会话库
+  agentos/stream        # 流式数据面契约
 
 默认适配器
   agentos/temporal   # Temporal + Postgres + Redis + artifact store
@@ -193,12 +265,12 @@ make check-import-boundary        # 强制公共契约引擎中立
 make check-workflow-determinism   # Temporal workflow 确定性
 ```
 
-配置遵循 12-factor，只用环境变量——见 [config/config.go](config/config.go) 和 [.env.example](.env.example)。迁移是 [`migrations/`](migrations/) 里的 golang-migrate 成对文件；应用以 `migrate` 标签构建时在启动时应用。链路追踪 OpenTelemetry（`TRACING_ENABLED`），指标 Prometheus，日志 zerolog。
+配置遵循 12-factor，只用环境变量——见 [config/config.go](config/config.go) 和 [.env.example](.env.example)。迁移组织在 [`migrations/`](migrations/) 下的五个独立、零外键、schema 无关的嵌入式模块中（`control`、`governance`、`conversation`、`metering`、`rls`），各自维护独立的 `schema_migrations_<module>` 版本表，宿主应用可按需安装所需模块（`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`）。链路追踪 OpenTelemetry（`TRACING_ENABLED`），指标 Prometheus，日志 zerolog。架构红线、编码规范与 PR 清单见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前重构路线图见 [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md)。
 
 ## 展望
 
 - **内核只是细节。** 公共契约从不提及执行引擎；Temporal 活在一个适配器里。换一个耐久内核，不用动任何消费者。
-- **承诺取代轮询。** Nexus 面向耐久跨服务操作生长：在崩溃中保持数秒或数天、精确一次，而不是各自造状态轮询。
+- **承诺取代轮询。** Nexus 面向耐久跨服务操作生长：通过显式幂等与对账在崩溃中保持数秒或数天，而不是各自造状态轮询。
 - **事实单向流动。** 事务性 outbox → JetStream 骨干成为唯一正道的事实源：投影、镜像、分析、重放都来订阅；UI 增量单独走 Centrifugo，永不进入 stream。
 - **MCP 作为工具通用语。** 原生后端已说 MCP；capability 与 artifact-schema 目录是版本化的 JSON Schema——这是 Agent 市场在拥有 Agent 之前先需要的地基。
 - **Agent 即公用事业。** 终局是像用电一样使用 Agent 工作：账本计量、审计链防篡改、governed action 圈定边界——以基础设施应有的方式无聊。

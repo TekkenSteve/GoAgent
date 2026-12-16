@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1/request"
+	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/gofiber/fiber/v2"
 )
 

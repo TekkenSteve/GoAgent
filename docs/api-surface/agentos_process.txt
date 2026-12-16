@@ -236,22 +236,27 @@ type GovernedActionRuntime interface {
 // GovernedActionSpec requests one coarse-grained action that may require
 // dry-run, risk review, approval, execution, cancellation, and compensation.
 type GovernedActionSpec struct {
-	ActionID         string               `json:"action_id"`
-	IdempotencyKey   string               `json:"idempotency_key"`
-	AccountID        string               `json:"account_id"`
-	ProjectID        string               `json:"project_id"`
-	ProcessID        string               `json:"process_id,omitempty"`
-	Resource         ResourceRef          `json:"resource,omitzero" schema:"optional"`
-	Kind             ActionKind           `json:"kind"`
-	Intent           string               `json:"intent,omitempty"`
-	RequestedBy      ActorRef             `json:"requested_by,omitzero" schema:"optional"`
-	RequestedAt      time.Time            `json:"requested_at,omitzero" schema:"optional"`
-	DryRunRequired   bool                 `json:"dry_run_required,omitempty"`
-	ApprovalRequired bool                 `json:"approval_required,omitempty"`
-	Risk             ActionRiskAssessment `json:"risk,omitzero" schema:"optional"`
-	InputRefs        []LedgerDataRef      `json:"input_refs,omitempty"`
-	CompensationRef  *LedgerDataRef       `json:"compensation_ref,omitempty"`
-	Metadata         map[string]string    `json:"metadata,omitempty"`
+	ActionID         string      `json:"action_id"`
+	IdempotencyKey   string      `json:"idempotency_key"`
+	AccountID        string      `json:"account_id"`
+	ProjectID        string      `json:"project_id"`
+	ProcessID        string      `json:"process_id,omitempty"`
+	Resource         ResourceRef `json:"resource,omitzero" schema:"optional"`
+	Kind             ActionKind  `json:"kind"`
+	Intent           string      `json:"intent,omitempty"`
+	RequestedBy      ActorRef    `json:"requested_by,omitzero" schema:"optional"`
+	RequestedAt      time.Time   `json:"requested_at,omitzero" schema:"optional"`
+	DryRunRequired   bool        `json:"dry_run_required,omitempty"`
+	ApprovalRequired bool        `json:"approval_required,omitempty"`
+	// ApprovalTimeoutSeconds bounds how long the action may wait for an
+	// approval decision. Past the deadline a pending approval is rejected by
+	// the system and the action is canceled: a governed action that can wait
+	// forever is a governance bypass, not a gate. Zero waits indefinitely.
+	ApprovalTimeoutSeconds int64                `json:"approval_timeout_seconds,omitempty"`
+	Risk                   ActionRiskAssessment `json:"risk,omitzero" schema:"optional"`
+	InputRefs              []LedgerDataRef      `json:"input_refs,omitempty"`
+	CompensationRef        *LedgerDataRef       `json:"compensation_ref,omitempty"`
+	Metadata               map[string]string    `json:"metadata,omitempty"`
 }
 // GovernedActionStatus is the public lifecycle projection for one governed
 // action.
@@ -767,6 +772,10 @@ func ValidateGovernedActionSpec(spec *GovernedActionSpec) error {
 
 	if err := validateGovernedActionScope(spec.AccountID, spec.ProjectID, spec.ProcessID, spec.Resource, core.ErrInvalidGovernedAction); err != nil {
 		return err
+	}
+
+	if spec.ApprovalTimeoutSeconds < 0 {
+		return fmt.Errorf("%w: approval timeout must be non-negative", core.ErrInvalidGovernedAction)
 	}
 
 	return validateActionRefs(spec.InputRefs, spec.CompensationRef, spec.Risk.EvidenceRefs)

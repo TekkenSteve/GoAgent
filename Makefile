@@ -43,6 +43,14 @@ compose-up-gateway: ### Start standalone Bifrost AI Gateway hub on http://127.0.
 	$(BASE_STACK) --profile gateway up -d bifrost
 .PHONY: compose-up-gateway
 
+quickstart-demo: ### Run 5-minute crash-recovery & approval demo (Postgres + Temporal only)
+	./scripts/quickstart-demo.sh
+.PHONY: quickstart-demo
+
+byo-agent-demo: ### Run Bring-Your-Own Python SOC agent demo over HTTP backend
+	./scripts/byo-agent-demo.sh
+.PHONY: byo-agent-demo
+
 compose-up-all: ### Run docker compose (with backend and reverse proxy)
 	$(BASE_STACK) up --build -d
 .PHONY: compose-up-all

@@ -154,6 +154,14 @@ const (
 	runSupervisorMaxInterval     = 30 * time.Second
 )
 const (
+	// SearchAttrRunID is the Temporal keyword search attribute carrying the
+	// stable AgentOS run/plan/process identifier.
+	SearchAttrRunID = "goagent.run_id"
+	// SearchAttrLifecycleState is the Temporal keyword search attribute
+	// reflecting the current durable lifecycle state.
+	SearchAttrLifecycleState = "goagent.lifecycle_state"
+)
+const (
 	// TriggerDispatchWorkflowName is the versioned AgentOS workflow invoked by
 	// Temporal Schedule actions created through TriggerRuntime.
 	TriggerDispatchWorkflowName = "AgentOSTriggerDispatchWorkflow"
@@ -163,6 +171,13 @@ const (
 )
 // variables
 
+var (
+	// ErrEmbedPostgresURLRequired reports a missing Postgres DSN in OpenEmbeddedHost.
+	ErrEmbedPostgresURLRequired = errors.New("agentos temporal embed: postgres url is required")
+	// ErrEmbedControlModuleRequired reports that OpenEmbeddedHost was asked to boot
+	// without migrations.ModuleControl.
+	ErrEmbedControlModuleRequired = errors.New("agentos temporal embed: control module is required")
+)
 var (
 	// ErrNexusRunNilRuntime reports a Nexus run bridge without an AgentOS runtime.
 	ErrNexusRunNilRuntime = errors.New("agentos nexus run: runtime is required")
@@ -218,11 +233,13 @@ var (
 	// ErrRuntimePostgresURLRequired reports a missing Postgres URL in the runtime config.
 	ErrRuntimePostgresURLRequired = errors.New("agentos temporal runtime: postgres url is required")
 
-	errRuntimeConfigRequired            = errors.New("agentos temporal runtime: config is required")
-	errRuntimeNilTemporalClient         = errors.New("agentos temporal runtime: nil temporal client")
-	errRuntimeNotConfigured             = errors.New("agentos temporal runtime: runtime is not configured")
-	errRuntimeRunBackendIndexRequired   = errors.New("agentos temporal runtime: run backend index is required")
-	errRuntimeNativeBackendNoSubscriber = errors.New("agentos temporal native backend: stream subscriber is not configured")
+	errRuntimeConfigRequired          = errors.New("agentos temporal runtime: config is required")
+	errRuntimeNilTemporalClient       = errors.New("agentos temporal runtime: nil temporal client")
+	errRuntimeNotConfigured           = errors.New("agentos temporal runtime: runtime is not configured")
+	errRuntimeRunBackendIndexRequired = errors.New("agentos temporal runtime: run backend index is required")
+	errRuntimeRunAttemptsRequired     = errors.New("agentos temporal runtime: run attempt store is required")
+	errRuntimeRunCommandsRequired     = errors.New("agentos temporal runtime: run command store is required")
+	errRuntimeRunDispatchesRequired   = errors.New("agentos temporal runtime: run dispatch outbox is required")
 )
 // ErrTemporalTaskQueuesInvalid reports missing or invalid Temporal task queues.
 var ErrTemporalTaskQueuesInvalid = errors.New("agentos temporal task queues: invalid")
@@ -268,6 +285,41 @@ type DSHBackendConfig struct {
 	Args       []string
 	Env        []string
 	WorkingDir string
+}
+// EmbedOption configures OpenEmbeddedHost using functional options.
+type EmbedOption func(*embedConfig)
+// EmbeddedHost holds an assembled, module-scoped GoAgent control plane ready
+// for embedding inside a Go host application (sharing Postgres via search_path
+// and a single Temporal client).
+type EmbeddedHost struct {
+	Modules   []migrations.Module
+	Runs      agentos.Runtime
+	Plans     agentos.PlanRuntime
+	Processes agentosproc.Runtime
+
+	temporalClient client.Client
+	closers        []func() error
+}
+// Close releases all runtimes, pools, and the shared Temporal client opened by
+// OpenEmbeddedHost.
+func (h *EmbeddedHost) Close() error {
+	if h == nil {
+		return nil
+	}
+
+	var errs []error
+
+	for i := len(h.closers) - 1; i >= 0; i-- {
+		if h.closers[i] != nil {
+			errs = append(errs, h.closers[i]())
+		}
+	}
+
+	if h.temporalClient != nil {
+		h.temporalClient.Close()
+	}
+
+	return errors.Join(errs...)
 }
 // EvaluatePlanExpansionOutput carries the expanded plan spec, executable plan, and per-node control and capability traces.
 type EvaluatePlanExpansionOutput struct {
@@ -337,7 +389,8 @@ type NexusRunActivities struct {
 }
 // CancelRunActivity requests run cancellation via the AgentOS runtime.
 func (a *NexusRunActivities) CancelRunActivity(ctx context.Context, in nexusRunControlInput) error {
-	if err := a.Runtime.Control(ctx, agentos.RunRef{
+
+	if _, err := a.Runtime.Control(ctx, agentos.RunRef{
 		RunID:     in.RunID,
 		AccountID: in.AccountID,
 		ProjectID: in.ProjectID,
@@ -406,11 +459,13 @@ func (a *PlanActivities) ControlPlanNodeActivity(ctx context.Context, input *con
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	return a.Runtime.Control(ctx, agentos.RunRef{
+	_, err := a.Runtime.Control(ctx, agentos.RunRef{
 		RunID:     input.RunID,
 		AccountID: input.AccountID,
 		ProjectID: input.ProjectID,
 	}, &input.Control)
+
+	return err
 }
 // EvaluatePlanExpansionActivity materializes and validates workflow-owned
 // dynamic topology expansion after a child run publishes explicit plan_delta
@@ -827,7 +882,8 @@ type RunSupervisor interface {
 type RunSupervisorActivities struct {
 	Resolve func(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)
 }
-// ApplyControlActivity applies one control request to the backend run.
+// ApplyControlActivity applies one control request to the backend run, behind
+// the same capability gate as ApplySignalActivity.
 func (a *RunSupervisorActivities) ApplyControlActivity(ctx context.Context, in runSupervisorControlInput) error {
 	if in.Control == nil {
 		return agentoscore.ErrInvalidControlOperation
@@ -838,13 +894,20 @@ func (a *RunSupervisorActivities) ApplyControlActivity(ctx context.Context, in r
 		return err
 	}
 
+	if !agentosruntime.ControlSupported(backend, in.Control.Operation) {
+		return fmt.Errorf("RunSupervisorActivities - ApplyControlActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
+	}
+
 	if err := backend.Control(ctx, in.RunID, in.Control); err != nil {
 		return fmt.Errorf("RunSupervisorActivities - ApplyControlActivity: %w", err)
 	}
 
 	return nil
 }
-// ApplySignalActivity applies one signal to the backend run.
+// ApplySignalActivity applies one signal to the backend run. The capability
+// gate runs here too, not only in the router: the supervisor is a second
+// entry point (plan signal steps), and the backend must have claimed the
+// feature before anything is forwarded.
 func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in runSupervisorSignalInput) error {
 	if in.Signal == nil {
 		return agentoscore.ErrInvalidSignal
@@ -853,6 +916,10 @@ func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in ru
 	backend, err := a.Resolve(in.Ref)
 	if err != nil {
 		return err
+	}
+
+	if !agentosruntime.SignalSupported(backend, in.Signal) {
+		return fmt.Errorf("RunSupervisorActivities - ApplySignalActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
 	}
 
 	if err := backend.Signal(ctx, in.RunID, in.Signal); err != nil {
@@ -986,6 +1053,16 @@ type SupervisedBackend struct {
 	supervisor RunSupervisor
 	// Logger reports supervisor start failures. Nil drops those diagnostics.
 	Logger logger.Interface
+}
+// Capabilities forwards the wrapped backend's declared capabilities so router
+// capability gates evaluate what the underlying backend actually supports.
+func (b *SupervisedBackend) Capabilities() agentosruntime.BackendCapabilities {
+	capable, ok := b.inner.(agentosruntime.CapableBackend)
+	if !ok {
+		return agentosruntime.BackendCapabilities{}
+	}
+
+	return capable.Capabilities()
 }
 // Control forwards to the supervisor, falling back to the backend when no
 // supervisor owns the run.
@@ -1288,7 +1365,6 @@ type WorkerConfig struct {
 	RunBackendResolver BackendResolver
 	PostgresURL        string
 	PostgresPoolMax    int
-	LLMConfigPath      string
 	LogLevel           string
 	ArtifactStore      ArtifactStoreConfig
 
@@ -1299,14 +1375,6 @@ type WorkerConfig struct {
 	Capabilities             []agentos.Capability
 	ArtifactSchemas          []agentos.ArtifactSchema
 
-	RegisterEnvTools      bool
-	EnsureDefaultTemplate bool
-	// MCPTransportPolicy governs what an MCP server configuration may make
-	// this host do: which executables launch, which environment keys a
-	// subprocess receives, and which hosts a network transport may reach.
-	// Nil is fail-closed — nothing launches, nothing dials anywhere private.
-	MCPTransportPolicy *mcp.TransportPolicy
-
 	// StreamCentrifugo configures the Centrifugo data-plane bus the streaming
 	// activities mirror their AG-UI timeline onto — the default transport. Leave
 	// empty to degrade the data plane to the in-process memstream bus (fine for
@@ -1316,9 +1384,8 @@ type WorkerConfig struct {
 	// offsets; the dev default also needs anonymous subscribe + history access.
 	StreamCentrifugo StreamCentrifugoConfig
 }
-// WorkerKit registers GoAgent workflows and activities into explicit workload workers.
+// WorkerKit registers GoAgent control-plane workflows and activities into explicit workload workers.
 type WorkerKit struct {
-	activities            *orchestration.AgentActivities
 	planActivities        *PlanActivities
 	processActivities     *ProcessActivities
 	planCommandReconciler *planCommandReconciler
@@ -1359,15 +1426,7 @@ func (k *WorkerKit) Register(workers *WorkerSet) error {
 		return err
 	}
 
-	if err := k.registerProcessWorkloads(workers); err != nil {
-		return err
-	}
-
-	if k.activities == nil {
-		return nil
-	}
-
-	return k.registerNativeWorkloads(workers)
+	return k.registerProcessWorkloads(workers)
 }
 // StartPlanCommandRecovery starts periodic durable command outbox recovery for
 // this worker kit.
@@ -1384,10 +1443,6 @@ type WorkerSet struct {
 	PlanActivity    WorkloadRegistrar
 	ProcessControl  WorkloadRegistrar
 	ProcessActivity WorkloadRegistrar
-	NativeControl   WorkloadRegistrar
-	NativeLLM       WorkloadRegistrar
-	NativeTool      WorkloadRegistrar
-	Stream          WorkloadRegistrar
 }
 // WorkloadRegistrar is the smallest Temporal worker capability AgentOS needs
 // to install its workloads. Hosts retain ownership of worker construction and
@@ -1702,17 +1757,14 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 
 	subscriber := cfg.Subscriber
 
-	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, buildRuntimeOptions(options))
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
-	executor, err := temporalrepo.NewExecutorTemporal(c, &fwTemporal)
-	if err != nil {
-		return nil, errors.Join(err, r.Close())
-	}
-
-	if err := r.configureRouter(c, cfg, runtimeOpts, executor, subscriber); err != nil {
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
@@ -1741,17 +1793,14 @@ func NewRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c client.Client
 
 	subscriber := cfg.Subscriber
 
-	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, buildRuntimeOptions(options))
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
-	executor, err := temporalrepo.NewExecutorTemporal(c, &fwTemporal)
-	if err != nil {
-		return nil, errors.Join(err, r.Close())
-	}
-
-	if err := r.configureRouter(c, cfg, runtimeOpts, executor, subscriber); err != nil {
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 
@@ -1848,8 +1897,8 @@ func NewTriggerRuntime(c client.Client, dispatchQueue string) (*TriggerRuntime, 
 
 	return newTriggerRuntime(c.ScheduleClient(), dispatchQueue)
 }
-// NewWorkerKit creates a worker registration kit backed by the default
-// Temporal/Postgres/Redis/Bifrost implementation.
+// NewWorkerKit creates a worker registration kit for the AgentOS control plane
+// (RunPlan, Process, and external-backend RunSupervisor workloads).
 func NewWorkerKit(ctx context.Context, cfg *WorkerConfig) (*WorkerKit, error) {
 	return newWorkerKit(ctx, cfg)
 }
@@ -1876,6 +1925,29 @@ func NexusRunOperationWorkflow(ctx workflow.Context, in nexusRunWorkflowInput) (
 // NexusRunWorkflowID returns the deterministic workflow ID for one request.
 func NexusRunWorkflowID(requestID string) string {
 	return nexusRunWorkflowIDPrefix + requestID
+}
+// OpenEmbeddedHost is a one-call Functional-Options builder for Go host
+// applications embedding GoAgent. It optionally applies selected module
+// migrations, verifies schema compatibility via agentos.CheckModules, opens a
+// single shared Temporal client, and assembles Runs, Plans, and (when
+// ModuleGovernance is selected) Processes.
+func OpenEmbeddedHost(ctx context.Context, postgresURL string, opts ...EmbedOption) (*EmbeddedHost, error) {
+	cfg, err := resolveEmbedConfig(postgresURL, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg.autoMigrate {
+		if err := migrations.Up(postgresURL, cfg.modules...); err != nil {
+			return nil, fmt.Errorf("agentos temporal embed - migrate up: %w", err)
+		}
+	}
+
+	if err := verifyEmbeddedSchema(ctx, postgresURL, cfg.modules); err != nil {
+		return nil, err
+	}
+
+	return dialAndAssembleEmbeddedHost(ctx, postgresURL, cfg)
 }
 // PlanWorkflow executes a cross-backend RunPlan using deterministic plan state
 // and activity-backed backend I/O.
@@ -2240,6 +2312,14 @@ func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agento
 
 	return status, nil
 }
+// SearchAttributesForRun constructs the initial typed visibility attributes
+// attached when starting a durable plan or process workflow.
+func SearchAttributesForRun(runID, lifecycleState string) temporal.SearchAttributes {
+	return temporal.NewSearchAttributes(
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrRunID).ValueSet(runID),
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrLifecycleState).ValueSet(lifecycleState),
+	)
+}
 // StartPlanCommandRecovery starts a background recovery loop.
 func StartPlanCommandRecovery(parent context.Context, recoverer PlanCommandRecoverer, cfg PlanCommandRecoveryLoopConfig, observer PlanCommandRecoveryObserver) (*PlanCommandRecoveryLoop, error) {
 	if recoverer == nil {
@@ -2327,6 +2407,80 @@ func TriggerDispatchWorkflow(ctx workflow.Context, input *triggerDispatchWorkflo
 
 	return workflow.ExecuteActivity(activityCtx, DispatchTriggerActivityName, delivery).Get(activityCtx, nil)
 }
+// WithEmbedArtifactStore configures where large plan artifacts are persisted.
+func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.artifactStore = *cfg
+		}
+	}
+}
+// WithEmbedAutoMigrate controls whether OpenEmbeddedHost applies pending
+// migrations for the selected modules before checking schema versions.
+func WithEmbedAutoMigrate(enabled bool) EmbedOption {
+	return func(c *embedConfig) {
+		c.autoMigrate = enabled
+	}
+}
+// WithEmbedDSHBackend registers one DeepSeek Harness SDK backend.
+func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.dshBackends = append(c.dshBackends, *cfg)
+		}
+	}
+}
+// WithEmbedGRPCBackend registers one external gRPC agent backend.
+func WithEmbedGRPCBackend(cfg *GRPCBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.grpcBackends = append(c.grpcBackends, *cfg)
+		}
+	}
+}
+// WithEmbedHTTPBackend registers one external HTTP agent backend.
+func WithEmbedHTTPBackend(cfg HTTPBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		c.httpBackends = append(c.httpBackends, cfg)
+	}
+}
+// WithEmbedModules selects which independent GoAgent Postgres modules this host
+// embeds (e.g. ModuleControl + ModuleGovernance + ModuleRLS). Defaults to
+// migrations.AllModules().
+func WithEmbedModules(modules ...migrations.Module) EmbedOption {
+	return func(c *embedConfig) {
+		c.modules = append([]migrations.Module(nil), modules...)
+	}
+}
+// WithEmbedTaskQueues overrides the Temporal task-queue names.
+func WithEmbedTaskQueues(queues *TaskQueues) EmbedOption {
+	return func(c *embedConfig) {
+		if queues != nil {
+			c.taskQueues = *queues
+		}
+	}
+}
+// WithEmbedTemporal overrides the Temporal host:port and namespace.
+func WithEmbedTemporal(address, namespace string) EmbedOption {
+	return func(c *embedConfig) {
+		c.temporalAddress = address
+		c.temporalNamespace = namespace
+	}
+}
+// WithEmbedTemporalExternalBackend registers one external Temporal agent backend.
+func WithEmbedTemporalExternalBackend(cfg *ExternalBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.temporalExternalBackends = append(c.temporalExternalBackends, *cfg)
+		}
+	}
+}
+// WithRunAttempts provides the durable run dispatch record.
+func WithRunAttempts(store agentosruntime.RunAttemptStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runAttempts = store
+	}
+}
 // WithRunBackendIndex provides a durable run -> backend route index.
 func WithRunBackendIndex(index RunBackendIndex) RuntimeOption {
 	return func(opts *runtimeOptions) {
@@ -2337,5 +2491,18 @@ func WithRunBackendIndex(index RunBackendIndex) RuntimeOption {
 func WithRunBackendSelector(selector RunBackendSelector) RuntimeOption {
 	return func(opts *runtimeOptions) {
 		opts.backendSelector = selector
+	}
+}
+// WithRunCommands provides the durable control-intent record.
+func WithRunCommands(store agentosruntime.RunCommandStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runCommands = store
+	}
+}
+// WithRunDispatches provides the durable dispatch-intent outbox: the relay
+// re-drives accepted runs whose dispatch never settled.
+func WithRunDispatches(outbox agentosruntime.RunDispatchOutbox) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runDispatches = outbox
 	}
 }

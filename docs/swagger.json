@@ -1891,6 +1891,96 @@
                 }
             }
         },
+        "/agentos/runs/{run_id}/attempts": {
+            "get": {
+                "description": "One record per actual dispatch of the run, oldest first: the backend\ncalled, and the state the platform proved for that dispatch\n(dispatching / started / unknown / failed).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List AgentOS run dispatch attempts",
+                "operationId": "agentos-list-run-attempts",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/control.RunAttempt"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/runs/{run_id}/commands": {
+            "get": {
+                "description": "One record per stated control intent for the run, oldest\nfirst — the operation, its current state (accepted / delivered /\neffect_observed / unsupported / failed), and the phases' times.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List AgentOS run control commands",
+                "operationId": "agentos-list-run-commands",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/control.RunCommand"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/agentos/runs/{run_id}/control": {
             "post": {
                 "description": "Send lifecycle control such as pause, resume, or cancel to an AgentOS run.",
@@ -1925,7 +2015,10 @@
                 ],
                 "responses": {
                     "202": {
-                        "description": "Accepted"
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/control.RunCommand"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
@@ -2159,6 +2252,150 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/control.RunStatus"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/usage-facts": {
+            "post": {
+                "description": "Persists immutable token and gateway-cost evidence (e.g. from Bifrost) scoped to the authenticated tenant. Identical replays converge idempotently.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Record an immutable LLM usage fact",
+                "operationId": "agentos-record-usage-fact",
+                "parameters": [
+                    {
+                        "description": "Immutable usage fact payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSRecordUsageFact"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSUsageFactReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSUsageFactReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/usage-facts/{fact_id}": {
+            "get": {
+                "description": "Fetches a previously recorded usage fact scoped to the authenticated tenant and project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Get an immutable LLM usage fact",
+                "operationId": "agentos-get-usage-fact",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Usage Fact ID",
+                        "name": "fact_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSStoredUsageFact"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
                         }
                     },
                     "404": {
@@ -2440,6 +2677,46 @@
                 "EdgeOnAlways"
             ]
         },
+        "control.EnvironmentManifest": {
+            "type": "object",
+            "properties": {
+                "golden_tag": {
+                    "description": "GoldenTag names a pre-warmed snapshot path. Using it is a runtime\ndecision (the tag must be published before CreateActor); recording it\nhere pins which snapshot family the environment accepts.",
+                    "type": "string"
+                },
+                "image_digest": {
+                    "description": "ImageDigest pins the environment image: \"sha256:\" followed by 64 hex\ncharacters. Required — an unpinned image is not a version.",
+                    "type": "string"
+                },
+                "image_repo": {
+                    "description": "ImageRepo is the human-readable repository the digest belongs to.\nInformational; the digest is the pin.",
+                    "type": "string"
+                },
+                "policy_ref": {
+                    "description": "PolicyRef references the policy the environment runs under (outbound\nrules, capability grants). The reference is recorded, not inlined —\npolicy text lives in the policy system.",
+                    "type": "string"
+                },
+                "preparation_version": {
+                    "description": "PreparationVersion pins the preparation and check tooling: the same\nmanifest with different check code is a different contract.",
+                    "type": "string"
+                },
+                "runtime": {
+                    "description": "Runtime identifies the runtime inside the image (toolchain major,\nlanguage version) — the thing wakeup probes and checks run against.",
+                    "type": "string"
+                },
+                "template_uid": {
+                    "description": "TemplateUID and TemplateVersion pin the Substrate template together:\na UID without a version points at whatever the provider latest-built,\nwhich is the same unpinnedness a floating tag has.",
+                    "type": "string"
+                },
+                "template_version": {
+                    "type": "string"
+                },
+                "volume_layout": {
+                    "description": "VolumeLayout versions the volume layout: mounts that move between\nlayouts are not the same environment.",
+                    "type": "string"
+                }
+            }
+        },
         "control.InputMapping": {
             "type": "object",
             "properties": {
@@ -2599,6 +2876,9 @@
             "type": "object",
             "properties": {
                 "spent_cents": {
+                    "type": "integer"
+                },
+                "spent_tokens": {
                     "type": "integer"
                 }
             }
@@ -2954,6 +3234,10 @@
                 },
                 "timeout_seconds": {
                     "type": "integer"
+                },
+                "token_budget": {
+                    "description": "TokenBudget caps the plan's total reported token spend across all node\nruns; 0 disables the axis. BudgetCents caps monetary spend the same way.\nEither axis trips the budget guard on its own.",
+                    "type": "integer"
                 }
             }
         },
@@ -3055,6 +3339,98 @@
                 },
                 "status": {
                     "$ref": "#/definitions/control.PlanNodeStatus"
+                }
+            }
+        },
+        "control.RunAttempt": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "description": "AccountID and ProjectID are the attempt's tenant scope — the same pair\nthe run carries, recorded with the dispatch so the record is readable\nand isolated on its own.",
+                    "type": "string"
+                },
+                "attempt_id": {
+                    "type": "string"
+                },
+                "backend": {
+                    "$ref": "#/definitions/control.BackendRef"
+                },
+                "backend_task_id": {
+                    "description": "BackendTaskID is the backend's own identifier for the dispatched work,\nwhen the backend provides one; empty when it does not.",
+                    "type": "string"
+                },
+                "dispatch_state": {
+                    "description": "DispatchState is one of the Attempt* states above.",
+                    "type": "string"
+                },
+                "dispatched_at": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "receipt_at": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "control.RunCommand": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "description": "AccountID and ProjectID are the command's tenant scope — the same pair\nthe run carries, recorded with the intent so the record is readable\nand isolated on its own.",
+                    "type": "string"
+                },
+                "actor_id": {
+                    "type": "string"
+                },
+                "command_id": {
+                    "type": "string"
+                },
+                "delivered_at": {
+                    "type": "string"
+                },
+                "idempotency_key": {
+                    "description": "IdempotencyKey, when the caller supplied one: the same key converges on\nthe same command.",
+                    "type": "string"
+                },
+                "operation": {
+                    "description": "Operation is the control intent: cancel, pause, or resume.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/core.ControlOperation"
+                        }
+                    ]
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason carries the refusal or failure cause for terminal states that\nhave one; empty otherwise.",
+                    "type": "string"
+                },
+                "requested_at": {
+                    "description": "RequestedAt is when the intent was accepted. DeliveredAt and SettledAt\ncarry the later phases' times, zero until they happened.",
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "settled_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "description": "State is one of the Command* states above.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
@@ -3211,6 +3587,14 @@
                 },
                 "backend": {
                     "$ref": "#/definitions/control.BackendRef"
+                },
+                "environment": {
+                    "description": "Environment optionally declares the pinned execution environment the\nrun demands (联合版本清单). Absent means the backend's own execution\ncontext — sandboxed execution is a declaration, never a default. When\npresent it must validate: acceptance refuses unpinned manifests rather\nthan dispatching into an environment nobody can reconstruct.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/control.EnvironmentManifest"
+                        }
+                    ]
                 },
                 "idempotency_key": {
                     "type": "string"
@@ -3744,6 +4128,10 @@
                 },
                 "approval_required": {
                     "type": "boolean"
+                },
+                "approval_timeout_seconds": {
+                    "description": "ApprovalTimeoutSeconds bounds how long the action may wait for an\napproval decision. Past the deadline a pending approval is rejected by\nthe system and the action is canceled: a governed action that can wait\nforever is a governance bypass, not a gate. Zero waits indefinitely.",
+                    "type": "integer"
                 },
                 "compensation_ref": {
                     "$ref": "#/definitions/process.LedgerDataRef"
@@ -4490,6 +4878,74 @@
                 }
             }
         },
+        "request.AgentOSRecordUsageFact": {
+            "type": "object",
+            "required": [
+                "fact_id",
+                "invocation_id",
+                "model",
+                "operation_id",
+                "pricing_state",
+                "project_id",
+                "provider",
+                "raw_usage",
+                "run_id"
+            ],
+            "properties": {
+                "amount_nano_usd": {
+                    "type": "integer"
+                },
+                "fact_id": {
+                    "type": "string"
+                },
+                "invocation_id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operation_id": {
+                    "type": "string"
+                },
+                "plan_id": {
+                    "type": "string"
+                },
+                "price_version": {
+                    "type": "string"
+                },
+                "pricing_state": {
+                    "type": "string",
+                    "enum": [
+                        "priced",
+                        "unpriced"
+                    ]
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "provider_request_id": {
+                    "type": "string"
+                },
+                "raw_cost_decimal": {
+                    "type": "string"
+                },
+                "raw_usage": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
         "request.AgentOSSignal": {
             "type": "object",
             "required": [
@@ -4525,6 +4981,9 @@
                 "backend": {
                     "$ref": "#/definitions/control.BackendRef"
                 },
+                "environment": {
+                    "$ref": "#/definitions/control.EnvironmentManifest"
+                },
                 "idempotency_key": {
                     "type": "string"
                 },
@@ -4558,6 +5017,76 @@
                 },
                 "user_message": {
                     "type": "string"
+                }
+            }
+        },
+        "response.AgentOSStoredUsageFact": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "amount_nano_usd": {
+                    "type": "integer"
+                },
+                "fact_id": {
+                    "type": "string"
+                },
+                "invocation_id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operation_id": {
+                    "type": "string"
+                },
+                "plan_id": {
+                    "type": "string"
+                },
+                "price_version": {
+                    "type": "string"
+                },
+                "pricing_state": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "provider_request_id": {
+                    "type": "string"
+                },
+                "raw_cost_decimal": {
+                    "type": "string"
+                },
+                "raw_usage": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "recorded_at": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSUsageFactReceipt": {
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "$ref": "#/definitions/response.AgentOSStoredUsageFact"
+                },
+                "replay": {
+                    "type": "boolean"
                 }
             }
         },
