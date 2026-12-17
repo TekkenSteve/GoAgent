@@ -72,6 +72,15 @@ services:
       AUTH_ACTOR_CLAIM: "${AUTH_ACTOR_CLAIM:-act}"
       AUTH_PUBLIC_PATHS: "/healthz,/readyz"
 
+      # Authorization engine. Defaults to built-in tenant isolation; set
+      # AUTHZ_ENGINE=openfga with a pinned store/model ID to enable ReBAC.
+      AUTHZ_ENGINE: "${AUTHZ_ENGINE:-tenant}"
+      AUTHZ_OPENFGA_API_URL: "${AUTHZ_OPENFGA_API_URL:-}"
+      AUTHZ_OPENFGA_STORE_ID: "${AUTHZ_OPENFGA_STORE_ID:-}"
+      AUTHZ_OPENFGA_MODEL_ID: "${AUTHZ_OPENFGA_MODEL_ID:-}"
+      AUTHZ_OPENFGA_API_TOKEN: "${AUTHZ_OPENFGA_API_TOKEN:-}"
+      AUTHZ_OPENFGA_TIMEOUT_SECONDS: "${AUTHZ_OPENFGA_TIMEOUT_SECONDS:-3}"
+
       # Temporal control plane & external agent backends (HTTP / gRPC / Temporal).
       AGENTFW_ENABLED: "true"
       AGENTFW_TEMPORAL_ADDRESS: "${AGENTFW_TEMPORAL_ADDRESS:?set AGENTFW_TEMPORAL_ADDRESS}"
@@ -121,6 +130,30 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    networks:
+      - app_network
+
+  # Optional Authorization Center (OpenFGA ReBAC engine).
+  # Internal-only (no published port, playground disabled). Point
+  # OPENFGA_DATASTORE_URI at a dedicated schema/database on managed Postgres
+  # and set OPENFGA_AUTHN_PRESHARED_KEYS to match AUTHZ_OPENFGA_API_TOKEN.
+  openfga:
+    container_name: goagent-openfga
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "${OPENFGA_DATASTORE_URI:-}"
+      OPENFGA_AUTHN_METHOD: "${OPENFGA_AUTHN_METHOD:-preshared}"
+      OPENFGA_AUTHN_PRESHARED_KEYS: "${OPENFGA_AUTHN_PRESHARED_KEYS:-}"
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+    command: ["run"]
     networks:
       - app_network
 

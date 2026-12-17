@@ -1,31 +1,44 @@
-# GoAgent Architecture Refactoring Roadmap
+# GoAgent Architecture Refactoring & P3 Platform Evolution Roadmap
 
 > **Positioning**: GoAgent is a **Durable Multi-Runtime Agent Workload Control Plane** built on **Temporal + PostgreSQL** — serving embedded host applications (e.g. Kardcraft), AI SOC platforms, red-team automation (e.g. Artex), and enterprise middle-platforms.
 >
 > **Core Engineering Principles** (codified in [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and [`AGENTS.md`](../../AGENTS.md)):
-> - Control-plane-first, backend-agnostic; delegate LLM routing/pricing/billing to standalone **[Bifrost AI Gateway](bifrost-llm-hub.md)** (or host finance systems), sandboxes to external runtimes, and vertical tools to MCP / external agents.
+> - Control-plane-first, backend-agnostic; delegate LLM routing/pricing/billing and MCP proxying to standalone **[Bifrost AI Gateway](bifrost-llm-hub.md)**, authorization graphs to **[OpenFGA](openfga-authz.md)**, pure IM channel connectivity to zero-AI gateways (`Koishi` + `Satori` / `octop-gateway`), and content authoring UIs to external ops consoles via **[Content Distribution Contract](content-distribution-contract.md)**.
 > - Zero database foreign keys, zero hardcoded `public.` prefixes, per-module independent embedded migrations (`schema_migrations_<module>`), and Go+CAS state machines instead of business-logic PL/pgSQL triggers.
 > - Clean directory boundaries: `internal/repo/` = persistence only; outbound adapters live in `internal/adapter/`; Temporal bootstrap lives in `internal/temporal/`.
 
 ---
 
-## Audit Tracker (7-Point Architecture Review → Execution Status)
+## Completed Foundation (P0 – P2: 7-Point Architecture Audit)
 
-| # | Audit Finding | Status | What Landed / What Remains |
+| # | Audit Finding | Status | What Landed |
 | --- | --- | --- | --- |
-| 1 | **Migrations**: monolithic baseline, `public.` hardcoding, single `MinSchemaVersion`, business-state-machine PL/pgSQL triggers | **Done** | 5 independent embedded modules (`control`, `governance`, `conversation`, `metering`, `rls`), per-module `schema_migrations_<module>`, zero `public.`, dynamic RLS, `agentos.CheckModules` (`f8697fe`), and business-state-machine triggers (`enforce_delivered_plan_command_audit`, `enforce_plan_command_status_lifecycle`) moved into Go + optimistic SQL CAS (keeping only pure append-only/identity-immutability guards in SQL). |
+| 1 | **Migrations**: monolithic baseline, `public.` hardcoding, single `MinSchemaVersion`, business-state-machine PL/pgSQL triggers | **Done** | 5 independent embedded modules (`control`, `governance`, `conversation`, `metering`, `rls`), per-module `schema_migrations_<module>`, zero `public.`, dynamic RLS, `agentos.CheckModules` (`f8697fe`), and business-state-machine triggers moved into Go + optimistic SQL CAS (`8aea350`). |
 | 2 | **Foreign Keys**: 41 FKs incl. `audit_logs ON DELETE CASCADE` and cross-table write-lock contention | **Done** | Zero database FKs across all 5 modules, verified by `assertNoPostgresForeignKeys`; explicit transactional delete in `AgentRepo.Delete` (`f8697fe`). |
 | 3 | **Directory Structure**: `internal/agentfw/` + 16k-LOC `internal/repo/` junk drawer mixing persistence with adapters/tools/LLM clients | **Done** | Deleted `internal/agentfw/` completely (Temporal bootstrap → `internal/temporal/{config,runtime}`, event ingest → `internal/usecase/eventing`), moved outbound adapters (`agentos`, `artifact`, `stream`) to `internal/adapter/`, leaving `internal/repo/` strictly for persistence (`a6b28c8`). |
-| 4 | **Design Patterns**: `app.go` 1,155-LOC God file, procedural backend switches, fat interfaces & oversized monolith files | **Done** | Split `app.go` into 5 files (`a38469a`), added `backendProvider` registry (`b4d9574`) and `v1.RouteOption` (`708c1b6`), decomposed `agentos/platform.Runtime` into composable `ControlPlane`/`GovernancePlane`/`WorksetPlane`, replaced positional wiring params in `app_temporal_control.go` with deps structs, and split Top-4 oversized monoliths (`plan_workflow.go`, `agentos_plan_postgres.go`, `agentos_plan_console.go`, `agentosruntime/router.go`). |
-| 5 | **Stop Reinventing Wheels**: built-in business tools (`code_interpreter`, `web_search`, `scrape_webpage`, `agent_creation_tool`), legacy floating-point prepaid billing, in-process Bifrost/MCP clients | **Done** | Deleted all built-in tools, in-process compressor/MCP/Bifrost wrapper, and legacy `credit_accounts`/`credit_ledger`/`usage_records` (`baf7eae`, **-21,244 LOC**). Added standalone **Bifrost AI Gateway** (`make compose-up-gateway`, port `8088`) + `POST/GET /v1/agentos/usage-facts` REST API (`708c1b6`, [`bifrost-llm-hub.md`](bifrost-llm-hub.md)). |
-| 6 | **Native ReAct Backend (`internal/agentfw`)**: ~10k LOC duplicating LangGraph / Claude SDK / DSH | **Done** | Deleted bundled Go ReAct/orchestration framework completely (`baf7eae`); removed `AGENTOS_NATIVE_BACKEND_ENABLED` & `AGENTFW_BILLING_ENABLED` flags; `make quickstart-demo` runs against an external HTTP agent with live `kill -9` crash recovery. |
-| 7 | **External Runtime Ecosystem & Host Embedding** | **Done** | Added `make quickstart-demo` (external HTTP agent + SIGKILL recovery), `make byo-agent-demo` (Python AI SOC agent), `CONTRIBUTING.md`, synced 3-language READMEs, Bifrost LLM Hub guide, External Backend HTTP/gRPC wire contract (`external-backend-contract.md`), and `agentos/temporal.OpenEmbeddedHost` Functional-Options embedding builder + `examples/embed-host-app/`. |
+| 4 | **Design Patterns**: `app.go` 1,155-LOC God file, procedural backend switches, fat interfaces & oversized monolith files | **Done** | Split `app.go` into 5 files (`a38469a`), added `backendProvider` registry (`b4d9574`) and `v1.RouteOption` (`708c1b6`), decomposed `agentos/platform.Runtime` into composable `ControlPlane`/`GovernancePlane`/`WorksetPlane`, replaced positional wiring params with deps structs, and split Top-4 oversized monoliths (`eb7f3ff`). |
+| 5 | **Stop Reinventing Wheels**: built-in business tools, legacy floating-point prepaid billing, in-process Bifrost/MCP clients | **Done** | Deleted all built-in tools, in-process compressor/MCP/Bifrost wrapper, and legacy `credit_accounts`/`credit_ledger`/`usage_records` (`baf7eae`, **-21,244 LOC**). Added standalone **Bifrost AI Gateway** (`make compose-up-gateway`, port `8088`, pinned `v2.9.0`) + `POST/GET /v1/agentos/usage-facts` (`708c1b6`, `763287b`). |
+| 6 | **Native ReAct Backend (`internal/agentfw`)**: ~10k LOC duplicating LangGraph / Claude SDK / DSH | **Done** | Deleted bundled Go ReAct/orchestration framework completely (`baf7eae`); removed `AGENTOS_NATIVE_BACKEND_ENABLED` & `AGENTFW_BILLING_ENABLED`; `make quickstart-demo` runs against an external HTTP agent with live `kill -9` crash recovery. |
+| 7 | **External Runtime Ecosystem & Host Embedding** | **Done** | Added `make quickstart-demo`, `make byo-agent-demo`, `CONTRIBUTING.md`, synced 3-language READMEs, Bifrost LLM Hub guide, External Backend HTTP/gRPC wire contract (`external-backend-contract.md`), and `agentos/temporal.OpenEmbeddedHost` builder + `examples/embed-host-app/`. |
 
 ---
 
-## Future Backlog (Optional Incremental Improvements)
+## P3 Platform Hub Evolution (Open-Source Hubs + Thin Control-Plane Glue)
 
-All 7 architecture audit items are complete. Optional follow-ups when needed:
-1. Activate `goagent_app` pool hooks in `internal/pkg/postgres` and `agentos/conversation` per [`rls-tenant-isolation.md`](rls-tenant-isolation.md) (moving RLS from database-proven backstop to default app role).
+> **Design rule**: Keep the stack lean (no fragmented 6-tool sprawl). External authoring consoles (Directus / NocoBase / `iflytek/skillhub` / GitOps) stay **outside** GoAgent's repository and compose files, integrating via documented contracts.
+
+| Phase | Domain | Core Open-Source Component(s) | GoAgent Control-Plane Scope | Status |
+| --- | --- | --- | --- | --- |
+| **P3-1** | **Authorization Center** | **[OpenFGA](openfga-authz.md)** (CNCF, Go, ReBAC on existing Postgres) + external OIDC/JWKS | `deploy/openfga/model.fga`, `internal/authz/openfga_*` plugging directly into `agentos/core.Authorizer`, `AUTHZ_ENGINE=tenant\|openfga` (`tenant` stays zero-dependency default), `make compose-up-authz` | **Done** |
+| **P3-2** | **MCP Hub** | **Bifrost built-in MCP Gateway** (Phase 1, zero new infra) → optional **IBM ContextForge** at scale | Lightweight `mcp_profiles` bindings, OpenFGA `usable_by` enforcement, `RunSpec` MCP profile dispatch, and `GovernedAction` approval gate for destructive tools | Planned |
+| **P3-3** | **Skill Hub (Content Distribution + Next-Turn CoW Sync)** | **`agentskills/agentskills`** spec + **`vercel-labs/skills`** (75+ Harness sync) + existing MinIO/S3 CAS + optional upstream **`iflytek/skillhub`** via `SkillRegistryPort` | Optional `migrations/catalog/`, 4-tier layered merge (`global → account → project → user`) with deterministic `skill_manifest_rev`, next-turn delta hot-sync without tearing active turns, 3-tier CoW materialization (OverlayFS/Reflink, CAS + atomic symlink, in-memory ETag snapshot), and `.agpkg` import/rollback API | Planned |
+| **P3-4** | **IM Center (Pure Channel Gateway + Governance)** | **`Koishi` + `Satori`** (mature, zero-AI, visual Web UI for 15+ IMs incl. Feishu/DingTalk/WeCom/Slack/Telegram) or headless **`octop-gateway`** | Optional `migrations/channel/` (`channel_instances`, group/DM `channel_bindings`, `channel_thread_links`, `channel_audit_events`), fail-closed OpenFGA checks, Prometheus monitoring, and interactive IM approval cards for `GovernedAction` | Planned |
+| **P3-5** | **External Ops & Content Distribution Consoles** | **Not bundled** — user-maintained **Directus**, **NocoBase**, **`iflytek/skillhub`**, or **GitOps CI** | Contract-only: [Content Distribution Contract](content-distribution-contract.md) (`.agpkg` encrypted/signed bundle spec + Webhook/Import/Rollback APIs reusable across GoAgent Skill Hub, Kardcraft, and other business domains) | Contract Defined |
+
+---
+
+## Incremental Backlog
+
+1. Activate `goagent_app` pool hooks in `internal/pkg/postgres` and `agentos/conversation` per [`rls-tenant-isolation.md`](rls-tenant-isolation.md).
 2. Add a thin runnable Python LangGraph or OpenAI Agents SDK example under `examples/http-backend/` alongside `python-soc-agent`.
 3. Consolidate `internal/usecase/agentosplan/plan_store_memory.go` validation helpers with Postgres repository tests if memory-store drift becomes painful.

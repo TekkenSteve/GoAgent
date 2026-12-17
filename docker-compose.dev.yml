@@ -79,6 +79,13 @@ x-backend-app-environment: &x-backend-app-environment
   AUTH_AUDIENCE: "goagent"
   # Probes must stay reachable; the API docs are public in development only.
   AUTH_PUBLIC_PATHS: "/healthz,/metrics,/swagger/*"
+  # Authorization engine (tenant by default; switch to openfga with `make compose-up-authz`)
+  AUTHZ_ENGINE: "${AUTHZ_ENGINE:-tenant}"
+  AUTHZ_OPENFGA_API_URL: "${AUTHZ_OPENFGA_API_URL:-http://openfga:8080}"
+  AUTHZ_OPENFGA_STORE_ID: "${AUTHZ_OPENFGA_STORE_ID:-}"
+  AUTHZ_OPENFGA_MODEL_ID: "${AUTHZ_OPENFGA_MODEL_ID:-}"
+  AUTHZ_OPENFGA_API_TOKEN: "${AUTHZ_OPENFGA_API_TOKEN:-}"
+  AUTHZ_OPENFGA_TIMEOUT_SECONDS: "${AUTHZ_OPENFGA_TIMEOUT_SECONDS:-3}"
   # Metrics
   METRICS_ENABLED: "true"
   # Swagger
@@ -346,6 +353,62 @@ services:
       app_network:
         aliases:
           - bifrost.lvh.me
+
+  # OpenFGA Authorization Center — ReBAC engine sharing Postgres in its own
+  # dedicated `openfga` schema. Start on demand with `make compose-up-authz`,
+  # then run `./scripts/openfga/bootstrap.sh` to upload deploy/openfga/model.json.
+  openfga-init-db:
+    container_name: openfga-init-db
+    image: postgres:18.3-alpine
+    profiles: ["authz"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["psql", "postgres://user@db:5432/db?sslmode=disable", "-c", "CREATE SCHEMA IF NOT EXISTS openfga;"]
+    networks:
+      app_network:
+        aliases:
+          - openfga-init-db.lvh.me
+
+  openfga-migrate:
+    container_name: openfga-migrate
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: "no"
+    depends_on:
+      openfga-init-db:
+        condition: service_completed_successfully
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "postgres://user@db:5432/db?sslmode=disable&search_path=openfga"
+    command: ["migrate"]
+    networks:
+      app_network:
+        aliases:
+          - openfga-migrate.lvh.me
+
+  openfga:
+    container_name: openfga
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: on-failure:5
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "postgres://user@db:5432/db?sslmode=disable&search_path=openfga"
+      OPENFGA_PLAYGROUND_ENABLED: "true"
+    command: ["run"]
+    ports:
+      - "127.0.0.1:8085:8080"
+      - "127.0.0.1:8086:8081"
+      - "127.0.0.1:3005:3000"
+    networks:
+      app_network:
+        aliases:
+          - openfga.lvh.me
 
 
 networks:

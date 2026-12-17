@@ -1,0 +1,49 @@
+model
+  schema 1.1
+
+type user
+
+type agent_backend
+
+type system
+  relations
+    define admin: [user]
+    define member: [user, user:*] or admin
+
+type account
+  relations
+    define admin: [user]
+    define approver: [user] or admin
+    define member: [user] or approver or admin
+
+type project
+  relations
+    define account: [account]
+    define admin: [user] or admin from account
+    define approver: [user] or admin or approver from account
+    define operator: [user] or admin
+    define viewer: [user] or operator or approver or member from account
+
+type skill_package
+  relations
+    define system: [system]
+    define account: [account]
+    define project: [project]
+    define owner: [user]
+    define editor: [user] or owner or admin from account or admin from system
+    define viewer: [user, user:*] or editor or member from system or member from account or viewer from project
+    define assignable: [agent_backend] or viewer
+
+type mcp_profile
+  relations
+    define account: [account]
+    define project: [project]
+    define admin: [user] or admin from account or admin from project
+    define usable_by: [user, agent_backend] or admin or operator from project
+
+type im_binding
+  relations
+    define project: [project]
+    define admin: [user] or admin from project
+    define approver: [user] or admin or approver from project
+    define invoker: [user, user:*] or admin or approver or operator from project

@@ -43,6 +43,10 @@ compose-up-gateway: ### Start standalone Bifrost AI Gateway hub on http://127.0.
 	$(BASE_STACK) --profile gateway up -d bifrost
 .PHONY: compose-up-gateway
 
+compose-up-authz: ### Start OpenFGA authorization center on http://127.0.0.1:8085 (playground :3005)
+	$(BASE_STACK) --profile authz up -d db openfga-init-db openfga-migrate openfga
+.PHONY: compose-up-authz
+
 quickstart-demo: ### Run 5-minute crash-recovery & approval demo (Postgres + Temporal only)
 	./scripts/quickstart-demo.sh
 .PHONY: quickstart-demo

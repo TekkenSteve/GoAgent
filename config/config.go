@@ -19,6 +19,7 @@ type (
 		PG               PG
 		Redis            Redis
 		Auth             Auth
+		Authz            Authz
 		AgentOS          AgentOS
 		AgentFW          AgentFW
 		StreamCentrifugo StreamCentrifugo
@@ -82,6 +83,18 @@ type (
 		// PublicPaths lists exact paths reachable without a credential
 		// (probes, documentation). Everything else requires authentication.
 		PublicPaths []string `env:"AUTH_PUBLIC_PATHS" envSeparator:","`
+	}
+
+	// Authz configures the authorization engine behind agentos/core.Authorizer.
+	// Engine defaults to "tenant" (zero-dependency account boundary); setting
+	// AUTHZ_ENGINE=openfga switches all authorization checks to OpenFGA.
+	Authz struct {
+		Engine                string `env:"AUTHZ_ENGINE" envDefault:"tenant"`
+		OpenFGAAPIURL         string `env:"AUTHZ_OPENFGA_API_URL"`
+		OpenFGAStoreID        string `env:"AUTHZ_OPENFGA_STORE_ID"`
+		OpenFGAModelID        string `env:"AUTHZ_OPENFGA_MODEL_ID"`
+		OpenFGAAPIToken       string `env:"AUTHZ_OPENFGA_API_TOKEN"`
+		OpenFGATimeoutSeconds int    `env:"AUTHZ_OPENFGA_TIMEOUT_SECONDS" envDefault:"3"`
 	}
 
 	// AgentOS -.
@@ -440,6 +453,10 @@ func NewConfig() (*Config, error) {
 	}
 
 	if err := cfg.Auth.Validate(); err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+
+	if err := cfg.Authz.Validate(); err != nil {
 		return nil, fmt.Errorf("config error: %w", err)
 	}
 

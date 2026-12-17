@@ -50,9 +50,16 @@ func initAuth(ctx context.Context, cfg *config.Config) (restapi.AuthDeps, error)
 		return restapi.AuthDeps{}, err
 	}
 
+	authzConfig := cfg.Authz.AuthorizerConfig()
+
+	authorizer, err := authz.NewAuthorizer(&authzConfig)
+	if err != nil {
+		return restapi.AuthDeps{}, err
+	}
+
 	return restapi.AuthDeps{
 		Verifier:    verifier,
-		Authorizer:  authz.TenantAuthorizer{},
+		Authorizer:  authorizer,
 		PublicPaths: cfg.Auth.ResolvedPublicPaths(),
 	}, nil
 }
