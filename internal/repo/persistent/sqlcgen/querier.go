@@ -115,6 +115,7 @@ type Querier interface {
 	DeleteAgent(ctx context.Context, agentID string) error
 	// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
 	DeleteAgentVersionsByAgentID(ctx context.Context, agentID string) error
+	DeleteMCPProfile(ctx context.Context, arg DeleteMCPProfileParams) (int64, error)
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
 	// when a snapshot carries no nodes.
 	DeletePlanNodesByPlanID(ctx context.Context, planID string) error
@@ -192,6 +193,7 @@ type Querier interface {
 	// GetLedgerEntryByIdempotencyKey resolves an entry through its tenant-scoped
 	// idempotency key, so a replayed append finds the original.
 	GetLedgerEntryByIdempotencyKey(ctx context.Context, arg GetLedgerEntryByIdempotencyKeyParams) ([]byte, error)
+	GetMCPProfile(ctx context.Context, arg GetMCPProfileParams) (McpProfile, error)
 	// GetPlanByIdempotencyKey resolves a plan through its tenant-scoped
 	// idempotency key, so a replayed create finds the original.
 	GetPlanByIdempotencyKey(ctx context.Context, arg GetPlanByIdempotencyKeyParams) (GetPlanByIdempotencyKeyRow, error)
@@ -371,6 +373,7 @@ type Querier interface {
 	// after the given sequence. Optional filters are empty-string-means-absent; a
 	// NULL row_limit is LIMIT ALL.
 	ListLedgerEntries(ctx context.Context, arg ListLedgerEntriesParams) ([][]byte, error)
+	ListMCPProfiles(ctx context.Context, arg ListMCPProfilesParams) ([]McpProfile, error)
 	// ListPlanEvents pages a plan's events by sequence ascending, starting after
 	// the given sequence. The optional node and run filters are
 	// empty-string-means-absent; a NULL row_limit is LIMIT ALL.
@@ -527,6 +530,7 @@ type Querier interface {
 	// updates nothing and returns no row — ErrNoRows to the caller, which turns
 	// it into an invalid-plan error naming the conflict.
 	UpsertCapability(ctx context.Context, arg UpsertCapabilityParams) ([]byte, error)
+	UpsertMCPProfile(ctx context.Context, arg UpsertMCPProfileParams) (McpProfile, error)
 	// UpsertPlan writes a full plan state snapshot. A NULL requested_at is the
 	// zero domain time; identity columns (plan_id, idempotency_key, created_at)
 	// are never rewritten by the conflict branch.

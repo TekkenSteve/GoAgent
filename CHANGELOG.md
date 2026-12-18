@@ -9,6 +9,12 @@ and is not a contract. Versioned releases start at **v0.1.0**.
 
 ## [Unreleased]
 
+### Platform Hubs (P3-1 Authorization Center & P3-2 MCP Hub)
+
+- Added the optional **`migrations/catalog/`** database module (`migrations.ModuleCatalog`) with `mcp_profiles` (zero FKs, zero `public.`, dynamic RLS via `migrations/rls/20261220000001_catalog_rls.*.sql`) and updated `agentos.ModuleMinVersions()` accordingly.
+- Added the **OpenFGA Authorization Center** (`AUTHZ_ENGINE=tenant|openfga`, `deploy/openfga/model.{fga,json}`, `scripts/openfga/bootstrap.sh`, `make compose-up-authz`, and `internal/authz/openfga_*`) plugging into `agentos/core.Authorizer` with fail-closed semantics.
+- Added the **MCP Hub control-plane surface** (`/v1/agentos/mcp/profiles`, `mcp_profile_id` run-dispatch injection into `RunSpec.Metadata`, automatic OpenFGA tuple sync, and high-risk tool policy evaluation → `GovernedAction` approval gate) backed by standalone Bifrost MCP Gateway or ContextForge (`docs/architecture/mcp-hub.md`).
+
 ### Schema, control-plane modularity, and BYO-runtime fixes
 
 - Rewrote `migrations/` into five independent, schema-agnostic (zero `public.`

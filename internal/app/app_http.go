@@ -16,6 +16,7 @@ import (
 	restapiv1 "github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1"
 	agentfwruntime "github.com/TekkenSteve/GoAgent/internal/temporal/runtime"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
+	mcppkg "github.com/TekkenSteve/GoAgent/internal/usecase/mcp"
 	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
 	"github.com/TekkenSteve/GoAgent/pkg/httpserver"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
@@ -34,6 +35,7 @@ type httpServerDeps struct {
 	temporalRuntime *agentfwruntime.TemporalRuntime
 	runEventReader  restapiv1.RunEventReader
 	usageFacts      restapiv1.UsageFactService
+	mcpProfileStore mcppkg.ProfileStore
 }
 
 // initAuth builds the HTTP surface's authentication and authorization
@@ -73,11 +75,31 @@ func runHTTPServer(deps *httpServerDeps) {
 		deps.logger.Fatal(fmt.Errorf("app - runHTTPServer - initAuth: %w", err))
 	}
 
+	routeOpts := []restapiv1.RouteOption{
+		restapiv1.WithUsageFacts(deps.usageFacts),
+	}
+
+	if deps.mcpProfileStore != nil {
+		mcpOpts := []mcppkg.Option{
+			mcppkg.WithAuthorizer(authDeps.Authorizer),
+		}
+
+		if fga, ok := authDeps.Authorizer.(*authz.OpenFGAAuthorizer); ok {
+			mcpOpts = append(mcpOpts, mcppkg.WithRelationStore(fga.Client()))
+		}
+
+		if deps.platformRuntime != nil {
+			mcpOpts = append(mcpOpts, mcppkg.WithGovernance(deps.platformRuntime))
+		}
+
+		routeOpts = append(routeOpts, restapiv1.WithMCPProfiles(mcppkg.NewService(deps.mcpProfileStore, mcpOpts...)))
+	}
+
 	httpServer := httpserver.New(deps.logger, httpserver.Port(deps.cfg.HTTP.Port), httpserver.Prefork(deps.cfg.HTTP.UsePreforkMode))
 	restapi.NewRouter(httpServer.App, deps.cfg, deps.logger,
 		deps.cancelWorkflow, deps.signalWorkflow, deps.templateUC, deps.eventIngest,
 		deps.agentOSRuntime, deps.planRuntime, deps.platformRuntime, deps.runEventReader, authDeps,
-		restapiv1.WithUsageFacts(deps.usageFacts))
+		routeOpts...)
 	httpServer.Start()
 
 	interrupt := make(chan os.Signal, 1)

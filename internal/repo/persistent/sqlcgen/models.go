@@ -241,6 +241,23 @@ type LedgerEntry struct {
 	CreatedAt      time.Time
 }
 
+type McpProfile struct {
+	ProfileID             string
+	AccountID             string
+	ProjectID             string
+	Name                  string
+	Description           string
+	GatewayKind           string
+	GatewayEndpoint       string
+	VirtualKeyRef         string
+	AllowedTools          []byte
+	ApprovalRequiredTools []byte
+	Metadata              []byte
+	Enabled               bool
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
 type Plan struct {
 	PlanID         string
 	ThreadID       string

@@ -72,8 +72,14 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 		runEventReader: temporalrepo.NewAgentOSRunEventRepo(infra.pg),
 	}
 
-	if enabledModules, err := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES")); err == nil && slices.Contains(enabledModules, migrations.ModuleMetering) {
-		deps.usageFacts = billingpkg.NewFactRecorder(temporalrepo.NewUsageFactRepo(infra.pg))
+	if enabledModules, err := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES")); err == nil {
+		if slices.Contains(enabledModules, migrations.ModuleMetering) {
+			deps.usageFacts = billingpkg.NewFactRecorder(temporalrepo.NewUsageFactRepo(infra.pg))
+		}
+
+		if slices.Contains(enabledModules, migrations.ModuleCatalog) {
+			deps.mcpProfileStore = temporalrepo.NewMCPProfileRepo(infra.pg)
+		}
 	}
 
 	if tc != nil {

@@ -45,8 +45,13 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 		return errorResponse(ctx, http.StatusBadRequest, "user_message or a native input payload is required for the native backend")
 	}
 
-	scope, authorized := r.tenantFromRequest(ctx, req.ProjectID, agentoscore.ActionRunStart, "run")
+	principal, scope, authorized := r.tenantObjectFromRequest(ctx, req.ProjectID, agentoscore.ActionRunStart, "run", req.ProjectID)
 	if !authorized {
+		return nil
+	}
+
+	metadata, ok := r.enrichRunMetadataWithMCP(ctx, principal, scope, &req)
+	if !ok {
 		return nil
 	}
 
@@ -61,7 +66,7 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 		UserMessage:    req.UserMessage,
 		IdempotencyKey: req.IdempotencyKey,
 		RequestedAt:    req.RequestedAt,
-		Metadata:       req.Metadata,
+		Metadata:       metadata,
 		Backend:        req.Backend,
 		Input:          req.Input,
 		Environment:    req.Environment,
@@ -73,6 +78,40 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 	}
 
 	return ctx.Status(http.StatusAccepted).JSON(status)
+}
+
+func (r *V1) enrichRunMetadataWithMCP(
+	ctx *fiber.Ctx,
+	principal agentoscore.Principal,
+	scope agentoscore.TenantScope,
+	req *request.AgentOSStart,
+) (map[string]string, bool) {
+	if req.MCPProfileID == "" {
+		return req.Metadata, true
+	}
+
+	if r.mcpProfiles == nil {
+		writeError(ctx, http.StatusNotFound, "agentos mcp hub catalog is not configured")
+
+		return nil, false
+	}
+
+	profile, err := r.mcpProfiles.ResolveForRun(ctx.UserContext(), principal, scope, req.MCPProfileID, req.Backend.Name)
+	if err != nil {
+		status, msg := mcpProfileErrorStatus(err)
+		writeError(ctx, status, msg)
+
+		return nil, false
+	}
+
+	enriched, err := profile.InjectRunMetadata(req.Metadata)
+	if err != nil {
+		writeError(ctx, http.StatusInternalServerError, "failed to inject mcp profile metadata")
+
+		return nil, false
+	}
+
+	return enriched, true
 }
 
 func isNativeAgentOSBackend(ref agentos.BackendRef) bool {

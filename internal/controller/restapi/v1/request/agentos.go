@@ -30,6 +30,7 @@ type AgentOSStart struct {
 	IdempotencyKey string                       `json:"idempotency_key,omitempty"`
 	RequestedAt    time.Time                    `json:"requested_at,omitzero"`
 	Metadata       map[string]string            `json:"metadata,omitempty"`
+	MCPProfileID   string                       `json:"mcp_profile_id,omitempty"`
 	Backend        agentos.BackendRef           `json:"backend" validate:"required"`
 	Input          map[string]any               `json:"input,omitempty"`
 	Environment    *agentos.EnvironmentManifest `json:"environment,omitempty"`

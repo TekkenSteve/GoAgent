@@ -23,6 +23,14 @@ func WithUsageFacts(svc UsageFactService) RouteOption {
 	}
 }
 
+// WithMCPProfiles enables /v1/agentos/mcp/profiles CRUD, policy evaluation, and
+// mcp_profile_id resolution on POST /v1/agentos/runs.
+func WithMCPProfiles(svc MCPProfileService) RouteOption {
+	return func(v *V1) {
+		v.mcpProfiles = svc
+	}
+}
+
 // NewRoutes registers all v1 API routes under the given router group.
 // Matches go-clean-template pattern: single entry point, all usecase interfaces
 // passed as parameters, all route groups registered inside.
@@ -102,6 +110,14 @@ func registerAgentOSRoutes(
 	if r.usageFacts != nil {
 		apiV1Group.Post("/agentos/usage-facts", r.recordAgentOSUsageFact)
 		apiV1Group.Get("/agentos/usage-facts/:fact_id", r.getAgentOSUsageFact)
+	}
+
+	if r.mcpProfiles != nil {
+		apiV1Group.Post("/agentos/mcp/profiles", r.upsertAgentOSMCPProfile)
+		apiV1Group.Get("/agentos/mcp/profiles", r.listAgentOSMCPProfiles)
+		apiV1Group.Get("/agentos/mcp/profiles/:profile_id", r.getAgentOSMCPProfile)
+		apiV1Group.Delete("/agentos/mcp/profiles/:profile_id", r.deleteAgentOSMCPProfile)
+		apiV1Group.Post("/agentos/mcp/profiles/:profile_id/evaluate", r.evaluateAgentOSMCPTool)
 	}
 }
 

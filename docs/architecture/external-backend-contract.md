@@ -116,7 +116,9 @@ async def control_run(run_id: str, ctrl: dict):
     return {"accepted": True}
 ```
 
-## 3. Pairing with Bifrost LLM Hub + Governed Actions
+## 3. Pairing with Bifrost LLM/MCP Hub + Governed Actions
+
+When a run is started with `mcp_profile_id` (see [`mcp-hub.md`](mcp-hub.md)), GoAgent automatically injects standardized `agentos.mcp.*` keys into `spec.metadata` (`agentos.mcp.profile_id`, `agentos.mcp.gateway_kind`, `agentos.mcp.gateway_endpoint`, `agentos.mcp.virtual_key_ref`, and `agentos.mcp.policy_json`). External backends connect to the shared Bifrost/ContextForge MCP Gateway using that endpoint and call `POST /v1/agentos/mcp/profiles/{profile_id}/evaluate` with `"request_approval": true` before invoking high-risk tools.
 
 1. Point your Python/TS/Go agent's `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` at **Bifrost** (`make compose-up-gateway`, `http://127.0.0.1:8088`) — see [`bifrost-llm-hub.md`](bifrost-llm-hub.md).
 2. Before any destructive side effect (`isolate_host`, `refund_payment`, `deploy_prod`), have your agent (or orchestrator) submit a **Governed Action** (`POST /v1/agentos/actions`) and park the run in `waiting_input` until a human approves.

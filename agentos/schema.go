@@ -20,7 +20,10 @@ import (
 // MinSchemaVersion is the baseline version shared by the initial per-module
 // schemas. Per-module minimum versions are declared in ModuleMinVersions and
 // verified against migrations/<module>/*.up.sql by unit tests.
-const MinSchemaVersion int64 = 20261209000001
+const (
+	MinSchemaVersion   int64 = 20261209000001
+	_catalogMinVersion int64 = 20261220000001
+)
 
 // ModuleMinVersions returns the minimum schema version each GoAgent database
 // module requires. Adding a migration to one module only raises that module's
@@ -31,7 +34,8 @@ func ModuleMinVersions() map[migrations.Module]int64 {
 		migrations.ModuleGovernance:   MinSchemaVersion,
 		migrations.ModuleConversation: MinSchemaVersion,
 		migrations.ModuleMetering:     MinSchemaVersion,
-		migrations.ModuleRLS:          MinSchemaVersion,
+		migrations.ModuleCatalog:      _catalogMinVersion,
+		migrations.ModuleRLS:          _catalogMinVersion,
 	}
 }
 

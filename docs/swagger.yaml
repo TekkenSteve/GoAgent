@@ -1558,6 +1558,30 @@ definitions:
     required:
     - operation
     type: object
+  request.AgentOSEvaluateMCPTool:
+    properties:
+      action_id:
+        type: string
+      approval_timeout_seconds:
+        type: integer
+      idempotency_key:
+        type: string
+      intent:
+        type: string
+      process_id:
+        type: string
+      project_id:
+        type: string
+      request_approval:
+        type: boolean
+      run_id:
+        type: string
+      tool_name:
+        type: string
+    required:
+    - project_id
+    - tool_name
+    type: object
   request.AgentOSEvent:
     properties:
       event_id:
@@ -1702,6 +1726,8 @@ definitions:
       input:
         additionalProperties: {}
         type: object
+      mcp_profile_id:
+        type: string
       metadata:
         additionalProperties:
           type: string
@@ -1724,6 +1750,90 @@ definitions:
     - backend
     - project_id
     - run_id
+    type: object
+  request.AgentOSUpsertMCPProfile:
+    properties:
+      allowed_tools:
+        items:
+          type: string
+        type: array
+      approval_required_tools:
+        items:
+          type: string
+        type: array
+      description:
+        type: string
+      enabled:
+        type: boolean
+      gateway_endpoint:
+        type: string
+      gateway_kind:
+        type: string
+      metadata:
+        type: object
+      name:
+        type: string
+      profile_id:
+        type: string
+      project_id:
+        type: string
+      virtual_key_ref:
+        type: string
+    required:
+    - gateway_endpoint
+    - name
+    - profile_id
+    - project_id
+    type: object
+  response.AgentOSMCPProfile:
+    properties:
+      account_id:
+        type: string
+      allowed_tools:
+        items:
+          type: string
+        type: array
+      approval_required_tools:
+        items:
+          type: string
+        type: array
+      created_at:
+        type: string
+      description:
+        type: string
+      enabled:
+        type: boolean
+      gateway_endpoint:
+        type: string
+      gateway_kind:
+        type: string
+      metadata:
+        type: object
+      name:
+        type: string
+      profile_id:
+        type: string
+      project_id:
+        type: string
+      updated_at:
+        type: string
+      virtual_key_ref:
+        type: string
+    type: object
+  response.AgentOSMCPToolEvaluation:
+    properties:
+      allowed:
+        type: boolean
+      governed_action:
+        $ref: '#/definitions/process.GovernedActionStatus'
+      profile_id:
+        type: string
+      reason:
+        type: string
+      requires_approval:
+        type: boolean
+      tool_name:
+        type: string
     type: object
   response.AgentOSStoredUsageFact:
     properties:
@@ -2203,6 +2313,250 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
       summary: Append AgentOS ledger entry
+      tags:
+      - agentos
+  /agentos/mcp/profiles:
+    get:
+      description: Lists MCP Gateway profiles belonging to the authenticated tenant
+        and project.
+      operationId: agentos-list-mcp-profiles
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Filter to enabled profiles only
+        in: query
+        name: only_enabled
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/response.AgentOSMCPProfile'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List MCP Hub profiles
+      tags:
+      - agentos
+    post:
+      consumes:
+      - application/json
+      description: Registers or updates an MCP Gateway profile (Bifrost, ContextForge,
+        or custom) with tool allowlists and approval-required high-risk tool patterns.
+      operationId: agentos-upsert-mcp-profile
+      parameters:
+      - description: MCP profile definition
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSUpsertMCPProfile'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSMCPProfile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Create or update an MCP Hub profile
+      tags:
+      - agentos
+  /agentos/mcp/profiles/{profile_id}:
+    delete:
+      description: Removes a tenant-scoped MCP Gateway profile and cleans up its authorization
+        bindings.
+      operationId: agentos-delete-mcp-profile
+      parameters:
+      - description: MCP Profile ID
+        in: path
+        name: profile_id
+        required: true
+        type: string
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Delete an MCP Hub profile
+      tags:
+      - agentos
+    get:
+      description: Fetches a single MCP Gateway profile scoped to the authenticated
+        tenant and project.
+      operationId: agentos-get-mcp-profile
+      parameters:
+      - description: MCP Profile ID
+        in: path
+        name: profile_id
+        required: true
+        type: string
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSMCPProfile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Get one MCP Hub profile
+      tags:
+      - agentos
+  /agentos/mcp/profiles/{profile_id}/evaluate:
+    post:
+      consumes:
+      - application/json
+      description: Evaluates whether a tool call is allowed and whether it requires
+        human approval; optionally creates a waiting_approval GovernedAction.
+      operationId: agentos-evaluate-mcp-tool
+      parameters:
+      - description: MCP Profile ID
+        in: path
+        name: profile_id
+        required: true
+        type: string
+      - description: Tool evaluation payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSEvaluateMCPTool'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSMCPToolEvaluation'
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/response.AgentOSMCPToolEvaluation'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Evaluate an MCP tool call against profile policy
       tags:
       - agentos
   /agentos/plans:

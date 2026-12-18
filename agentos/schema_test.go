@@ -88,7 +88,16 @@ func TestCheckModulesChecksOnlyRequestedModules(t *testing.T) {
 func TestCheckSchemaAcceptsCurrentAndNewer(t *testing.T) {
 	t.Parallel()
 
-	for _, version := range []int64{agentos.MinSchemaVersion, agentos.MinSchemaVersion + 1} {
+	versions := agentos.ModuleMinVersions()
+
+	var highest int64
+	for _, v := range versions {
+		if v > highest {
+			highest = v
+		}
+	}
+
+	for _, version := range []int64{highest, highest + 1} {
 		db := &stubSchemaQuerier{status: agentos.SchemaStatus{Version: version}}
 
 		status, err := agentos.CheckSchema(t.Context(), db)
