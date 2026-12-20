@@ -50,7 +50,7 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 		return nil
 	}
 
-	metadata, ok := r.enrichRunMetadataWithMCP(ctx, principal, scope, &req)
+	metadata, ok := r.enrichRunMetadata(ctx, principal, scope, &req)
 	if !ok {
 		return nil
 	}
@@ -80,6 +80,20 @@ func (r *V1) startAgentOSRun(ctx *fiber.Ctx) error {
 	return ctx.Status(http.StatusAccepted).JSON(status)
 }
 
+func (r *V1) enrichRunMetadata(
+	ctx *fiber.Ctx,
+	principal agentoscore.Principal,
+	scope agentoscore.TenantScope,
+	req *request.AgentOSStart,
+) (map[string]string, bool) {
+	metadata, ok := r.enrichRunMetadataWithMCP(ctx, principal, scope, req)
+	if !ok {
+		return nil, false
+	}
+
+	return r.enrichRunMetadataWithSkills(ctx, principal, scope, req.Backend.Name, metadata)
+}
+
 func (r *V1) enrichRunMetadataWithMCP(
 	ctx *fiber.Ctx,
 	principal agentoscore.Principal,
@@ -107,6 +121,34 @@ func (r *V1) enrichRunMetadataWithMCP(
 	enriched, err := profile.InjectRunMetadata(req.Metadata)
 	if err != nil {
 		writeError(ctx, http.StatusInternalServerError, "failed to inject mcp profile metadata")
+
+		return nil, false
+	}
+
+	return enriched, true
+}
+
+func (r *V1) enrichRunMetadataWithSkills(
+	ctx *fiber.Ctx,
+	principal agentoscore.Principal,
+	scope agentoscore.TenantScope,
+	backendName string,
+	metadata map[string]string,
+) (map[string]string, bool) {
+	if r.skillHub == nil {
+		return metadata, true
+	}
+
+	manifest, err := r.skillHub.ResolveManifest(ctx.UserContext(), principal, scope, backendName)
+	if err != nil {
+		writeError(ctx, http.StatusInternalServerError, "failed to resolve skill hub manifest")
+
+		return nil, false
+	}
+
+	enriched, err := manifest.InjectRunMetadata(metadata)
+	if err != nil {
+		writeError(ctx, http.StatusInternalServerError, "failed to inject skill manifest metadata")
 
 		return nil, false
 	}

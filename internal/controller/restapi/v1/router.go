@@ -31,6 +31,15 @@ func WithMCPProfiles(svc MCPProfileService) RouteOption {
 	}
 }
 
+// WithSkillHub enables /v1/agentos/catalog/skills/* publishing, .agpkg imports,
+// bindings, rollback, next-turn manifest resolution, blob downloads, and
+// automatic run metadata injection.
+func WithSkillHub(svc SkillHubService) RouteOption {
+	return func(v *V1) {
+		v.skillHub = svc
+	}
+}
+
 // NewRoutes registers all v1 API routes under the given router group.
 // Matches go-clean-template pattern: single entry point, all usecase interfaces
 // passed as parameters, all route groups registered inside.
@@ -118,6 +127,16 @@ func registerAgentOSRoutes(
 		apiV1Group.Get("/agentos/mcp/profiles/:profile_id", r.getAgentOSMCPProfile)
 		apiV1Group.Delete("/agentos/mcp/profiles/:profile_id", r.deleteAgentOSMCPProfile)
 		apiV1Group.Post("/agentos/mcp/profiles/:profile_id/evaluate", r.evaluateAgentOSMCPTool)
+	}
+
+	if r.skillHub != nil {
+		apiV1Group.Post("/agentos/catalog/skills/releases", r.publishAgentOSSkillRelease)
+		apiV1Group.Post("/agentos/catalog/skills/import", r.importAgentOSSkillAgpkg)
+		apiV1Group.Get("/agentos/catalog/skills", r.listAgentOSSkillPackages)
+		apiV1Group.Put("/agentos/catalog/skills/bindings", r.upsertAgentOSSkillBinding)
+		apiV1Group.Post("/agentos/catalog/skills/bindings/:binding_id/rollback", r.rollbackAgentOSSkillBinding)
+		apiV1Group.Get("/agentos/catalog/skills/manifest", r.resolveAgentOSSkillManifest)
+		apiV1Group.Get("/agentos/catalog/skills/blobs/:sha256", r.downloadAgentOSSkillBlob)
 	}
 }
 

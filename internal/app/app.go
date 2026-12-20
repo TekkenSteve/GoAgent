@@ -79,6 +79,7 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 
 		if slices.Contains(enabledModules, migrations.ModuleCatalog) {
 			deps.mcpProfileStore = temporalrepo.NewMCPProfileRepo(infra.pg)
+			deps.skillHubStore = temporalrepo.NewSkillHubRepo(infra.pg)
 		}
 	}
 

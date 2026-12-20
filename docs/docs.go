@@ -482,6 +482,492 @@ const docTemplate = `{
                 }
             }
         },
+        "/agentos/catalog/skills": {
+            "get": {
+                "description": "Lists skill packages visible to the caller across global, account, project, and user scopes.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List visible skill packages",
+                "operationId": "agentos-list-skill-packages",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional scope filter (global|account|project|user)",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter to enabled packages only",
+                        "name": "only_enabled",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/response.AgentOSSkillPackage"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/bindings": {
+            "put": {
+                "description": "Binds a skill package (latest or pinned version) to a scope and target backend. Updates advance skill_manifest_rev for the next turn.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Create or update a skill binding",
+                "operationId": "agentos-upsert-skill-binding",
+                "parameters": [
+                    {
+                        "description": "Skill binding payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSUpsertSkillBinding"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillBinding"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/bindings/{binding_id}/rollback": {
+            "post": {
+                "description": "Atomically flips pinned_version back to previous_version so the next conversation turn rolls back cleanly.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Roll back a skill binding to its previous version",
+                "operationId": "agentos-rollback-skill-binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Skill Binding ID",
+                        "name": "binding_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Project context",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSRollbackSkillBinding"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillBinding"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/blobs/{sha256}": {
+            "get": {
+                "description": "Fetches raw tar.gz bytes by SHA-256 digest for backend CAS delta synchronization.",
+                "produces": [
+                    "application/gzip"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Download an immutable content-addressed skill blob",
+                "operationId": "agentos-download-skill-blob",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Content SHA-256 hex digest",
+                        "name": "sha256",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/import": {
+            "post": {
+                "description": "Verifies Ed25519 signature, decrypts AES-256-GCM envelope when encrypted, validates SKILL.md, and imports into the Skill Hub CAS.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Import a signed/encrypted .agpkg skill archive",
+                "operationId": "agentos-import-skill-agpkg",
+                "parameters": [
+                    {
+                        "description": "Base64-encoded .agpkg archive",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSImportAgpkg"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/manifest": {
+            "get": {
+                "description": "Merges global -\u003e account -\u003e project -\u003e user bindings and returns a deterministic skill_manifest_rev. Supports If-None-Match for zero-overhead 304 checks.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Resolve effective 4-tier skill manifest for a backend turn",
+                "operationId": "agentos-resolve-skill-manifest",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Target backend name (defaults to *)",
+                        "name": "backend_name",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSResolvedSkillManifest"
+                        }
+                    },
+                    "304": {
+                        "description": "Not Modified"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/releases": {
+            "post": {
+                "description": "Publishes an immutable agentskills/v1 release (tar.gz or inline SKILL.md) into the Skill Hub content-addressed store.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Publish a skill release",
+                "operationId": "agentos-publish-skill-release",
+                "parameters": [
+                    {
+                        "description": "Skill release payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSPublishSkillRelease"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/agentos/ledger": {
             "get": {
                 "description": "Query durable ledger entries for a tenant, process, resource, or kind.",
@@ -5219,6 +5705,24 @@ const docTemplate = `{
                 }
             }
         },
+        "request.AgentOSImportAgpkg": {
+            "type": "object",
+            "required": [
+                "archive_b64",
+                "project_id"
+            ],
+            "properties": {
+                "archive_b64": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                }
+            }
+        },
         "request.AgentOSPlanControl": {
             "type": "object",
             "required": [
@@ -5274,6 +5778,53 @@ const docTemplate = `{
                 },
                 "type": {
                     "$ref": "#/definitions/core.SignalType"
+                }
+            }
+        },
+        "request.AgentOSPublishSkillRelease": {
+            "type": "object",
+            "required": [
+                "project_id",
+                "scope",
+                "slug",
+                "version"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "manifest_json": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "skill_md": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "tar_gz_b64": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         },
@@ -5341,6 +5892,17 @@ const docTemplate = `{
                     }
                 },
                 "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSRollbackSkillBinding": {
+            "type": "object",
+            "required": [
+                "project_id"
+            ],
+            "properties": {
+                "project_id": {
                     "type": "string"
                 }
             }
@@ -5472,6 +6034,38 @@ const docTemplate = `{
                 }
             }
         },
+        "request.AgentOSUpsertSkillBinding": {
+            "type": "object",
+            "required": [
+                "binding_id",
+                "project_id",
+                "scope",
+                "skill_id"
+            ],
+            "properties": {
+                "binding_id": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "pinned_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "target_backend": {
+                    "type": "string"
+                }
+            }
+        },
         "response.AgentOSMCPProfile": {
             "type": "object",
             "properties": {
@@ -5544,6 +6138,192 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "tool_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSResolvedSkill": {
+            "type": "object",
+            "properties": {
+                "blob_path": {
+                    "type": "string"
+                },
+                "content_sha256": {
+                    "type": "string"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSResolvedSkillManifest": {
+            "type": "object",
+            "properties": {
+                "manifest_rev": {
+                    "type": "string"
+                },
+                "skills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.AgentOSResolvedSkill"
+                    }
+                },
+                "target_backend": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillBinding": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "owner_user_id": {
+                    "type": "string"
+                },
+                "pinned_version": {
+                    "type": "string"
+                },
+                "previous_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "target_backend": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillPackage": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "latest_version": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner_user_id": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillReleaseReceipt": {
+            "type": "object",
+            "properties": {
+                "package": {
+                    "$ref": "#/definitions/response.AgentOSSkillPackage"
+                },
+                "replay": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "$ref": "#/definitions/response.AgentOSSkillVersion"
+                }
+            }
+        },
+        "response.AgentOSSkillVersion": {
+            "type": "object",
+            "properties": {
+                "content_sha256": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "encrypted": {
+                    "type": "boolean"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "manifest_json": {
+                    "type": "object"
+                },
+                "published_by": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "version_id": {
                     "type": "string"
                 }
             }

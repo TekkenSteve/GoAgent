@@ -22,7 +22,7 @@ import (
 // verified against migrations/<module>/*.up.sql by unit tests.
 const (
 	MinSchemaVersion   int64 = 20261209000001
-	_catalogMinVersion int64 = 20261220000001
+	_catalogMinVersion int64 = 20261225000001
 )
 
 // ModuleMinVersions returns the minimum schema version each GoAgent database

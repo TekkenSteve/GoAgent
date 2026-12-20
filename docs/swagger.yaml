@@ -1612,6 +1612,18 @@ definitions:
     - event_type
     - source
     type: object
+  request.AgentOSImportAgpkg:
+    properties:
+      archive_b64:
+        type: string
+      project_id:
+        type: string
+      scope:
+        type: string
+    required:
+    - archive_b64
+    - project_id
+    type: object
   request.AgentOSPlanControl:
     properties:
       actor_id:
@@ -1650,6 +1662,38 @@ definitions:
     required:
     - project_id
     - type
+    type: object
+  request.AgentOSPublishSkillRelease:
+    properties:
+      description:
+        type: string
+      instructions_summary:
+        type: string
+      manifest_json:
+        type: object
+      name:
+        type: string
+      project_id:
+        type: string
+      scope:
+        type: string
+      skill_id:
+        type: string
+      skill_md:
+        type: string
+      slug:
+        type: string
+      source:
+        type: string
+      tar_gz_b64:
+        type: string
+      version:
+        type: string
+    required:
+    - project_id
+    - scope
+    - slug
+    - version
     type: object
   request.AgentOSRecordUsageFact:
     properties:
@@ -1698,6 +1742,13 @@ definitions:
     - provider
     - raw_usage
     - run_id
+    type: object
+  request.AgentOSRollbackSkillBinding:
+    properties:
+      project_id:
+        type: string
+    required:
+    - project_id
     type: object
   request.AgentOSSignal:
     properties:
@@ -1785,6 +1836,28 @@ definitions:
     - profile_id
     - project_id
     type: object
+  request.AgentOSUpsertSkillBinding:
+    properties:
+      binding_id:
+        type: string
+      enabled:
+        type: boolean
+      pinned_version:
+        type: string
+      project_id:
+        type: string
+      scope:
+        type: string
+      skill_id:
+        type: string
+      target_backend:
+        type: string
+    required:
+    - binding_id
+    - project_id
+    - scope
+    - skill_id
+    type: object
   response.AgentOSMCPProfile:
     properties:
       account_id:
@@ -1833,6 +1906,128 @@ definitions:
       requires_approval:
         type: boolean
       tool_name:
+        type: string
+    type: object
+  response.AgentOSResolvedSkill:
+    properties:
+      blob_path:
+        type: string
+      content_sha256:
+        type: string
+      instructions_summary:
+        type: string
+      name:
+        type: string
+      scope:
+        type: string
+      size_bytes:
+        type: integer
+      skill_id:
+        type: string
+      slug:
+        type: string
+      version:
+        type: string
+    type: object
+  response.AgentOSResolvedSkillManifest:
+    properties:
+      manifest_rev:
+        type: string
+      skills:
+        items:
+          $ref: '#/definitions/response.AgentOSResolvedSkill'
+        type: array
+      target_backend:
+        type: string
+    type: object
+  response.AgentOSSkillBinding:
+    properties:
+      account_id:
+        type: string
+      binding_id:
+        type: string
+      enabled:
+        type: boolean
+      owner_user_id:
+        type: string
+      pinned_version:
+        type: string
+      previous_version:
+        type: string
+      project_id:
+        type: string
+      scope:
+        type: string
+      skill_id:
+        type: string
+      target_backend:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  response.AgentOSSkillPackage:
+    properties:
+      account_id:
+        type: string
+      created_at:
+        type: string
+      description:
+        type: string
+      enabled:
+        type: boolean
+      latest_version:
+        type: string
+      metadata:
+        type: object
+      name:
+        type: string
+      owner_user_id:
+        type: string
+      project_id:
+        type: string
+      scope:
+        type: string
+      skill_id:
+        type: string
+      slug:
+        type: string
+      source:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  response.AgentOSSkillReleaseReceipt:
+    properties:
+      package:
+        $ref: '#/definitions/response.AgentOSSkillPackage'
+      replay:
+        type: boolean
+      version:
+        $ref: '#/definitions/response.AgentOSSkillVersion'
+    type: object
+  response.AgentOSSkillVersion:
+    properties:
+      content_sha256:
+        type: string
+      created_at:
+        type: string
+      encrypted:
+        type: boolean
+      instructions_summary:
+        type: string
+      manifest_json:
+        type: object
+      published_by:
+        type: string
+      scope:
+        type: string
+      size_bytes:
+        type: integer
+      skill_id:
+        type: string
+      version:
+        type: string
+      version_id:
         type: string
     type: object
   response.AgentOSStoredUsageFact:
@@ -2218,6 +2413,337 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
       summary: Complete AgentOS action execution
+      tags:
+      - agentos
+  /agentos/catalog/skills:
+    get:
+      description: Lists skill packages visible to the caller across global, account,
+        project, and user scopes.
+      operationId: agentos-list-skill-packages
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Optional scope filter (global|account|project|user)
+        in: query
+        name: scope
+        type: string
+      - description: Filter to enabled packages only
+        in: query
+        name: only_enabled
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/response.AgentOSSkillPackage'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List visible skill packages
+      tags:
+      - agentos
+  /agentos/catalog/skills/bindings:
+    put:
+      consumes:
+      - application/json
+      description: Binds a skill package (latest or pinned version) to a scope and
+        target backend. Updates advance skill_manifest_rev for the next turn.
+      operationId: agentos-upsert-skill-binding
+      parameters:
+      - description: Skill binding payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSUpsertSkillBinding'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillBinding'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Create or update a skill binding
+      tags:
+      - agentos
+  /agentos/catalog/skills/bindings/{binding_id}/rollback:
+    post:
+      consumes:
+      - application/json
+      description: Atomically flips pinned_version back to previous_version so the
+        next conversation turn rolls back cleanly.
+      operationId: agentos-rollback-skill-binding
+      parameters:
+      - description: Skill Binding ID
+        in: path
+        name: binding_id
+        required: true
+        type: string
+      - description: Project context
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSRollbackSkillBinding'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillBinding'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Roll back a skill binding to its previous version
+      tags:
+      - agentos
+  /agentos/catalog/skills/blobs/{sha256}:
+    get:
+      description: Fetches raw tar.gz bytes by SHA-256 digest for backend CAS delta
+        synchronization.
+      operationId: agentos-download-skill-blob
+      parameters:
+      - description: Content SHA-256 hex digest
+        in: path
+        name: sha256
+        required: true
+        type: string
+      produces:
+      - application/gzip
+      responses:
+        "200":
+          description: OK
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Download an immutable content-addressed skill blob
+      tags:
+      - agentos
+  /agentos/catalog/skills/import:
+    post:
+      consumes:
+      - application/json
+      description: Verifies Ed25519 signature, decrypts AES-256-GCM envelope when
+        encrypted, validates SKILL.md, and imports into the Skill Hub CAS.
+      operationId: agentos-import-skill-agpkg
+      parameters:
+      - description: Base64-encoded .agpkg archive
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSImportAgpkg'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillReleaseReceipt'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillReleaseReceipt'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Import a signed/encrypted .agpkg skill archive
+      tags:
+      - agentos
+  /agentos/catalog/skills/manifest:
+    get:
+      description: Merges global -> account -> project -> user bindings and returns
+        a deterministic skill_manifest_rev. Supports If-None-Match for zero-overhead
+        304 checks.
+      operationId: agentos-resolve-skill-manifest
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Target backend name (defaults to *)
+        in: query
+        name: backend_name
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSResolvedSkillManifest'
+        "304":
+          description: Not Modified
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Resolve effective 4-tier skill manifest for a backend turn
+      tags:
+      - agentos
+  /agentos/catalog/skills/releases:
+    post:
+      consumes:
+      - application/json
+      description: Publishes an immutable agentskills/v1 release (tar.gz or inline
+        SKILL.md) into the Skill Hub content-addressed store.
+      operationId: agentos-publish-skill-release
+      parameters:
+      - description: Skill release payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSPublishSkillRelease'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillReleaseReceipt'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/response.AgentOSSkillReleaseReceipt'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Publish a skill release
       tags:
       - agentos
   /agentos/ledger:

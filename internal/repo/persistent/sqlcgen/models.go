@@ -449,6 +449,53 @@ type RunDispatchOutbox struct {
 	UpdatedAt   time.Time
 }
 
+type SkillBinding struct {
+	BindingID       string
+	Scope           string
+	AccountID       string
+	ProjectID       string
+	OwnerUserID     string
+	TargetBackend   string
+	SkillID         string
+	PinnedVersion   string
+	PreviousVersion string
+	Enabled         bool
+	UpdatedAt       time.Time
+}
+
+type SkillPackage struct {
+	SkillID       string
+	Slug          string
+	Name          string
+	Description   string
+	Scope         string
+	AccountID     string
+	ProjectID     string
+	OwnerUserID   string
+	Source        string
+	LatestVersion string
+	Enabled       bool
+	Metadata      []byte
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type SkillVersion struct {
+	VersionID           string
+	SkillID             string
+	Scope               string
+	AccountID           string
+	Version             string
+	ContentSha256       string
+	BlobUri             string
+	SizeBytes           int64
+	Encrypted           bool
+	InstructionsSummary string
+	ManifestJson        []byte
+	PublishedBy         string
+	CreatedAt           time.Time
+}
+
 type UsageFact struct {
 	AccountID         string
 	FactID            string

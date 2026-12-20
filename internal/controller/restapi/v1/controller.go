@@ -33,6 +33,7 @@ type V1 struct {
 	runEventReader  RunEventReader
 	usageFacts      UsageFactService
 	mcpProfiles     MCPProfileService
+	skillHub        SkillHubService
 	// authorizer decides whether the authenticated principal may act on the
 	// object a request addresses. Never nil in an assembled router.
 	authorizer agentoscore.Authorizer

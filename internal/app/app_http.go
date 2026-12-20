@@ -8,8 +8,10 @@ import (
 	"syscall"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
+	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosplatform "github.com/TekkenSteve/GoAgent/agentos/platform"
 	"github.com/TekkenSteve/GoAgent/config"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/authn"
 	"github.com/TekkenSteve/GoAgent/internal/authz"
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi"
@@ -17,6 +19,7 @@ import (
 	agentfwruntime "github.com/TekkenSteve/GoAgent/internal/temporal/runtime"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	mcppkg "github.com/TekkenSteve/GoAgent/internal/usecase/mcp"
+	skillpkg "github.com/TekkenSteve/GoAgent/internal/usecase/skill"
 	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
 	"github.com/TekkenSteve/GoAgent/pkg/httpserver"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
@@ -36,6 +39,7 @@ type httpServerDeps struct {
 	runEventReader  restapiv1.RunEventReader
 	usageFacts      restapiv1.UsageFactService
 	mcpProfileStore mcppkg.ProfileStore
+	skillHubStore   skillpkg.Store
 }
 
 // initAuth builds the HTTP surface's authentication and authorization
@@ -75,25 +79,7 @@ func runHTTPServer(deps *httpServerDeps) {
 		deps.logger.Fatal(fmt.Errorf("app - runHTTPServer - initAuth: %w", err))
 	}
 
-	routeOpts := []restapiv1.RouteOption{
-		restapiv1.WithUsageFacts(deps.usageFacts),
-	}
-
-	if deps.mcpProfileStore != nil {
-		mcpOpts := []mcppkg.Option{
-			mcppkg.WithAuthorizer(authDeps.Authorizer),
-		}
-
-		if fga, ok := authDeps.Authorizer.(*authz.OpenFGAAuthorizer); ok {
-			mcpOpts = append(mcpOpts, mcppkg.WithRelationStore(fga.Client()))
-		}
-
-		if deps.platformRuntime != nil {
-			mcpOpts = append(mcpOpts, mcppkg.WithGovernance(deps.platformRuntime))
-		}
-
-		routeOpts = append(routeOpts, restapiv1.WithMCPProfiles(mcppkg.NewService(deps.mcpProfileStore, mcpOpts...)))
-	}
+	routeOpts := buildV1RouteOptions(deps, authDeps)
 
 	httpServer := httpserver.New(deps.logger, httpserver.Port(deps.cfg.HTTP.Port), httpserver.Prefork(deps.cfg.HTTP.UsePreforkMode))
 	restapi.NewRouter(httpServer.App, deps.cfg, deps.logger,
@@ -119,4 +105,71 @@ func runHTTPServer(deps *httpServerDeps) {
 	if deps.temporalRuntime != nil {
 		agentfwruntime.StopWorker(deps.temporalRuntime)
 	}
+}
+
+type skillBlobAdapter struct {
+	blobs artifact.BlobStore
+}
+
+func (a skillBlobAdapter) Put(ctx context.Context, key string, payload []byte) (skillpkg.BlobObject, error) {
+	obj, err := a.blobs.Put(ctx, key, payload)
+	if err != nil {
+		return skillpkg.BlobObject{}, err
+	}
+
+	return skillpkg.BlobObject{URI: obj.URI, SizeBytes: obj.SizeBytes, Digest: obj.Digest}, nil
+}
+
+func (a skillBlobAdapter) Get(ctx context.Context, uri string) ([]byte, error) {
+	return a.blobs.Get(ctx, uri)
+}
+
+func buildV1RouteOptions(deps *httpServerDeps, authDeps restapi.AuthDeps) []restapiv1.RouteOption {
+	routeOpts := []restapiv1.RouteOption{
+		restapiv1.WithUsageFacts(deps.usageFacts),
+	}
+
+	var relationStore authz.RelationStore
+	if fga, ok := authDeps.Authorizer.(*authz.OpenFGAAuthorizer); ok {
+		relationStore = fga.Client()
+	}
+
+	if deps.mcpProfileStore != nil {
+		mcpOpts := []mcppkg.Option{mcppkg.WithAuthorizer(authDeps.Authorizer)}
+		if relationStore != nil {
+			mcpOpts = append(mcpOpts, mcppkg.WithRelationStore(relationStore))
+		}
+
+		if deps.platformRuntime != nil {
+			mcpOpts = append(mcpOpts, mcppkg.WithGovernance(deps.platformRuntime))
+		}
+
+		routeOpts = append(routeOpts, restapiv1.WithMCPProfiles(mcppkg.NewService(deps.mcpProfileStore, mcpOpts...)))
+	}
+
+	if opt := buildSkillHubRouteOption(deps, authDeps.Authorizer, relationStore); opt != nil {
+		routeOpts = append(routeOpts, opt)
+	}
+
+	return routeOpts
+}
+
+func buildSkillHubRouteOption(deps *httpServerDeps, authorizer agentoscore.Authorizer, relationStore authz.RelationStore) restapiv1.RouteOption {
+	if deps.skillHubStore == nil {
+		return nil
+	}
+
+	blobs, err := newBackboneBlobStore(deps.cfg)
+	if err != nil {
+		deps.logger.Warn("app - skill hub disabled: artifact blob store unavailable: %v", err)
+
+		return nil
+	}
+
+	skillOpts := []skillpkg.Option{skillpkg.WithAuthorizer(authorizer)}
+	if relationStore != nil {
+		skillOpts = append(skillOpts, skillpkg.WithRelationStore(relationStore))
+	}
+
+	return restapiv1.WithSkillHub(skillpkg.NewService(deps.skillHubStore, skillBlobAdapter{blobs: blobs}, skillOpts...))
 }

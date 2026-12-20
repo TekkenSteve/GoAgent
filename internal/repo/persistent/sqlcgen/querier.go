@@ -259,6 +259,11 @@ type Querier interface {
 	GetRunBackendIndexByIdempotencyKey(ctx context.Context, arg GetRunBackendIndexByIdempotencyKeyParams) (GetRunBackendIndexByIdempotencyKeyRow, error)
 	// GetRunCommand loads one command row.
 	GetRunCommand(ctx context.Context, commandID string) (GetRunCommandRow, error)
+	GetSkillBindingByID(ctx context.Context, bindingID string) (SkillBinding, error)
+	GetSkillPackageByID(ctx context.Context, skillID string) (SkillPackage, error)
+	GetSkillPackageByScopeSlug(ctx context.Context, arg GetSkillPackageByScopeSlugParams) (SkillPackage, error)
+	GetSkillVersion(ctx context.Context, arg GetSkillVersionParams) (SkillVersion, error)
+	GetSkillVersionByDigest(ctx context.Context, arg GetSkillVersionByDigestParams) (SkillVersion, error)
 	GetUsageFact(ctx context.Context, arg GetUsageFactParams) (UsageFact, error)
 	// GetWorkflowTemplate loads one template by ID.
 	// GetWorkflowTemplate reads a template by id, scoped to its owning account. The
@@ -325,6 +330,7 @@ type Querier interface {
 	// same event, so a replay conflict is success rather than an error. :execrows
 	// distinguishes a stored row from a replayed one.
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (int64, error)
+	InsertSkillVersion(ctx context.Context, arg InsertSkillVersionParams) (SkillVersion, error)
 	InsertUsageFact(ctx context.Context, arg InsertUsageFactParams) (UsageFact, error)
 	// Workflow templates: named team specs an account can instantiate.
 	// InsertWorkflowTemplate creates a template and returns the stored row.
@@ -344,6 +350,7 @@ type Querier interface {
 	// LatestAuditRowHash returns the tenant's most recent chain hash, which is the
 	// predecessor of the next row. Empty when the tenant has no chained row yet.
 	LatestAuditRowHash(ctx context.Context, arg LatestAuditRowHashParams) (string, error)
+	ListActiveBindingsForTurn(ctx context.Context, arg ListActiveBindingsForTurnParams) ([]ListActiveBindingsForTurnRow, error)
 	// ListAgentVersions returns an agent's snapshots newest first.
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// ListAgentsByAccount returns an account's agents newest first.
@@ -415,6 +422,8 @@ type Querier interface {
 	// durable timeline the projector wrote, minus the transient byte deltas that
 	// only ever live in the bus history window.
 	ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([]ListRunEventsRow, error)
+	ListSkillVersions(ctx context.Context, skillID string) ([]SkillVersion, error)
+	ListVisibleSkillPackages(ctx context.Context, arg ListVisibleSkillPackagesParams) ([]SkillPackage, error)
 	// ListWorkflowTemplatesByAccount returns an account's templates newest first.
 	ListWorkflowTemplatesByAccount(ctx context.Context, accountID string) ([]WorkflowTemplate, error)
 	// ListWorksets pages workset statuses newest-first inside a tenant. Optional
@@ -490,6 +499,7 @@ type Querier interface {
 	// unresolved: the dispatch may have reached the backend and nothing
 	// established otherwise. A duplicate unknown is the same fact twice.
 	RecordRunAttemptUnknown(ctx context.Context, attemptID string) (int64, error)
+	RollbackSkillBinding(ctx context.Context, arg RollbackSkillBindingParams) (SkillBinding, error)
 	// SavePlanMetricCheckpoint writes a checkpoint, updating only when the stored
 	// sequence has not moved past the incoming one. Zero affected rows is the
 	// caller's backward-sequence case.
@@ -537,6 +547,8 @@ type Querier interface {
 	UpsertPlan(ctx context.Context, arg UpsertPlanParams) error
 	// UpsertPlanNode writes one node status projection under its plan.
 	UpsertPlanNode(ctx context.Context, arg UpsertPlanNodeParams) error
+	UpsertSkillBinding(ctx context.Context, arg UpsertSkillBindingParams) (SkillBinding, error)
+	UpsertSkillPackage(ctx context.Context, arg UpsertSkillPackageParams) (SkillPackage, error)
 }
 
 var _ Querier = (*Queries)(nil)
