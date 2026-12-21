@@ -120,6 +120,9 @@ type (
 		PlanMetricsExporterPlanLimit            int    `env:"AGENTOS_PLAN_METRICS_EXPORTER_PLAN_LIMIT" envDefault:"100"`
 		PlanMetricsExporterBatchSize            int    `env:"AGENTOS_PLAN_METRICS_EXPORTER_BATCH_SIZE" envDefault:"1000"`
 		PlanMetricsExporterImmediateOnWorkerRun bool   `env:"AGENTOS_PLAN_METRICS_EXPORTER_IMMEDIATE_ON_WORKER_RUN" envDefault:"true"`
+		SkillImportDecryptKeyB64                string `env:"AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64"`
+		SkillImportVerifyPubKeyB64              string `env:"AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64"`
+		SkillImportRequireSignature             bool   `env:"AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE" envDefault:"false"`
 	}
 
 	// AgentFW -.
@@ -457,6 +460,10 @@ func NewConfig() (*Config, error) {
 	}
 
 	if err := cfg.Authz.Validate(); err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+
+	if _, err := cfg.AgentOS.SkillImportKeys(); err != nil {
 		return nil, fmt.Errorf("config error: %w", err)
 	}
 

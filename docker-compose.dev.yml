@@ -410,6 +410,26 @@ services:
         aliases:
           - openfga.lvh.me
 
+  # Koishi + Satori Pure IM Channel Gateway — zero-AI multi-platform IM bridge
+  # with a visual Web Console (:5140) so operators can point-and-click configure
+  # Feishu/DingTalk/WeCom/QQ/Slack/Discord/Telegram bots while GoAgent owns all
+  # group/DM routing, OpenFGA authorization, monitoring, and audit logs.
+  # Start on demand with `make compose-up-im`.
+  koishi:
+    container_name: koishi
+    image: "koishijs/koishi:${KOISHI_VERSION:-v1.16.0}"
+    profiles: ["im"]
+    restart: on-failure:5
+    ports:
+      - "127.0.0.1:5140:5140"
+    volumes:
+      - koishi_data:/koishi/data
+      - ./deploy/koishi/koishi.yml:/koishi/koishi.yml:ro
+    networks:
+      app_network:
+        aliases:
+          - koishi.lvh.me
+
 
 networks:
   app_network:
@@ -421,3 +441,4 @@ volumes:
   agentos_artifacts:
   nats_data:
   bifrost_data:
+  koishi_data:

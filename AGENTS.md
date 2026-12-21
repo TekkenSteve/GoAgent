@@ -19,6 +19,7 @@ settings than CI. Use the target, not the tool.
 | --- | --- | --- |
 | Create development credentials (once) | `make dev-secrets` | hand-editing `.env` |
 | Start dependencies (db, redis, centrifugo, temporal) | `make compose-up` | `docker compose up` |
+| Start optional platform hubs (Bifrost / OpenFGA / Koishi IM) | `make compose-up-gateway` / `make compose-up-authz` / `make compose-up-im` | — |
 | Start the whole stack incl. app | `make compose-up-all` | — |
 | Integration tests (in the compose network) | `make compose-up-integration-test` | `make integration-test` — see traps |
 | Mixed-backend integration suite | `make compose-up-mixed-backend-integration-test` | — |
@@ -79,8 +80,8 @@ internal/                 application shell — not public, not stable
   temporal/               Temporal client/worker bootstrap and task-queue config
   usecase/                application use cases (incl. eventing, metering)
 pkg/                      transport-agnostic infrastructure (httpserver, logger, sse, …)
-cmd/                      entry points: app, agentos-migrate, agentos-plan, agentos-schema,
-                          agentos-audit, bus-dashboard, healthcheck
+cmd/                      entry points: app, agentos-migrate, agentos-plan, agentos-pack,
+                          agentos-schema, agentos-audit, bus-dashboard, healthcheck
 migrations/               golang-migrate pairs (see "Database and migrations")
 docs/                     generated swagger + plan schemas + architecture notes (docs/architecture/)
 examples/                 runnable examples; held to the public import boundary
@@ -195,8 +196,8 @@ neighbouring handler (`agentos_runs.go` is a good example) rather than inventing
 ## Database and migrations
 
 - `migrations/` uses per-module embedded golang-migrate directories (`migrations/<module>/`),
-  organized into five independent, schema-agnostic, foreign-key-free domain modules: `control`,
-  `governance`, `conversation`, `metering`, and `rls`. Each module tracks its own version table
+  organized into seven independent, schema-agnostic, foreign-key-free domain modules: `control`,
+  `governance`, `conversation`, `metering`, `catalog`, `channel`, and `rls`. Each module tracks its own version table
   (`schema_migrations_<module>`) so host apps can install, upgrade, or roll back only the modules
   they use without interference (`migrations/embed.go`). Create new pairs with
   `MIGRATE_MODULE=<module> make migrate-create <name>`. A missing or lossy down migration is a

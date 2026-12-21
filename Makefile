@@ -47,6 +47,10 @@ compose-up-authz: ### Start OpenFGA authorization center on http://127.0.0.1:808
 	$(BASE_STACK) --profile authz up -d db openfga-init-db openfga-migrate openfga
 .PHONY: compose-up-authz
 
+compose-up-im: ### Start pure IM channel gateway (Koishi + Satori Web Console on http://127.0.0.1:5140)
+	$(BASE_STACK) --profile im up -d koishi
+.PHONY: compose-up-im
+
 quickstart-demo: ### Run 5-minute crash-recovery & approval demo (Postgres + Temporal only)
 	./scripts/quickstart-demo.sh
 .PHONY: quickstart-demo

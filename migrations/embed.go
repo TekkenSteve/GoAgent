@@ -9,6 +9,7 @@
 //   - conversation : threads, conversation runs, messages, outbox, built-in runner metadata
 //   - metering     : immutable usage facts, optional prepaid credit accounts & ledger
 //   - catalog      : MCP profile bindings and Skill Hub catalog metadata
+//   - channel      : IM Center bot instances, group/DM bindings, thread links, and immutable audit log
 //   - rls          : fail-closed tenant RLS backstop (applies dynamically to installed tables)
 //
 // Because tables carry no cross-module foreign keys and no hardcoded public.
@@ -33,7 +34,7 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 )
 
-//go:embed control/*.sql governance/*.sql conversation/*.sql metering/*.sql catalog/*.sql rls/*.sql
+//go:embed control/*.sql governance/*.sql conversation/*.sql metering/*.sql catalog/*.sql channel/*.sql rls/*.sql
 var embeddedFS embed.FS
 
 // Module identifies one independently versioned GoAgent database module.
@@ -50,6 +51,8 @@ const (
 	ModuleMetering Module = "metering"
 	// ModuleCatalog owns MCP profile bindings and Skill Hub packages/bindings.
 	ModuleCatalog Module = "catalog"
+	// ModuleChannel owns IM Center bot instances, group/DM bindings, thread links, and immutable audit events.
+	ModuleChannel Module = "channel"
 	// ModuleRLS enables fail-closed tenant row-level security for installed tables.
 	ModuleRLS Module = "rls"
 )
@@ -69,6 +72,7 @@ func AllModules() []Module {
 		ModuleConversation,
 		ModuleMetering,
 		ModuleCatalog,
+		ModuleChannel,
 		ModuleRLS,
 	}
 }

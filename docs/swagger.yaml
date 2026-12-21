@@ -1543,6 +1543,54 @@ definitions:
       workset_id:
         type: string
     type: object
+  request.AgentOSChannelApprovalCallback:
+    properties:
+      action_id:
+        type: string
+      approved:
+        type: boolean
+      binding_id:
+        type: string
+      event_id:
+        type: string
+      external_user_id:
+        type: string
+      reason:
+        type: string
+    required:
+    - action_id
+    - binding_id
+    - external_user_id
+    type: object
+  request.AgentOSChannelInbound:
+    properties:
+      chat_scope:
+        type: string
+      continue_active_run:
+        type: boolean
+      event_id:
+        type: string
+      external_chat_id:
+        type: string
+      external_thread_id:
+        type: string
+      external_user_id:
+        type: string
+      instance_id:
+        type: string
+      mentioned_bot:
+        type: boolean
+      platform:
+        type: string
+      text:
+        type: string
+    required:
+    - chat_scope
+    - external_chat_id
+    - external_user_id
+    - instance_id
+    - text
+    type: object
   request.AgentOSControl:
     properties:
       idempotency_key:
@@ -1802,6 +1850,78 @@ definitions:
     - project_id
     - run_id
     type: object
+  request.AgentOSUpsertChannelBinding:
+    properties:
+      agent_id:
+        type: string
+      allowed_user_ids:
+        items:
+          type: string
+        type: array
+      binding_id:
+        type: string
+      chat_scope:
+        type: string
+      enabled:
+        type: boolean
+      external_chat_id:
+        type: string
+      instance_id:
+        type: string
+      mcp_profile_id:
+        type: string
+      metadata:
+        type: object
+      model_ref:
+        type: string
+      project_id:
+        type: string
+      system_prompt:
+        type: string
+      target_backend_kind:
+        type: string
+      target_backend_name:
+        type: string
+      trigger_mode:
+        type: string
+      trigger_prefix:
+        type: string
+    required:
+    - binding_id
+    - chat_scope
+    - instance_id
+    - project_id
+    - target_backend_kind
+    - target_backend_name
+    type: object
+  request.AgentOSUpsertChannelInstance:
+    properties:
+      bot_name:
+        type: string
+      enabled:
+        type: boolean
+      external_bot_id:
+        type: string
+      gateway_endpoint:
+        type: string
+      gateway_kind:
+        type: string
+      instance_id:
+        type: string
+      metadata:
+        type: object
+      platform:
+        type: string
+      project_id:
+        type: string
+      rate_limit_rpm:
+        type: integer
+    required:
+    - bot_name
+    - instance_id
+    - platform
+    - project_id
+    type: object
   request.AgentOSUpsertMCPProfile:
     properties:
       allowed_tools:
@@ -1857,6 +1977,151 @@ definitions:
     - project_id
     - scope
     - skill_id
+    type: object
+  response.AgentOSChannelApprovalResult:
+    properties:
+      action_status:
+        $ref: '#/definitions/process.GovernedActionStatus'
+      audit_event_id:
+        type: string
+      decision:
+        type: string
+    type: object
+  response.AgentOSChannelAuditEvent:
+    properties:
+      account_id:
+        type: string
+      action_id:
+        type: string
+      binding_id:
+        type: string
+      chat_scope:
+        type: string
+      created_at:
+        type: string
+      decision:
+        type: string
+      event_id:
+        type: string
+      event_kind:
+        type: string
+      external_chat_id:
+        type: string
+      external_user_id:
+        type: string
+      instance_id:
+        type: string
+      metadata:
+        type: object
+      platform:
+        type: string
+      project_id:
+        type: string
+      reason:
+        type: string
+      run_id:
+        type: string
+    type: object
+  response.AgentOSChannelAuditReport:
+    properties:
+      counts_by_decision:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
+      events:
+        items:
+          $ref: '#/definitions/response.AgentOSChannelAuditEvent'
+        type: array
+    type: object
+  response.AgentOSChannelBinding:
+    properties:
+      account_id:
+        type: string
+      agent_id:
+        type: string
+      allowed_user_ids:
+        items:
+          type: string
+        type: array
+      binding_id:
+        type: string
+      chat_scope:
+        type: string
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      external_chat_id:
+        type: string
+      instance_id:
+        type: string
+      mcp_profile_id:
+        type: string
+      metadata:
+        type: object
+      model_ref:
+        type: string
+      project_id:
+        type: string
+      system_prompt:
+        type: string
+      target_backend_kind:
+        type: string
+      target_backend_name:
+        type: string
+      trigger_mode:
+        type: string
+      trigger_prefix:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  response.AgentOSChannelInboundResult:
+    properties:
+      audit_event_id:
+        type: string
+      binding_id:
+        type: string
+      decision:
+        type: string
+      reason:
+        type: string
+      run_id:
+        type: string
+      signaled:
+        type: boolean
+      thread_id:
+        type: string
+    type: object
+  response.AgentOSChannelInstance:
+    properties:
+      account_id:
+        type: string
+      bot_name:
+        type: string
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      external_bot_id:
+        type: string
+      gateway_endpoint:
+        type: string
+      gateway_kind:
+        type: string
+      instance_id:
+        type: string
+      metadata:
+        type: object
+      platform:
+        type: string
+      project_id:
+        type: string
+      rate_limit_rpm:
+        type: integer
+      updated_at:
+        type: string
     type: object
   response.AgentOSMCPProfile:
     properties:
@@ -2744,6 +3009,392 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
       summary: Publish a skill release
+      tags:
+      - agentos
+  /agentos/channels/approvals/callback:
+    post:
+      consumes:
+      - application/json
+      description: Verifies OpenFGA channel:approve permission, resolves the pending
+        GoAgent GovernedAction, and appends an immutable audit record.
+      operationId: agentos-channel-approval-callback
+      parameters:
+      - description: IM approval card callback payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSChannelApprovalCallback'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelApprovalResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Resolve GovernedAction approval from an interactive IM card
+      tags:
+      - agentos
+  /agentos/channels/audits:
+    get:
+      description: Returns append-only IM governance audit events alongside aggregated
+        decision counters (dispatched, denied_authz, denied_unbound, denied_rate_limit,
+        approvals).
+      operationId: agentos-list-channel-audits
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Optional decision filter
+        in: query
+        name: decision
+        type: string
+      - description: Optional binding filter
+        in: query
+        name: binding_id
+        type: string
+      - description: Max rows (default 100, max 500)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelAuditReport'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List immutable IM audit events and permission monitoring summary
+      tags:
+      - agentos
+  /agentos/channels/bindings:
+    get:
+      description: Lists IM group and DM bindings for the authenticated tenant project.
+      operationId: agentos-list-channel-bindings
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Optional IM bot instance filter
+        in: query
+        name: instance_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/response.AgentOSChannelBinding'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List IM group/DM bindings
+      tags:
+      - agentos
+    put:
+      consumes:
+      - application/json
+      description: Binds a specific IM group or DM (or wildcard) to an AgentOS backend,
+        trigger rule, allowlist, and optional MCP profile.
+      operationId: agentos-upsert-channel-binding
+      parameters:
+      - description: IM binding payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSUpsertChannelBinding'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelBinding'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Create or update an IM group/DM binding
+      tags:
+      - agentos
+  /agentos/channels/bindings/{binding_id}:
+    delete:
+      description: Removes a channel binding and cleans up its OpenFGA relationship
+        tuple.
+      operationId: agentos-delete-channel-binding
+      parameters:
+      - description: Binding ID
+        in: path
+        name: binding_id
+        required: true
+        type: string
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Delete an IM group/DM binding
+      tags:
+      - agentos
+  /agentos/channels/inbound:
+    post:
+      consumes:
+      - application/json
+      description: Enforces fail-closed group/DM binding, trigger mode, OpenFGA +
+        allowlist authorization, RPM rate limiting, thread linking, and immutable
+        audit logging.
+      operationId: agentos-channel-inbound
+      parameters:
+      - description: Normalized inbound IM event
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSChannelInbound'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelInboundResult'
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelInboundResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Receive normalized inbound IM message
+      tags:
+      - agentos
+  /agentos/channels/instances:
+    get:
+      description: Lists configured IM bot instances belonging to the authenticated
+        tenant and project.
+      operationId: agentos-list-channel-instances
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/response.AgentOSChannelInstance'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: List IM bot instances
+      tags:
+      - agentos
+    post:
+      consumes:
+      - application/json
+      description: Registers an IM bot configured on Koishi+Satori or octop-gateway
+        with tenant isolation and RPM rate limiting.
+      operationId: agentos-upsert-channel-instance
+      parameters:
+      - description: IM bot instance definition
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/request.AgentOSUpsertChannelInstance'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.AgentOSChannelInstance'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Register or update an IM bot instance
       tags:
       - agentos
   /agentos/ledger:

@@ -23,6 +23,7 @@ import (
 const (
 	MinSchemaVersion   int64 = 20261209000001
 	_catalogMinVersion int64 = 20261225000001
+	_channelMinVersion int64 = 20261225000002
 )
 
 // ModuleMinVersions returns the minimum schema version each GoAgent database
@@ -35,7 +36,8 @@ func ModuleMinVersions() map[migrations.Module]int64 {
 		migrations.ModuleConversation: MinSchemaVersion,
 		migrations.ModuleMetering:     MinSchemaVersion,
 		migrations.ModuleCatalog:      _catalogMinVersion,
-		migrations.ModuleRLS:          _catalogMinVersion,
+		migrations.ModuleChannel:      _channelMinVersion,
+		migrations.ModuleRLS:          _channelMinVersion,
 	}
 }
 

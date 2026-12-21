@@ -81,6 +81,10 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 			deps.mcpProfileStore = temporalrepo.NewMCPProfileRepo(infra.pg)
 			deps.skillHubStore = temporalrepo.NewSkillHubRepo(infra.pg)
 		}
+
+		if slices.Contains(enabledModules, migrations.ModuleChannel) {
+			deps.channelStore = temporalrepo.NewChannelRepo(infra.pg)
+		}
 	}
 
 	if tc != nil {

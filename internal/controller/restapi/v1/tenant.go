@@ -131,6 +131,28 @@ func (r *V1) authorizeObject(
 	return false
 }
 
+func (r *V1) deleteTenantObject(
+	ctx *fiber.Ctx,
+	paramName string,
+	action agentoscore.Action,
+	objectKind string,
+	del func(accountID, projectID, objectID string) error,
+	mapErr func(*fiber.Ctx, error) error,
+) error {
+	objectID := strings.TrimSpace(ctx.Params(paramName))
+
+	_, scope, ok := r.tenantObjectFromRequest(ctx, ctx.Query("project_id"), action, objectKind, objectID)
+	if !ok {
+		return nil
+	}
+
+	if err := del(scope.AccountID, scope.ProjectID, objectID); err != nil {
+		return mapErr(ctx, err)
+	}
+
+	return ctx.SendStatus(http.StatusNoContent)
+}
+
 // writeError answers the request with an error payload and no error return.
 //
 // The write error is dropped deliberately: the response is committed by the

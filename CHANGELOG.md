@@ -9,12 +9,13 @@ and is not a contract. Versioned releases start at **v0.1.0**.
 
 ## [Unreleased]
 
-### Platform Hubs (P3-1 Authorization Center, P3-2 MCP Hub & P3-3 Skill Hub)
+### Platform Hubs (P3-1 Authorization Center, P3-2 MCP Hub, P3-3 Skill Hub & P3-4 IM Center)
 
-- Added the optional **`migrations/catalog/`** database module (`migrations.ModuleCatalog`) with `mcp_profiles`, `skill_packages`, `skill_versions`, and `skill_bindings` (zero FKs, zero `public.`, dynamic RLS via `migrations/rls/20261220000001_catalog_rls.*.sql` and `20261225000001_skill_hub_rls.*.sql`) and updated `agentos.ModuleMinVersions()` accordingly.
+- Added the optional **`migrations/catalog/`** (`migrations.ModuleCatalog`) and **`migrations/channel/`** (`migrations.ModuleChannel`) database modules (zero FKs, zero `public.`, dynamic RLS via `migrations/rls/`) and updated `agentos.ModuleMinVersions()` accordingly.
 - Added the **OpenFGA Authorization Center** (`AUTHZ_ENGINE=tenant|openfga`, `deploy/openfga/model.{fga,json}`, `scripts/openfga/bootstrap.sh`, `make compose-up-authz`, and `internal/authz/openfga_*`) plugging into `agentos/core.Authorizer` with fail-closed semantics.
 - Added the **MCP Hub control-plane surface** (`/v1/agentos/mcp/profiles`, `mcp_profile_id` run-dispatch injection into `RunSpec.Metadata`, automatic OpenFGA tuple sync, and high-risk tool policy evaluation → `GovernedAction` approval gate) backed by standalone Bifrost MCP Gateway or ContextForge (`docs/architecture/mcp-hub.md`).
 - Added the **Skill Hub content distribution & next-turn CoW sync subsystem** (`pkg/agpkg` v1 AES-256-GCM/Ed25519 bundle codec, `pkg/skillsync` 3-tier Copy-on-Write adapters, `internal/usecase/skill` 4-tier `global→account→project→user` merge + deterministic `skill_manifest_rev` + `UpstreamSkillRegistry` port, `/v1/agentos/catalog/skills/*` REST endpoints with `If-None-Match` 304 and immutable blob downloads, and automatic `RunSpec.Metadata` injection; see `docs/architecture/skill-hub.md`).
+- Added the **IM Center governance plane & pure-channel gateway profile** (`deploy/koishi/koishi.yml`, `make compose-up-im` with pinned `koishijs/koishi:v1.16.0` and zero AI plugins, `migrations/channel/` with append-only immutable `channel_audit_events`, `/v1/agentos/channels/*` for bot instances, fine-grained group/DM bindings, fail-closed OpenFGA + allowlist + RPM rate-limited inbound routing with MCP/Skill auto-enrichment, interactive IM approval card callbacks, and audit monitoring reports; see `docs/architecture/im-center.md`).
 
 ### Schema, control-plane modularity, and BYO-runtime fixes
 

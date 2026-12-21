@@ -105,6 +105,7 @@ type Querier interface {
 	// CompleteRunDispatch drops the row whose dispatch settled. A row exists
 	// exactly while its acceptance still owes a dispatch.
 	CompleteRunDispatch(ctx context.Context, runID string) (int64, error)
+	CountChannelAuditEventsByDecision(ctx context.Context, arg CountChannelAuditEventsByDecisionParams) ([]CountChannelAuditEventsByDecisionRow, error)
 	CountUsageFacts(ctx context.Context, accountID string) (int64, error)
 	// DeferRunDispatch records a failed redrive and parks the row behind the
 	// supplied backoff. The backoff is the caller's: it knows whether the
@@ -115,6 +116,7 @@ type Querier interface {
 	DeleteAgent(ctx context.Context, agentID string) error
 	// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
 	DeleteAgentVersionsByAgentID(ctx context.Context, agentID string) error
+	DeleteChannelBinding(ctx context.Context, arg DeleteChannelBindingParams) (int64, error)
 	DeleteMCPProfile(ctx context.Context, arg DeleteMCPProfileParams) (int64, error)
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
 	// when a snapshot carries no nodes.
@@ -180,6 +182,9 @@ type Querier interface {
 	// GetCapabilityByName loads the declaration registered for a backend and
 	// capability name.
 	GetCapabilityByName(ctx context.Context, arg GetCapabilityByNameParams) ([]byte, error)
+	GetChannelBinding(ctx context.Context, arg GetChannelBindingParams) (ChannelBinding, error)
+	GetChannelInstance(ctx context.Context, arg GetChannelInstanceParams) (ChannelInstance, error)
+	GetChannelThreadLink(ctx context.Context, arg GetChannelThreadLinkParams) (ChannelThreadLink, error)
 	// GetGovernedActionByID loads an action's spec and status documents by id.
 	GetGovernedActionByID(ctx context.Context, actionID string) (GetGovernedActionByIDRow, error)
 	// GetGovernedActionByIdempotencyKey resolves an action through its
@@ -298,6 +303,7 @@ type Querier interface {
 	// caller's replay case, resolved through the idempotency key against the
 	// stored record.
 	InsertAuditRecord(ctx context.Context, arg InsertAuditRecordParams) error
+	InsertChannelAuditEvent(ctx context.Context, arg InsertChannelAuditEventParams) (ChannelAuditEvent, error)
 	// Governed actions: spec and status projections with idempotent status
 	// updates, the same shape as worksets (see queries/workset.sql).
 	// InsertGovernedAction persists a new action projection and returns the
@@ -366,6 +372,9 @@ type Querier interface {
 	// compares against the COALESCEd empty string so absent stays absent; a NULL
 	// row_limit is LIMIT ALL.
 	ListAuditRecords(ctx context.Context, arg ListAuditRecordsParams) ([]ListAuditRecordsRow, error)
+	ListChannelAuditEvents(ctx context.Context, arg ListChannelAuditEventsParams) ([]ChannelAuditEvent, error)
+	ListChannelBindings(ctx context.Context, arg ListChannelBindingsParams) ([]ChannelBinding, error)
+	ListChannelInstances(ctx context.Context, arg ListChannelInstancesParams) ([]ChannelInstance, error)
 	// ListGovernedActions pages action statuses newest-first inside a tenant,
 	// with the same empty-string-means-absent filters as ListWorksets.
 	ListGovernedActions(ctx context.Context, arg ListGovernedActionsParams) ([][]byte, error)
@@ -473,6 +482,7 @@ type Querier interface {
 	// MarkRunOutboxPublished drops the rows whose publish succeeded. There is no
 	// published flag: a row exists exactly while its fact is still unpublished.
 	MarkRunOutboxPublished(ctx context.Context, eventIds []string) error
+	MatchChannelBindings(ctx context.Context, arg MatchChannelBindingsParams) ([]ChannelBinding, error)
 	// ReclaimFailedRunAttempt moves a definitively refused attempt back to
 	// dispatching so the same identity is re-dispatched. The WHERE guard keeps
 	// every other state untouched: started/dispatching/unknown attempts are not
@@ -540,6 +550,9 @@ type Querier interface {
 	// updates nothing and returns no row — ErrNoRows to the caller, which turns
 	// it into an invalid-plan error naming the conflict.
 	UpsertCapability(ctx context.Context, arg UpsertCapabilityParams) ([]byte, error)
+	UpsertChannelBinding(ctx context.Context, arg UpsertChannelBindingParams) (ChannelBinding, error)
+	UpsertChannelInstance(ctx context.Context, arg UpsertChannelInstanceParams) (ChannelInstance, error)
+	UpsertChannelThreadLink(ctx context.Context, arg UpsertChannelThreadLinkParams) (ChannelThreadLink, error)
 	UpsertMCPProfile(ctx context.Context, arg UpsertMCPProfileParams) (McpProfile, error)
 	// UpsertPlan writes a full plan state snapshot. A NULL requested_at is the
 	// zero domain time; identity columns (plan_id, idempotency_key, created_at)

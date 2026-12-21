@@ -8,6 +8,7 @@ sql:
       - "migrations/conversation"
       - "migrations/metering"
       - "migrations/catalog"
+      - "migrations/channel"
       - "migrations/rls"
     queries:
       - "internal/repo/persistent/queries/run_outbox.sql"
@@ -15,6 +16,7 @@ sql:
       - "internal/repo/persistent/queries/usage_fact.sql"
       - "internal/repo/persistent/queries/mcp_profile.sql"
       - "internal/repo/persistent/queries/skill_hub.sql"
+      - "internal/repo/persistent/queries/channel.sql"
       - "internal/repo/persistent/queries/run_backend_index.sql"
       - "internal/repo/persistent/queries/run_attempt.sql"
       - "internal/repo/persistent/queries/run_command.sql"

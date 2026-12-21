@@ -40,6 +40,14 @@ func WithSkillHub(svc SkillHubService) RouteOption {
 	}
 }
 
+// WithChannels enables /v1/agentos/channels/* IM Center governance, group/DM
+// bindings, fail-closed inbound routing, approval callbacks, and audit reports.
+func WithChannels(svc ChannelService) RouteOption {
+	return func(v *V1) {
+		v.channels = svc
+	}
+}
+
 // NewRoutes registers all v1 API routes under the given router group.
 // Matches go-clean-template pattern: single entry point, all usecase interfaces
 // passed as parameters, all route groups registered inside.
@@ -137,6 +145,17 @@ func registerAgentOSRoutes(
 		apiV1Group.Post("/agentos/catalog/skills/bindings/:binding_id/rollback", r.rollbackAgentOSSkillBinding)
 		apiV1Group.Get("/agentos/catalog/skills/manifest", r.resolveAgentOSSkillManifest)
 		apiV1Group.Get("/agentos/catalog/skills/blobs/:sha256", r.downloadAgentOSSkillBlob)
+	}
+
+	if r.channels != nil {
+		apiV1Group.Post("/agentos/channels/instances", r.upsertAgentOSChannelInstance)
+		apiV1Group.Get("/agentos/channels/instances", r.listAgentOSChannelInstances)
+		apiV1Group.Put("/agentos/channels/bindings", r.upsertAgentOSChannelBinding)
+		apiV1Group.Get("/agentos/channels/bindings", r.listAgentOSChannelBindings)
+		apiV1Group.Delete("/agentos/channels/bindings/:binding_id", r.deleteAgentOSChannelBinding)
+		apiV1Group.Post("/agentos/channels/inbound", r.handleAgentOSChannelInbound)
+		apiV1Group.Post("/agentos/channels/approvals/callback", r.handleAgentOSChannelApprovalCallback)
+		apiV1Group.Get("/agentos/channels/audits", r.listAgentOSChannelAudits)
 	}
 }
 

@@ -13,12 +13,13 @@
 ## 你能得到什么
 
 - 🛡 **耐久的 run 与 plan** —— 跨三天的对话扛得住宕机、发版和长等待；生命周期在工作流里，不在内存里。
-- 🔌 **任意 Agent 后端** —— 原生 ReAct 循环、LangGraph、OpenCode 式运行时，或任何 HTTP/gRPC/Temporal 服务，收在同一个契约后面。
+- 🔌 **任意 Agent 后端** —— LangGraph、Claude Agent SDK、OpenAI Agents SDK、DeepSeek Harness（DSH），或任何 HTTP/gRPC/Temporal 服务，收在同一个契约后面（[`external-backend-contract.md`](docs/architecture/external-backend-contract.md)）。
 - 🚦 **受治理的行动** —— 高危工作先过 dry-run、风险评估、审批、执行、补偿，才碰到真实世界。
 - 🧾 **经得起盘问的审计** —— 决策、证据、执行者、理由落进哈希链、防篡改的账本。
 - 📺 **内建流式** —— SSE 上的实时进度；大载荷留在 claim-check 存储，从不撑爆工作流历史。
-- 💳 **计费级计量** —— credit 账户与使用台账对每个 run 计量。
-- 🏢 **端到端多租户** —— account/project 隔离一直强制到 schema 的行级租户键。
+- 💳 **Bifrost 大模型/MCP 中枢与不可变用量事实** —— 模型路由、价目表与 MCP 代理交给独立的 [Bifrost](docs/architecture/bifrost-llm-hub.md)，GoAgent 记录防篡改 `usage_facts` 并对高危 MCP 工具注入审批门禁（[`mcp-hub.md`](docs/architecture/mcp-hub.md)）。
+- 🧩 **可选平台中枢开箱即用** —— [OpenFGA](docs/architecture/openfga-authz.md) ReBAC 权限中心、支持 4 级权限与下一轮写时复制（CoW）热同步的 [Skill Hub](docs/architecture/skill-hub.md)（含签名加密 `.agpkg` 包）、零 AI 喧宾夺主的 [IM 中心](docs/architecture/im-center.md)（`Koishi + Satori` / `octop-gateway` 群/私聊绑定与互动审批卡片）。
+- 🏢 **端到端多租户** —— account/project 隔离一直强制到 fail-closed 行级安全策略（RLS）。
 
 ## 快速开始
 
@@ -80,8 +81,9 @@ make run
 ```
 
 - REST API：`http://127.0.0.1:8080` —— [`/healthz`](http://127.0.0.1:8080/healthz)、[`/metrics`](http://127.0.0.1:8080/metrics)、[`/swagger`](http://127.0.0.1:8080/swagger)
+- 可选平台中枢：`make compose-up-gateway`（Bifrost 大模型 + MCP 中枢 `:8088`）、`make compose-up-authz`（OpenFGA `:8085`）、`make compose-up-im`（Koishi + Satori IM 控制台 `:5140`）
 - Docker 全栈：`make compose-up-all`
-- 集成测试（mock LLM，容器网络内）：`make compose-up-integration-test`
+- 集成测试（容器网络内）：`make compose-up-integration-test`
 
 ## 问题
 
@@ -198,6 +200,9 @@ REST 按 `/v1` 版本化；完整参考见 [`/swagger`](http://127.0.0.1:8080/sw
 | Runs | `POST /v1/agentos/runs` · `GET /runs/{id}/status` · `GET /runs/{id}/attempts` · `POST /runs/{id}/control` · `GET /runs/{id}/commands` |
 | 耐久 Plans | `POST /v1/agentos/plans` · `GET /plans/{id}/status` · `GET /plans/{id}/events`（SSE）· `GET /plans/{id}/audits` · `GET /plans/{id}/artifacts/{id}` |
 | 创作工具 | `GET /v1/agentos/plans/schemas/{kind}` · `GET /v1/agentos/plans/author` · `cmd/agentos-plan`（validate / schema / Serverless Workflow 导入导出） |
+| 计量与 MCP 中心 | `POST/GET /v1/agentos/usage-facts` · `POST/GET/DELETE /v1/agentos/mcp/profiles` · `POST /v1/agentos/mcp/profiles/{id}/evaluate` |
+| Skill Hub 与 `.agpkg` | `POST /v1/agentos/catalog/skills/releases` · `POST /import` · `PUT /bindings` · `POST /bindings/{id}/rollback` · `GET /manifest`（ETag 304）· `GET /blobs/{sha256}` |
+| IM 中心 | `POST/GET /v1/agentos/channels/instances` · `PUT/GET/DELETE /bindings` · `POST /inbound` · `POST /approvals/callback` · `GET /audits` |
 | 模板 | `POST /v1/templates/import` · `GET /v1/templates/` |
 
 ## 项目结构
@@ -219,10 +224,13 @@ REST 按 `/v1` 版本化；完整参考见 [`/swagger`](http://127.0.0.1:8080/sw
 
 应用外壳（非公共）
   internal/controller   # REST 传输
-  internal/usecase      # 应用用例
-  internal/repo         # 持久化（sqlc 优先）与后端适配器
-  internal/agentfw      # 原生 GoAgent 后端——一个后端，不是架构本身
-  internal/app, cmd/    # 装配与入口
+  internal/usecase      # 应用用例（含 mcp、skill、channel、eventing、billing）
+  internal/repo         # 纯持久化仓储（sqlc 优先 Postgres、内存、outbox）
+  internal/adapter      # 出站适配器（http/grpc/dsh/temporal 后端、artifact 存储、流总线）
+  internal/authz        # 租户隔离与 OpenFGA ReBAC 授权器
+  internal/temporal     # Temporal 客户端与 Worker 引导
+  internal/app, cmd/    # 装配与入口（含 agentos-migrate、agentos-plan、agentos-pack）
+  pkg/agpkg, skillsync  # 可复用的 .agpkg v1 编解码器与 3 档 CoW 同步库
 ```
 
 两条规则保持边界诚实：`agentos/control` 永不 import `agentos/process`（Agent run 不懂业务语义）；`agentos/process` 永不 import `agentos/control`（耐久流程离开 Agent 执行也存在）。SQL 放在 `internal/repo/persistent/queries/*.sql`，由 `make sqlc` 编译成类型安全的绑定——没有 ORM，没有运行时拼 SQL。
@@ -265,7 +273,7 @@ make check-import-boundary        # 强制公共契约引擎中立
 make check-workflow-determinism   # Temporal workflow 确定性
 ```
 
-配置遵循 12-factor，只用环境变量——见 [config/config.go](config/config.go) 和 [.env.example](.env.example)。迁移组织在 [`migrations/`](migrations/) 下的五个独立、零外键、schema 无关的嵌入式模块中（`control`、`governance`、`conversation`、`metering`、`rls`），各自维护独立的 `schema_migrations_<module>` 版本表，宿主应用可按需安装所需模块（`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`）。链路追踪 OpenTelemetry（`TRACING_ENABLED`），指标 Prometheus，日志 zerolog。架构红线、编码规范与 PR 清单见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前重构路线图见 [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md)。
+配置遵循 12-factor，只用环境变量——见 [config/config.go](config/config.go) 和 [.env.example](.env.example)。迁移组织在 [`migrations/`](migrations/) 下的七个独立、零外键、schema 无关的嵌入式模块中（`control`、`governance`、`conversation`、`metering`、`catalog`、`channel`、`rls`），各自维护独立的 `schema_migrations_<module>` 版本表，宿主应用可按需安装所需模块（`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`）。链路追踪 OpenTelemetry（`TRACING_ENABLED`），指标 Prometheus，日志 zerolog。架构红线、编码规范与 PR 清单见 [CONTRIBUTING.md](CONTRIBUTING.md)，架构演进与 P3 平台中枢文档见 [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md)。
 
 ## 展望
 

@@ -34,6 +34,7 @@ type V1 struct {
 	usageFacts      UsageFactService
 	mcpProfiles     MCPProfileService
 	skillHub        SkillHubService
+	channels        ChannelService
 	// authorizer decides whether the authenticated principal may act on the
 	// object a request addresses. Never nil in an assembled router.
 	authorizer agentoscore.Authorizer

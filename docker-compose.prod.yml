@@ -90,6 +90,9 @@ services:
       AGENTFW_TEMPORAL_EXTERNAL_BACKENDS_JSON: "${AGENTFW_TEMPORAL_EXTERNAL_BACKENDS_JSON:-[]}"
       AGENTFW_BACKEND_SELECTION_RULES_JSON: "${AGENTFW_BACKEND_SELECTION_RULES_JSON:-[]}"
       AGENTOS_CAPABILITIES_JSON: "${AGENTOS_CAPABILITIES_JSON:-[]}"
+      AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64: "${AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64:-}"
+      AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64: "${AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64:-}"
+      AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE: "${AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE:-false}"
 
       # Artifacts. Production should use S3-compatible object storage when
       # running multiple replicas; local writes to the mounted volume below.
@@ -157,6 +160,25 @@ services:
     networks:
       - app_network
 
+  # Optional Pure IM Channel Gateway (Koishi + Satori, zero AI plugins).
+  # Deliberately internal-only (no public port): expose Console (:5140) only
+  # behind VPN / authenticated admin ingress, and route IM webhooks through
+  # your TLS gateway to GoAgent's /v1/agentos/channels/* endpoints.
+  koishi:
+    container_name: goagent-koishi
+    image: "koishijs/koishi:${KOISHI_VERSION:-v1.16.0}"
+    profiles: ["im"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - koishi_data:/koishi/data
+      - ./deploy/koishi/koishi.yml:/koishi/koishi.yml:ro
+    networks:
+      - app_network
+
   # The single published entry point. TLS terminates here; the application
   # never speaks directly to the outside.
   gateway:
@@ -178,6 +200,7 @@ services:
 volumes:
   agentos_artifacts:
   bifrost_data:
+  koishi_data:
 
 networks:
   app_network:

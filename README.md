@@ -13,12 +13,13 @@
 ## What you get
 
 - 🛡 **Durable runs and plans** — a three-day conversation survives crashes, deploys, and multi-day waits; the lifecycle lives in workflows, not in memory.
-- 🔌 **Any agent backend** — the native ReAct loop, LangGraph, OpenCode-style runtimes, or any HTTP/gRPC/Temporal service, behind one contract.
+- 🔌 **Any agent backend** — LangGraph, Claude Agent SDK, OpenAI Agents SDK, DeepSeek Harness (DSH), or any HTTP/gRPC/Temporal service, behind one contract ([`external-backend-contract.md`](docs/architecture/external-backend-contract.md)).
 - 🚦 **Governed actions** — risky work passes dry-run, risk evaluation, approval, execution, and compensation before it touches anything real.
 - 🧾 **Audit that holds up** — decisions, evidence, actors, and rationale land in a hash-chained, tamper-evident ledger.
 - 📺 **Streaming built in** — live progress over SSE; big payloads stay in claim-check stores and never bloat workflow history.
-- 💳 **Billing-grade metering** — credit accounts and a usage ledger meter every run.
-- 🏢 **Multi-tenancy end to end** — account/project scoping enforced down to row-level tenant keys.
+- 💳 **Bifrost LLM/MCP hub & immutable usage facts** — delegate multi-provider routing, pricing, and MCP proxying to standalone [Bifrost](docs/architecture/bifrost-llm-hub.md) while GoAgent records tamper-evident `usage_facts` and gates destructive MCP tools ([`mcp-hub.md`](docs/architecture/mcp-hub.md)).
+- 🧩 **Platform hubs included (opt-in)** — [OpenFGA](docs/architecture/openfga-authz.md) ReBAC authorization, 4-tier [Skill Hub](docs/architecture/skill-hub.md) with next-turn CoW sync & signed/encrypted `.agpkg` bundles, and zero-AI [IM Center](docs/architecture/im-center.md) (`Koishi + Satori` / `octop-gateway`) with group/DM bindings & interactive approval cards.
+- 🏢 **Multi-tenancy end to end** — account/project scoping enforced down to fail-closed row-level security (RLS) policies.
 
 ## Quick start
 
@@ -81,8 +82,9 @@ make run
 ```
 
 - REST API: `http://127.0.0.1:8080` — [`/healthz`](http://127.0.0.1:8080/healthz), [`/metrics`](http://127.0.0.1:8080/metrics), [`/swagger`](http://127.0.0.1:8080/swagger)
+- Optional platform hubs: `make compose-up-gateway` (Bifrost LLM + MCP Hub `:8088`), `make compose-up-authz` (OpenFGA `:8085`), `make compose-up-im` (Koishi + Satori IM Console `:5140`)
 - Full stack in Docker: `make compose-up-all`
-- Integration tests (mock LLM, container network): `make compose-up-integration-test`
+- Integration tests (container network): `make compose-up-integration-test`
 
 ## The problem
 
@@ -199,6 +201,9 @@ Versioned REST under `/v1`; full reference at [`/swagger`](http://127.0.0.1:8080
 | Runs | `POST /v1/agentos/runs` · `GET /runs/{id}/status` · `GET /runs/{id}/attempts` · `POST /runs/{id}/control` · `GET /runs/{id}/commands` |
 | Durable plans | `POST /v1/agentos/plans` · `GET /plans/{id}/status` · `GET /plans/{id}/events` (SSE) · `GET /plans/{id}/audits` · `GET /plans/{id}/artifacts/{id}` |
 | Authoring | `GET /v1/agentos/plans/schemas/{kind}` · `GET /v1/agentos/plans/author` · `cmd/agentos-plan` (validate / schema / Serverless Workflow in/out) |
+| Metering & MCP Hub | `POST/GET /v1/agentos/usage-facts` · `POST/GET/DELETE /v1/agentos/mcp/profiles` · `POST /v1/agentos/mcp/profiles/{id}/evaluate` |
+| Skill Hub & `.agpkg` | `POST /v1/agentos/catalog/skills/releases` · `POST /import` · `PUT /bindings` · `POST /bindings/{id}/rollback` · `GET /manifest` (ETag 304) · `GET /blobs/{sha256}` |
+| IM Center | `POST/GET /v1/agentos/channels/instances` · `PUT/GET/DELETE /bindings` · `POST /inbound` · `POST /approvals/callback` · `GET /audits` |
 | Templates | `POST /v1/templates/import` · `GET /v1/templates/` |
 
 ## Project structure
@@ -220,10 +225,13 @@ Default adapter
 
 Application shell (not public)
   internal/controller   # REST transport
-  internal/usecase      # application use cases
-  internal/repo         # persistence (sqlc-first) and backend adapters
-  internal/agentfw      # the native GoAgent backend — one backend, not the architecture
-  internal/app, cmd/    # wiring and entry points
+  internal/usecase      # application use cases (incl. mcp, skill, channel, eventing, billing)
+  internal/repo         # persistence only (sqlc-first Postgres, memory, outbox)
+  internal/adapter      # outbound adapters (http/grpc/dsh/temporal backends, artifact blobs, stream buses)
+  internal/authz        # tenant + OpenFGA ReBAC authorizers
+  internal/temporal     # Temporal client/worker bootstrap
+  internal/app, cmd/    # wiring and entry points (incl. agentos-migrate, agentos-plan, agentos-pack)
+  pkg/agpkg, skillsync  # reusable .agpkg v1 codec & 3-tier CoW backend skill sync library
 ```
 
 Two rules keep the boundary honest: `agentos/control` never imports `agentos/process` (agent runs don't know business semantics), and `agentos/process` never imports `agentos/control` (durable processes exist without agent execution). SQL lives in `internal/repo/persistent/queries/*.sql` and is compiled to type-safe bindings by `make sqlc` — no ORM, no runtime SQL assembly.
@@ -266,7 +274,7 @@ make check-import-boundary        # enforce engine-neutral public contracts
 make check-workflow-determinism   # Temporal workflow determinism
 ```
 
-Configuration is 12-factor, environment-only — see [config/config.go](config/config.go) and [.env.example](.env.example). Migrations live in five independent, foreign-key-free, schema-agnostic embedded modules under [`migrations/`](migrations/) (`control`, `governance`, `conversation`, `metering`, `rls`), each tracked in its own `schema_migrations_<module>` table so host applications can install only the modules they embed (`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`). Tracing is OpenTelemetry (`TRACING_ENABLED`), metrics Prometheus, logging zerolog. See [CONTRIBUTING.md](CONTRIBUTING.md) for architectural guardrails, coding standards, and PR checklists, and [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md) for the active roadmap.
+Configuration is 12-factor, environment-only — see [config/config.go](config/config.go) and [.env.example](.env.example). Migrations live in seven independent, foreign-key-free, schema-agnostic embedded modules under [`migrations/`](migrations/) (`control`, `governance`, `conversation`, `metering`, `catalog`, `channel`, `rls`), each tracked in its own `schema_migrations_<module>` table so host applications can install only the modules they embed (`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`). Tracing is OpenTelemetry (`TRACING_ENABLED`), metrics Prometheus, logging zerolog. See [CONTRIBUTING.md](CONTRIBUTING.md) for architectural guardrails, coding standards, and PR checklists, and [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md) for the architecture & P3 platform hub docs.
 
 ## Outlook
 

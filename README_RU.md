@@ -13,12 +13,13 @@
 ## Что вы получаете
 
 - 🛡 **Долговременные run и plan** — трёхдневный диалог переживает сбои, деплои и многосуточные ожидания; жизненный цикл живёт в workflow, а не в памяти.
-- 🔌 **Любой агентный бэкенд** — нативный ReAct-цикл, LangGraph, OpenCode-подобные runtime или любой HTTP/gRPC/Temporal-сервис за одним контрактом.
+- 🔌 **Любой агентный бэкенд** — LangGraph, Claude Agent SDK, OpenAI Agents SDK, DeepSeek Harness (DSH) или любой HTTP/gRPC/Temporal-сервис за одним контрактом ([`external-backend-contract.md`](docs/architecture/external-backend-contract.md)).
 - 🚦 **Управляемые действия** — опасная работа проходит dry-run, оценку рисков, согласование, исполнение и компенсацию, прежде чем коснуться реального.
 - 🧾 **Аудит, который выдерживает проверку** — решения, улики, акторы и обоснования попадают в ledger с хеш-цепочкой, защищённой от подмены.
 - 📺 **Встроенный стриминг** — живой прогресс по SSE; крупные полезные нагрузки живут в claim-check-хранилищах и не раздувают историю workflow.
-- 💳 **Учёт класса биллинга** — кредитные счета и журнал использования тарифицируют каждый run.
-- 🏢 **Мультитенантность сквозная** — изоляция account/project принудительно держится до строковых ключей тенантов в схеме.
+- 💳 **LLM/MCP-хаб Bifrost и неизменяемые факты использования** — маршрутизация моделей, прайсы и MCP-проксирование вынесены в отдельный [Bifrost](docs/architecture/bifrost-llm-hub.md), а GoAgent фиксирует защищённые от подмены `usage_facts` и ставит шлюзы согласования на опасные MCP-инструменты ([`mcp-hub.md`](docs/architecture/mcp-hub.md)).
+- 🧩 **Опциональные платформенные хабы из коробки** — ReBAC-авторизация на [OpenFGA](docs/architecture/openfga-authz.md), 4-уровневый [Skill Hub](docs/architecture/skill-hub.md) с CoW-синхронизацией к следующему ходу и подписанными/шифрованными пакетами `.agpkg`, а также [IM Center](docs/architecture/im-center.md) без лишнего AI (`Koishi + Satori` / `octop-gateway`) с привязками групп/ЛС и карточками согласования.
+- 🏢 **Мультитенантность сквозная** — изоляция account/project принудительно держится вплоть до fail-closed политик Row-Level Security (RLS).
 
 ## Быстрый старт
 
@@ -81,8 +82,9 @@ make run
 ```
 
 - REST API: `http://127.0.0.1:8080` — [`/healthz`](http://127.0.0.1:8080/healthz), [`/metrics`](http://127.0.0.1:8080/metrics), [`/swagger`](http://127.0.0.1:8080/swagger)
+- Опциональные платформенные хабы: `make compose-up-gateway` (Bifrost LLM + MCP Hub `:8088`), `make compose-up-authz` (OpenFGA `:8085`), `make compose-up-im` (Koishi + Satori IM Console `:5140`)
 - Полный стек в Docker: `make compose-up-all`
-- Интеграционные тесты (mock LLM, внутри контейнерной сети): `make compose-up-integration-test`
+- Интеграционные тесты (внутри контейнерной сети): `make compose-up-integration-test`
 
 ## Проблема
 
@@ -199,6 +201,9 @@ REST версионируется под `/v1`; полный справочни�
 | Run'ы | `POST /v1/agentos/runs` · `GET /runs/{id}/status` · `GET /runs/{id}/attempts` · `POST /runs/{id}/control` · `GET /runs/{id}/commands` |
 | Долговременные plan'ы | `POST /v1/agentos/plans` · `GET /plans/{id}/status` · `GET /plans/{id}/events` (SSE) · `GET /plans/{id}/audits` · `GET /plans/{id}/artifacts/{id}` |
 | Инструменты авторинга | `GET /v1/agentos/plans/schemas/{kind}` · `GET /v1/agentos/plans/author` · `cmd/agentos-plan` (validate / schema / импорт-экспорт Serverless Workflow) |
+| Учёт и MCP Hub | `POST/GET /v1/agentos/usage-facts` · `POST/GET/DELETE /v1/agentos/mcp/profiles` · `POST /v1/agentos/mcp/profiles/{id}/evaluate` |
+| Skill Hub и `.agpkg` | `POST /v1/agentos/catalog/skills/releases` · `POST /import` · `PUT /bindings` · `POST /bindings/{id}/rollback` · `GET /manifest` (ETag 304) · `GET /blobs/{sha256}` |
+| IM Center | `POST/GET /v1/agentos/channels/instances` · `PUT/GET/DELETE /bindings` · `POST /inbound` · `POST /approvals/callback` · `GET /audits` |
 | Шаблоны | `POST /v1/templates/import` · `GET /v1/templates/` |
 
 ## Структура проекта
@@ -220,10 +225,13 @@ REST версионируется под `/v1`; полный справочни�
 
 Оболочка приложения (не публична)
   internal/controller   # REST-транспорт
-  internal/usecase      # сценарии приложения
-  internal/repo         # персистентность (sqlc-first) и адаптеры бэкендов
-  internal/agentfw      # нативный GoAgent-бэкенд — один бэкенд, а не вся архитектура
-  internal/app, cmd/    # связывание и точки входа
+  internal/usecase      # сценарии приложения (включая mcp, skill, channel, eventing, billing)
+  internal/repo         # только персистентность (sqlc-first Postgres, memory, outbox)
+  internal/adapter      # исходящие адаптеры (бэкенды http/grpc/dsh/temporal, blob-артефакты, шины потоков)
+  internal/authz        # авторизаторы tenant и OpenFGA ReBAC
+  internal/temporal     # инициализация клиента и воркеров Temporal
+  internal/app, cmd/    # связывание и точки входа (включая agentos-migrate, agentos-plan, agentos-pack)
+  pkg/agpkg, skillsync  # переиспользуемый кодек .agpkg v1 и библиотека 3-уровневой CoW-синхронизации навыков
 ```
 
 Два правила сохраняют границу честной: `agentos/control` никогда не импортирует `agentos/process` (агентные run'ы не знают бизнес-семантики), а `agentos/process` никогда не импортирует `agentos/control` (долговременные процессы существуют и без исполнения агентов). SQL живёт в `internal/repo/persistent/queries/*.sql` и компилируется `make sqlc` в типобезопасные связки — без ORM и без сборки SQL в рантайме.
@@ -266,7 +274,7 @@ make check-import-boundary        # нейтральность публичны�
 make check-workflow-determinism   # детерминизм Temporal workflow
 ```
 
-Конфигурация по 12-factor, только переменные окружения — см. [config/config.go](config/config.go) и [.env.example](.env.example). Миграции организованы в пять независимых встроенных модулей без внешних ключей и привязки к схеме `public` в [`migrations/`](migrations/) (`control`, `governance`, `conversation`, `metering`, `rls`), каждый со своей таблицей версий `schema_migrations_<module>`, поэтому хост-приложение может устанавливать только нужные модули (`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`). Трейсинг — OpenTelemetry (`TRACING_ENABLED`), метрики — Prometheus, логи — zerolog. Архитектурные правила, стандарты кода и чек-лист PR описаны в [CONTRIBUTING.md](CONTRIBUTING.md), а актуальный план рефакторинга — в [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md).
+Конфигурация по 12-factor, только переменные окружения — см. [config/config.go](config/config.go) и [.env.example](.env.example). Миграции организованы в семь независимых встроенных модулей без внешних ключей и привязки к схеме `public` в [`migrations/`](migrations/) (`control`, `governance`, `conversation`, `metering`, `catalog`, `channel`, `rls`), каждый со своей таблицей версий `schema_migrations_<module>`, поэтому хост-приложение может устанавливать только нужные модули (`AGENTOS_MIGRATION_MODULES` / `cmd/agentos-migrate`). Трейсинг — OpenTelemetry (`TRACING_ENABLED`), метрики — Prometheus, логи — zerolog. Архитектурные правила, стандарты кода и чек-лист PR описаны в [CONTRIBUTING.md](CONTRIBUTING.md), а актуальный план рефакторинга и документация хабов P3 — в [docs/architecture/refactor-roadmap.md](docs/architecture/refactor-roadmap.md).
 
 ## Перспективы
 

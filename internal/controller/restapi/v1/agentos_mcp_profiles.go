@@ -179,18 +179,9 @@ func (r *V1) deleteAgentOSMCPProfile(ctx *fiber.Ctx) error {
 		return errorResponse(ctx, http.StatusNotFound, "agentos mcp hub catalog is not configured")
 	}
 
-	profileID := strings.TrimSpace(ctx.Params("profile_id"))
-
-	_, scope, ok := r.tenantObjectFromRequest(ctx, ctx.Query("project_id"), "mcp:manage", "mcp_profile", profileID)
-	if !ok {
-		return nil
-	}
-
-	if err := r.mcpProfiles.Delete(ctx.UserContext(), scope.AccountID, scope.ProjectID, profileID); err != nil {
-		return mcpProfileError(ctx, err)
-	}
-
-	return ctx.SendStatus(http.StatusNoContent)
+	return r.deleteTenantObject(ctx, "profile_id", "mcp:manage", "mcp_profile", func(accountID, projectID, objectID string) error {
+		return r.mcpProfiles.Delete(ctx.UserContext(), accountID, projectID, objectID)
+	}, mcpProfileError)
 }
 
 // @Summary     Evaluate an MCP tool call against profile policy

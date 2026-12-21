@@ -17,6 +17,7 @@ import (
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi"
 	restapiv1 "github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1"
 	agentfwruntime "github.com/TekkenSteve/GoAgent/internal/temporal/runtime"
+	channelpkg "github.com/TekkenSteve/GoAgent/internal/usecase/channel"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	mcppkg "github.com/TekkenSteve/GoAgent/internal/usecase/mcp"
 	skillpkg "github.com/TekkenSteve/GoAgent/internal/usecase/skill"
@@ -40,6 +41,7 @@ type httpServerDeps struct {
 	usageFacts      restapiv1.UsageFactService
 	mcpProfileStore mcppkg.ProfileStore
 	skillHubStore   skillpkg.Store
+	channelStore    channelpkg.Store
 }
 
 // initAuth builds the HTTP surface's authentication and authorization
@@ -134,27 +136,41 @@ func buildV1RouteOptions(deps *httpServerDeps, authDeps restapi.AuthDeps) []rest
 		relationStore = fga.Client()
 	}
 
-	if deps.mcpProfileStore != nil {
-		mcpOpts := []mcppkg.Option{mcppkg.WithAuthorizer(authDeps.Authorizer)}
-		if relationStore != nil {
-			mcpOpts = append(mcpOpts, mcppkg.WithRelationStore(relationStore))
-		}
-
-		if deps.platformRuntime != nil {
-			mcpOpts = append(mcpOpts, mcppkg.WithGovernance(deps.platformRuntime))
-		}
-
-		routeOpts = append(routeOpts, restapiv1.WithMCPProfiles(mcppkg.NewService(deps.mcpProfileStore, mcpOpts...)))
+	mcpSvc := buildMCPService(deps, authDeps.Authorizer, relationStore)
+	if mcpSvc != nil {
+		routeOpts = append(routeOpts, restapiv1.WithMCPProfiles(mcpSvc))
 	}
 
-	if opt := buildSkillHubRouteOption(deps, authDeps.Authorizer, relationStore); opt != nil {
-		routeOpts = append(routeOpts, opt)
+	skillSvc := buildSkillHubService(deps, authDeps.Authorizer, relationStore)
+	if skillSvc != nil {
+		routeOpts = append(routeOpts, restapiv1.WithSkillHub(skillSvc))
+	}
+
+	if channelSvc := buildChannelService(deps, authDeps.Authorizer, relationStore, mcpSvc, skillSvc); channelSvc != nil {
+		routeOpts = append(routeOpts, restapiv1.WithChannels(channelSvc))
 	}
 
 	return routeOpts
 }
 
-func buildSkillHubRouteOption(deps *httpServerDeps, authorizer agentoscore.Authorizer, relationStore authz.RelationStore) restapiv1.RouteOption {
+func buildMCPService(deps *httpServerDeps, authorizer agentoscore.Authorizer, relationStore authz.RelationStore) *mcppkg.Service {
+	if deps.mcpProfileStore == nil {
+		return nil
+	}
+
+	opts := []mcppkg.Option{mcppkg.WithAuthorizer(authorizer)}
+	if relationStore != nil {
+		opts = append(opts, mcppkg.WithRelationStore(relationStore))
+	}
+
+	if deps.platformRuntime != nil {
+		opts = append(opts, mcppkg.WithGovernance(deps.platformRuntime))
+	}
+
+	return mcppkg.NewService(deps.mcpProfileStore, opts...)
+}
+
+func buildSkillHubService(deps *httpServerDeps, authorizer agentoscore.Authorizer, relationStore authz.RelationStore) *skillpkg.Service {
 	if deps.skillHubStore == nil {
 		return nil
 	}
@@ -166,10 +182,49 @@ func buildSkillHubRouteOption(deps *httpServerDeps, authorizer agentoscore.Autho
 		return nil
 	}
 
-	skillOpts := []skillpkg.Option{skillpkg.WithAuthorizer(authorizer)}
+	opts := []skillpkg.Option{skillpkg.WithAuthorizer(authorizer)}
 	if relationStore != nil {
-		skillOpts = append(skillOpts, skillpkg.WithRelationStore(relationStore))
+		opts = append(opts, skillpkg.WithRelationStore(relationStore))
 	}
 
-	return restapiv1.WithSkillHub(skillpkg.NewService(deps.skillHubStore, skillBlobAdapter{blobs: blobs}, skillOpts...))
+	if keys, err := deps.cfg.AgentOS.SkillImportKeys(); err == nil && (len(keys.DecryptKey) > 0 || len(keys.VerifyPublicKey) > 0 || keys.RequireSignature) {
+		opts = append(opts, skillpkg.WithImportKeys(keys.DecryptKey, keys.VerifyPublicKey, keys.RequireSignature))
+	}
+
+	return skillpkg.NewService(deps.skillHubStore, skillBlobAdapter{blobs: blobs}, opts...)
+}
+
+func buildChannelService(
+	deps *httpServerDeps,
+	authorizer agentoscore.Authorizer,
+	relationStore authz.RelationStore,
+	mcpSvc *mcppkg.Service,
+	skillSvc *skillpkg.Service,
+) *channelpkg.Service {
+	if deps.channelStore == nil {
+		return nil
+	}
+
+	opts := []channelpkg.Option{channelpkg.WithAuthorizer(authorizer)}
+	if relationStore != nil {
+		opts = append(opts, channelpkg.WithRelationStore(relationStore))
+	}
+
+	if deps.agentOSRuntime != nil {
+		opts = append(opts, channelpkg.WithRunDispatcher(deps.agentOSRuntime))
+	}
+
+	if deps.platformRuntime != nil {
+		opts = append(opts, channelpkg.WithApprovalResolver(deps.platformRuntime))
+	}
+
+	if mcpSvc != nil {
+		opts = append(opts, channelpkg.WithMCPResolver(mcpSvc))
+	}
+
+	if skillSvc != nil {
+		opts = append(opts, channelpkg.WithSkillResolver(skillSvc))
+	}
+
+	return channelpkg.NewService(deps.channelStore, opts...)
 }

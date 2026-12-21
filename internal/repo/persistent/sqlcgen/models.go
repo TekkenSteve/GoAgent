@@ -200,6 +200,75 @@ type AuditLog struct {
 	RowHash        string
 }
 
+type ChannelAuditEvent struct {
+	EventID        string
+	AccountID      string
+	ProjectID      string
+	InstanceID     string
+	BindingID      string
+	Platform       string
+	ChatScope      string
+	ExternalChatID string
+	ExternalUserID string
+	EventKind      string
+	Decision       string
+	Reason         string
+	RunID          string
+	ActionID       string
+	Metadata       []byte
+	CreatedAt      time.Time
+}
+
+type ChannelBinding struct {
+	BindingID         string
+	AccountID         string
+	ProjectID         string
+	InstanceID        string
+	ChatScope         string
+	ExternalChatID    string
+	TriggerMode       string
+	TriggerPrefix     string
+	AllowedUserIds    []byte
+	TargetBackendKind string
+	TargetBackendName string
+	AgentID           string
+	ModelRef          string
+	McpProfileID      string
+	SystemPrompt      string
+	Enabled           bool
+	Metadata          []byte
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type ChannelInstance struct {
+	InstanceID      string
+	AccountID       string
+	ProjectID       string
+	Platform        string
+	BotName         string
+	GatewayKind     string
+	GatewayEndpoint string
+	ExternalBotID   string
+	RateLimitRpm    int32
+	Enabled         bool
+	Metadata        []byte
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type ChannelThreadLink struct {
+	LinkID           string
+	AccountID        string
+	ProjectID        string
+	InstanceID       string
+	ExternalChatID   string
+	ExternalThreadID string
+	ThreadID         string
+	ActiveRunID      string
+	UpdatedAt        time.Time
+}
+
 type GovernedAction struct {
 	ActionID       string
 	AccountID      string
