@@ -82,7 +82,8 @@ make run
 
 - REST API：`http://127.0.0.1:8080` —— [`/healthz`](http://127.0.0.1:8080/healthz)、[`/metrics`](http://127.0.0.1:8080/metrics)、[`/swagger`](http://127.0.0.1:8080/swagger)
 - 可选平台中枢：`make compose-up-gateway`（Bifrost 大模型 + MCP 中枢 `:8088`）、`make compose-up-authz`（OpenFGA `:8085`）、`make compose-up-im`（Koishi + Satori IM 控制台 `:5140`）
-- Docker 全栈：`make compose-up-all`
+- Docker 核心栈（自动迁移）：`make compose-up-all`
+- 一键拉起全套（应用 + 迁移 + Bifrost + OpenFGA + Koishi IM）：`make compose-up-full`
 - 集成测试（容器网络内）：`make compose-up-integration-test`
 
 ## 问题

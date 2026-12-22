@@ -21,6 +21,7 @@ settings than CI. Use the target, not the tool.
 | Start dependencies (db, redis, centrifugo, temporal) | `make compose-up` | `docker compose up` |
 | Start optional platform hubs (Bifrost / OpenFGA / Koishi IM) | `make compose-up-gateway` / `make compose-up-authz` / `make compose-up-im` | — |
 | Start the whole stack incl. app | `make compose-up-all` | — |
+| Start everything incl. app + all platform hubs (Bifrost + OpenFGA + Koishi) | `make compose-up-full` | — |
 | Integration tests (in the compose network) | `make compose-up-integration-test` | `make integration-test` — see traps |
 | Mixed-backend integration suite | `make compose-up-mixed-backend-integration-test` | — |
 | Tear down | `make compose-down` | — |

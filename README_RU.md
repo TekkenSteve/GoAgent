@@ -83,7 +83,8 @@ make run
 
 - REST API: `http://127.0.0.1:8080` — [`/healthz`](http://127.0.0.1:8080/healthz), [`/metrics`](http://127.0.0.1:8080/metrics), [`/swagger`](http://127.0.0.1:8080/swagger)
 - Опциональные платформенные хабы: `make compose-up-gateway` (Bifrost LLM + MCP Hub `:8088`), `make compose-up-authz` (OpenFGA `:8085`), `make compose-up-im` (Koishi + Satori IM Console `:5140`)
-- Полный стек в Docker: `make compose-up-all`
+- Основной стек в Docker (с автомиграциями): `make compose-up-all`
+- Всё одной командой (app + миграции + Bifrost + OpenFGA + Koishi IM): `make compose-up-full`
 - Интеграционные тесты (внутри контейнерной сети): `make compose-up-integration-test`
 
 ## Проблема

@@ -10,6 +10,7 @@ endif
 GO ?= go
 
 BASE_STACK = docker compose -f docker-compose.dev.yml
+HUB_PROFILES = --profile gateway --profile authz --profile im
 INTEGRATION_TEST_STACK = $(BASE_STACK) -f docker-compose-integration-test.yml
 ALL_STACK = $(INTEGRATION_TEST_STACK)
 
@@ -35,11 +36,11 @@ dev-secrets: ### create .env with freshly generated development credentials (run
 	fi
 .PHONY: dev-secrets
 
-compose-up: ### Run docker compose (without backend and reverse proxy)
-	$(BASE_STACK) up --build -d db redis centrifugo temporal temporal-create-namespace && docker compose logs -f
+compose-up: ### Start core dependencies (Postgres, Redis, Centrifugo, NATS, Temporal)
+	$(BASE_STACK) up -d db redis centrifugo nats nats-create-streams temporal temporal-admin-tools temporal-create-namespace
 .PHONY: compose-up
 
-compose-up-gateway: ### Start standalone Bifrost AI Gateway hub on http://127.0.0.1:8088
+compose-up-gateway: ### Start standalone Bifrost AI Gateway + MCP hub on http://127.0.0.1:8088
 	$(BASE_STACK) --profile gateway up -d bifrost
 .PHONY: compose-up-gateway
 
@@ -59,9 +60,24 @@ byo-agent-demo: ### Run Bring-Your-Own Python SOC agent demo over HTTP backend
 	./scripts/byo-agent-demo.sh
 .PHONY: byo-agent-demo
 
-compose-up-all: ### Run docker compose (with backend and reverse proxy)
+compose-up-all: ### Build, migrate, and start GoAgent core stack (app + nginx + dependencies)
 	$(BASE_STACK) up --build -d
 .PHONY: compose-up-all
+
+compose-up-full: ### Build, migrate, bootstrap OpenFGA, and start GoAgent + ALL hubs (Bifrost, OpenFGA, Koishi IM)
+	$(BASE_STACK) $(HUB_PROFILES) up --build -d
+	@./scripts/openfga/bootstrap.sh --wait 30s
+	@echo ""
+	@echo "GoAgent full stack is up:"
+	@echo "  GoAgent Swagger UI   : http://127.0.0.1:8080/swagger/index.html"
+	@echo "  GoAgent Healthz      : http://127.0.0.1:8080/healthz"
+	@echo "  Temporal Web UI      : http://127.0.0.1:8233"
+	@echo "  Centrifugo Admin UI  : http://127.0.0.1:8000"
+	@echo "  Bifrost LLM+MCP Hub  : http://127.0.0.1:8088  (first-boot setup token: $(or $(BIFROST_SETUP_TOKEN),goagent-dev-setup-token))"
+	@echo "  OpenFGA Playground   : http://127.0.0.1:3005/playground  (API: http://127.0.0.1:8085)"
+	@echo "  Koishi IM Console    : http://127.0.0.1:5140"
+	@echo "  NATS Monitor         : http://127.0.0.1:8222"
+.PHONY: compose-up-full
 
 compose-up-integration-test: ### Run docker compose with integration test
 	exit_code=0; \
@@ -79,8 +95,8 @@ compose-up-mixed-backend-integration-test: ### Run docker compose mixed AgentOS 
 	exit $$exit_code
 .PHONY: compose-up-mixed-backend-integration-test
 
-compose-down: ### Down docker compose
-	$(ALL_STACK) down --remove-orphans
+compose-down: ### Tear down docker compose stack including all optional platform hubs
+	$(ALL_STACK) $(HUB_PROFILES) down --remove-orphans
 .PHONY: compose-down
 
 swag-v1: ### swag init
