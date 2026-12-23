@@ -16,6 +16,7 @@ import (
 	"github.com/TekkenSteve/GoAgent/internal/authz"
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi"
 	restapiv1 "github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1"
+	goredis "github.com/TekkenSteve/GoAgent/internal/pkg/redis"
 	agentfwruntime "github.com/TekkenSteve/GoAgent/internal/temporal/runtime"
 	channelpkg "github.com/TekkenSteve/GoAgent/internal/usecase/channel"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
@@ -29,6 +30,7 @@ import (
 type httpServerDeps struct {
 	cfg             *config.Config
 	logger          *logger.Logger
+	rdb             *goredis.Redis
 	cancelWorkflow  restapiv1.CancelWorkflowFn
 	signalWorkflow  restapiv1.SignalWorkflowFn
 	templateUC      *templatepkg.UseCase
@@ -224,6 +226,10 @@ func buildChannelService(
 
 	if skillSvc != nil {
 		opts = append(opts, channelpkg.WithSkillResolver(skillSvc))
+	}
+
+	if deps.rdb != nil {
+		opts = append(opts, channelpkg.WithRateLimiter(channelpkg.NewValkeyRateLimiter(deps.rdb)))
 	}
 
 	return channelpkg.NewService(deps.channelStore, opts...)

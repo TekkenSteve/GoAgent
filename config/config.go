@@ -99,6 +99,7 @@ type (
 
 	// AgentOS -.
 	AgentOS struct {
+		MigrationModules                        string `env:"AGENTOS_MIGRATION_MODULES" envDefault:""`
 		ArtifactStoreBackend                    string `env:"AGENTOS_ARTIFACT_STORE_BACKEND,required"`
 		ArtifactStoreLocalRoot                  string `env:"AGENTOS_ARTIFACT_STORE_LOCAL_ROOT"`
 		ArtifactStoreS3Bucket                   string `env:"AGENTOS_ARTIFACT_STORE_S3_BUCKET"`

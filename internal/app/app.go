@@ -4,7 +4,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 
 	"github.com/TekkenSteve/GoAgent/config"
@@ -67,12 +66,13 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 	deps := &httpServerDeps{
 		cfg:            cfg,
 		logger:         l,
+		rdb:            infra.rdb,
 		templateUC:     infra.templateUC,
 		eventIngest:    infra.eventIngest,
 		runEventReader: temporalrepo.NewAgentOSRunEventRepo(infra.pg),
 	}
 
-	if enabledModules, err := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES")); err == nil {
+	if enabledModules, err := migrations.ParseModules(cfg.AgentOS.MigrationModules); err == nil {
 		if slices.Contains(enabledModules, migrations.ModuleMetering) {
 			deps.usageFacts = billingpkg.NewFactRecorder(temporalrepo.NewUsageFactRepo(infra.pg))
 		}

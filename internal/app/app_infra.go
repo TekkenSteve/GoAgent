@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 
 	agentosroot "github.com/TekkenSteve/GoAgent/agentos"
 	agentostemporal "github.com/TekkenSteve/GoAgent/agentos/temporal"
@@ -58,7 +57,7 @@ func initInfrastructure(cfg *config.Config, l *logger.Logger) *appInfrastructure
 	// Refuse to serve against a schema this build does not cover. A library
 	// newer than its database fails in ways that do not name the cause; this
 	// names it before the first request.
-	checkModules, parseErr := migrations.ParseModules(os.Getenv("AGENTOS_MIGRATION_MODULES"))
+	checkModules, parseErr := migrations.ParseModules(cfg.AgentOS.MigrationModules)
 	if parseErr != nil {
 		pg.Close()
 		l.Fatal(fmt.Errorf("app - Run - parse AGENTOS_MIGRATION_MODULES: %w", parseErr))
