@@ -63,7 +63,7 @@ func initInfrastructure(cfg *config.Config, l *logger.Logger) *appInfrastructure
 		l.Fatal(fmt.Errorf("app - Run - parse AGENTOS_MIGRATION_MODULES: %w", parseErr))
 	}
 
-	if statuses, schemaErr := agentosroot.CheckModules(context.Background(), pg.Pool, checkModules...); schemaErr != nil {
+	if statuses, schemaErr := agentosroot.CheckModules(postgres.WithSystemTenant(context.Background()), pg.Pool, checkModules...); schemaErr != nil {
 		var failed agentosroot.SchemaStatus
 		if len(statuses) > 0 {
 			failed = statuses[len(statuses)-1]

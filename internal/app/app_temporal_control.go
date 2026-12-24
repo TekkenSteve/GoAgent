@@ -401,7 +401,7 @@ func startAgentOSPlanMetricsExporter(l logger.Interface, cfg *config.Config, pla
 	}
 
 	loop, err := agentosplan.StartPlanMetricsExporterLoop(
-		context.Background(),
+		postgres.WithSystemTenant(context.Background()),
 		exporter,
 		&agentosplan.PlanMetricsExporterLoopConfig{
 			Interval: time.Duration(cfg.AgentOS.PlanMetricsExporterIntervalSeconds) * time.Second,
@@ -454,7 +454,7 @@ func startAgentOSPlanCommandRecovery(l logger.Interface, cfg *config.AgentOS, pl
 	}
 
 	loop, err := agentostemporal.StartPlanCommandRecovery(
-		context.Background(),
+		postgres.WithSystemTenant(context.Background()),
 		recoverer,
 		agentostemporal.PlanCommandRecoveryLoopConfig{
 			Interval:           time.Duration(cfg.PlanCommandRecoveryIntervalSeconds) * time.Second,

@@ -51,12 +51,3 @@ type Step struct {
 	Result    map[string]any `json:"result,omitempty"` // populated after execution
 	Error     string         `json:"error,omitempty"`  // failure reason
 }
-
-// StepResult is the typed output from executing a step.
-type StepResult struct {
-	StepID     string         `json:"step_id"`
-	StepType   StepType       `json:"step_type"`
-	Data       map[string]any `json:"data,omitempty"`
-	Mutation   *StepMutation  `json:"mutation,omitempty"`    // from OnResult
-	EvalResult string         `json:"eval_result,omitempty"` // StepEval branch key
-}

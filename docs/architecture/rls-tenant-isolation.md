@@ -1,11 +1,14 @@
 # Tenant isolation backstop — RLS design and activation plan
 
-> Status: **the database layer is landed and proven; the application wiring is staged.**
-> The embedded `rls` module (`migrations/rls/20261209000001_init.up.sql`) dynamically creates the
-> policies for whichever tenant tables are installed in `current_schema()` plus the restricted
-> `goagent_app` role, and `TestTenantRLSIsolation` proves they bite. The application still
-> connects with the DSN owner today, so the backstop is **not yet enforced for the app
-> connection** — this document is the honest record of that state and the plan to close it.
+> Status: **the database layer AND `internal/pkg/postgres` pool hooks + HTTP auth / platform-loop context wiring are landed and proven (`TestTenantRLSIsolation` and `TestTenantRLSPoolHooks`).**
+> The embedded `rls` module (`migrations/rls/`) dynamically creates the policies for whichever
+> tenant tables are installed in `current_schema()` plus the restricted `goagent_app` role.
+> `internal/pkg/postgres.New` installs fail-closed `PrepareConn`/`AfterRelease` GUC hooks,
+> `internal/controller/restapi/middleware` binds the verified principal's `account_id` onto
+> `ctx.UserContext()`, and platform background loops run under `postgres.WithSystemTenant`.
+> Remaining cutover work before switching production DSNs to `goagent_app` is noted below
+> (standalone `agentos/conversation` pool hooks, Temporal activity context propagation, and
+> join-only tables without `account_id`).
 > Reference: [`agentos-hardening-plan.md`](agentos-hardening-plan.md) D3 (行级隔离是硬要求).
 
 ## Why RLS when every query already scopes by tenant

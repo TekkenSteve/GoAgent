@@ -60,13 +60,6 @@ type OrchestrationInput struct {
 	ContinuePolicy ContinuePolicy `json:"continue_policy"`
 }
 
-// OrchestrationResult is the output of OrchestrationWorkflow.
-type OrchestrationResult struct {
-	RunID   string         `json:"run_id"`
-	Steps   []Step         `json:"steps"` // final step queue with statuses
-	Summary map[string]any `json:"summary"`
-}
-
 // ContinuePolicy limits orchestration depth and duration.
 type ContinuePolicy struct {
 	MaxDepth  int `json:"max_depth"`  // max step queue length

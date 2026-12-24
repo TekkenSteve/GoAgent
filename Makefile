@@ -208,7 +208,7 @@ sqlc: ### generate type-safe SQL bindings from queries/*.sql
 
 sqlc-check: ### fail when generated SQL bindings are stale
 	$(GO) tool sqlc generate
-	@git diff --exit-code -- internal/repo/persistent/sqlcgen || (echo "sqlcgen is stale: run 'make sqlc' and commit the result" >&2; exit 1)
+	@git diff --exit-code -- internal/repo/persistent/sqlcgen agentos/conversation/internal/convsql || (echo "sqlcgen is stale: run 'make sqlc' and commit the result" >&2; exit 1)
 .PHONY: sqlc-check
 
 MIGRATE_MODULE ?= control

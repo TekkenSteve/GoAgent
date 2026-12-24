@@ -112,6 +112,67 @@ func TestTenantRLSIsolation(t *testing.T) {
 	})
 }
 
+// TestTenantRLSPoolHooks proves internal/pkg/postgres's BeforeAcquire and
+// AfterRelease hooks enforce tenant isolation and prevent GUC bleed across
+// reused pooled connections (MaxPoolSize(1)) when connected as goagent_app.
+func TestTenantRLSPoolHooks(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	admin, appDSN := newRLSIntegrationDB(t)
+
+	seedRLSTenantRow(t, ctx, admin, "thread-alpha", rlsTenantAlpha)
+	seedRLSTenantRow(t, ctx, admin, "thread-beta", rlsTenantBeta)
+
+	appPool, err := postgres.New(appDSN, postgres.MaxPoolSize(1), postgres.ConnAttempts(1), postgres.ConnTimeout(100*time.Millisecond))
+	if err != nil {
+		t.Fatalf("postgres.New(appDSN): %v", err)
+	}
+
+	t.Cleanup(appPool.Close)
+
+	assertPoolCount := func(queryCtx context.Context, want int, label string) {
+		t.Helper()
+
+		var got int
+		if err := appPool.Pool.QueryRow(queryCtx, "SELECT count(*) FROM agentos_threads").Scan(&got); err != nil {
+			t.Fatalf("%s: count agentos_threads: %v", label, err)
+		}
+
+		if got != want {
+			t.Fatalf("%s: saw %d rows, want %d", label, got, want)
+		}
+	}
+
+	// 1. Unmarked context fails closed.
+	assertPoolCount(ctx, 0, "unmarked context")
+
+	_, err = appPool.Pool.Exec(ctx, "INSERT INTO agentos_threads (thread_id, account_id, project_id) VALUES ('thread-gamma', $1, 'proj-1')", rlsTenantGamma)
+
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != rlsPolicyViolationCode {
+		t.Fatalf("unmarked INSERT: want RLS violation (%s), got %v", rlsPolicyViolationCode, err)
+	}
+
+	// 2. Tenant context sees only alpha and can mutate only alpha.
+	alphaCtx := postgres.WithTenantAccount(ctx, rlsTenantAlpha)
+	assertPoolCount(alphaCtx, 1, "tenant alpha context")
+
+	tag, err := appPool.Pool.Exec(alphaCtx, "UPDATE agentos_threads SET next_sequence = 1 WHERE account_id = $1", rlsTenantBeta)
+	if err != nil || tag.RowsAffected() != 0 {
+		t.Fatalf("alpha cross-tenant UPDATE = (%d, %v), want (0, nil)", tag.RowsAffected(), err)
+	}
+
+	// 3. Reusing the single physical connection with an unmarked context stays
+	// fail-closed (proves AfterRelease + BeforeAcquire cleared app.account_id).
+	assertPoolCount(ctx, 0, "unmarked context after alpha release")
+
+	// 4. Switching to tenant beta sees only beta, and system context sees both.
+	assertPoolCount(postgres.WithTenantAccount(ctx, rlsTenantBeta), 1, "tenant beta context")
+	assertPoolCount(postgres.WithSystemTenant(ctx), 2, "system context")
+	assertPoolCount(ctx, 0, "unmarked context after system release")
+}
+
 // newRLSIntegrationDB creates the throwaway database, applies the migration
 // chain (including the RLS migration), hands the application role a test
 // password, and returns the admin pool plus the restricted-role DSN.
@@ -204,17 +265,11 @@ func setRLSConfig(t *testing.T, ctx context.Context, conn *pgx.Conn, name, value
 	}
 }
 
-// seedRLSTenantRow writes through the owner path the way platform components
-// do once wired: an explicit system marker on the session, which the policy
-// accepts regardless of the seeding tenant.
+// seedRLSTenantRow writes through the owner pool under explicit system RLS mode.
 func seedRLSTenantRow(t *testing.T, ctx context.Context, admin *postgres.Postgres, threadID, accountID string) {
 	t.Helper()
 
-	if _, err := admin.Pool.Exec(ctx, "SELECT set_config('app.tenant_mode', 'system', false)"); err != nil {
-		t.Fatalf("set owner system marker: %v", err)
-	}
-
-	if _, err := admin.Pool.Exec(ctx, "INSERT INTO agentos_threads (thread_id, account_id, project_id) VALUES ($1, $2, 'proj-1')", threadID, accountID); err != nil {
+	if _, err := admin.Pool.Exec(postgres.WithSystemTenant(ctx), "INSERT INTO agentos_threads (thread_id, account_id, project_id) VALUES ($1, $2, 'proj-1')", threadID, accountID); err != nil {
 		t.Fatalf("seed thread %s for %s: %v", threadID, accountID, err)
 	}
 }

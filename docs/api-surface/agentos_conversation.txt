@@ -126,12 +126,11 @@ func (r *Runtime) SubscribeThread(ctx context.Context, scope agentos.ThreadStrea
 		return nil, err
 	}
 
-	var exists bool
-
-	err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM agentos_threads WHERE thread_id = $1 AND account_id = $2 AND project_id = $3
-		)`, scope.ThreadID, scope.AccountID, scope.ProjectID).Scan(&exists)
+	exists, err := convsql.New(r.pool).ThreadExistsForTenant(ctx, convsql.ThreadExistsForTenantParams{
+		ThreadID:  scope.ThreadID,
+		AccountID: scope.AccountID,
+		ProjectID: scope.ProjectID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("agentos conversation: authorize subscription: %w", err)
 	}

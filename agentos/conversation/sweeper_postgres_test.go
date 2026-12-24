@@ -287,23 +287,13 @@ func loadRun(ctx context.Context, t *testing.T, runtime *Runtime, runID string) 
 func loadEventBySource(ctx context.Context, t *testing.T, runtime *Runtime, threadID, sourceEventID string) agentos.ConversationEvent {
 	t.Helper()
 
-	rows, err := runtime.pool.Query(ctx, `
-		SELECT event_id, thread_id, run_id, process_id, sequence, source_event_id,
-		       source_sequence, event_type, occurred_at, payload
-		FROM agentos_conversation_events
-		WHERE thread_id = $1 AND source_event_id = $2`, threadID, sourceEventID)
+	event, found, err := eventBySource(ctx, runtime.pool, threadID, sourceEventID)
 	if err != nil {
 		t.Fatalf("load event: %v", err)
 	}
-	defer rows.Close()
 
-	if !rows.Next() {
+	if !found {
 		t.Fatalf("event %s not found on thread %s", sourceEventID, threadID)
-	}
-
-	event, err := scanEvent(rows)
-	if err != nil {
-		t.Fatalf("scan event: %v", err)
 	}
 
 	return event

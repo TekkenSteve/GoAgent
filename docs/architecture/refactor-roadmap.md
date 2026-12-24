@@ -39,6 +39,6 @@
 
 ## Incremental Backlog
 
-1. Activate `goagent_app` pool hooks in `internal/pkg/postgres` and `agentos/conversation` per [`rls-tenant-isolation.md`](rls-tenant-isolation.md).
+1. Finish remaining `goagent_app` RLS cutover items in [`rls-tenant-isolation.md`](rls-tenant-isolation.md) (`internal/pkg/postgres` pool hooks + HTTP auth/background-loop contexts are landed; remaining: standalone `agentos/conversation` pool hooks & Temporal activity contexts).
 2. Add a thin runnable Python LangGraph or OpenAI Agents SDK example under `examples/http-backend/` alongside `python-soc-agent`.
 3. Consolidate `internal/usecase/agentosplan/plan_store_memory.go` validation helpers with Postgres repository tests if memory-store drift becomes painful.

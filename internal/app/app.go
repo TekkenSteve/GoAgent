@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/TekkenSteve/GoAgent/config"
+	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	billingpkg "github.com/TekkenSteve/GoAgent/internal/usecase/billing"
 	"github.com/TekkenSteve/GoAgent/migrations"
@@ -29,9 +30,13 @@ func Run(cfg *config.Config) {
 	infra := initInfrastructure(cfg, l)
 	defer infra.Close(l)
 
+	// Platform background loops legitimately span tenants (outbox drainers,
+	// approval-expiry sweep, cross-town ingress) and run under system RLS mode.
+	systemCtx := postgres.WithSystemTenant(ctx)
+
 	// Drain domain outboxes into the event log; registered ahead of the Temporal
 	// components so shutdown stops producers, then the drainer, then the pools.
-	defer startAppEventBackbone(ctx, l, cfg, infra.pg)()
+	defer startAppEventBackbone(systemCtx, l, cfg, infra.pg)()
 
 	tc := initTemporalComponents(l, cfg, infra)
 	if tc != nil {
@@ -41,11 +46,11 @@ func Run(cfg *config.Config) {
 	// Expire governed-action approvals whose deadline passed. Registered
 	// after the platform runtimes it reads from, so shutdown stops the sweep
 	// before the Temporal components it depends on go away.
-	defer startAgentOSApprovalExpirySweepForComponents(ctx, l, tc)()
+	defer startAgentOSApprovalExpirySweepForComponents(systemCtx, l, tc)()
 
 	// Bridge friend-cell facts into Temporal. Registered after tc.Stop so
 	// shutdown stops consuming before the client it calls goes away.
-	defer startAppIngressForComponents(ctx, l, cfg, tc)()
+	defer startAppIngressForComponents(systemCtx, l, cfg, tc)()
 
 	logActiveRuntime(l, tc)
 
