@@ -1,17 +1,4 @@
 services:
-  mock-llm:
-    container_name: mock-llm
-    platform: linux/amd64
-    build:
-      context: ./integration-test/mock-llm
-      dockerfile: Dockerfile
-    ports:
-      - "18082:8080"
-    networks:
-      app_network:
-        aliases:
-          - mock-llm.lvh.me
-
   mock-agent-backends:
     container_name: mock-agent-backends
     platform: linux/amd64
@@ -43,26 +30,8 @@ services:
         aliases:
           - mock-agent-backends.lvh.me
 
-  migrate:
-    container_name: migrate
-    platform: linux/amd64
-    build:
-      context: .
-      args:
-        TARGET: agentos-migrate
-    environment:
-      PG_URL: "postgres://user@db:5432/db"
-      AGENTOS_MIGRATIONS_URL: "file://migrations"
-    depends_on:
-      db:
-        condition: service_healthy
-    networks:
-      app_network:
-        aliases:
-          - migrate.lvh.me
-
   app:
-    restart: always
+    restart: on-failure:5
     environment:
       REDIS_URL: "redis://redis:6379"
       AGENTFW_ENABLED: "true"
@@ -71,12 +40,7 @@ services:
       AGENTFW_TEMPORAL_PLAN_ACTIVITY_TASK_QUEUE: "agentos-plan-activity"
       AGENTFW_TEMPORAL_PROCESS_CONTROL_TASK_QUEUE: "agentos-process-control"
       AGENTFW_TEMPORAL_PROCESS_ACTIVITY_TASK_QUEUE: "agentos-process-activity"
-      AGENTFW_TEMPORAL_NATIVE_CONTROL_TASK_QUEUE: "agentfw-native-control"
-      AGENTFW_TEMPORAL_NATIVE_LLM_TASK_QUEUE: "agentfw-native-llm"
-      AGENTFW_TEMPORAL_NATIVE_TOOL_TASK_QUEUE: "agentfw-native-tool"
-      AGENTFW_TEMPORAL_STREAM_TASK_QUEUE: "agentfw-stream"
       AGENTFW_TEMPORAL_NEXUS_TASK_QUEUE: "agentos-nexus"
-      AGENTFW_LLM_CONFIG_PATH: "/config/llm.yaml"
       # Cross-town ingress: one probe route so the suite can lock the bridge end
       # to end (integration-test/ingress_test.go). The workflow type is
       # deliberately unstaffed — what the bridge owes is the delivery into
@@ -87,13 +51,11 @@ services:
       AGENTFW_HTTP_BACKENDS_JSON: '[{"name":"mock-http","endpoint":"http://mock-agent-backends:8080"}]'
       AGENTFW_GRPC_BACKENDS_JSON: '[{"name":"mock-grpc","target":"mock-agent-backends:9090","insecure":true}]'
       AGENTOS_CAPABILITIES_JSON: '[{"backend":{"kind":"temporal_external","name":"mock-temporal"},"name":"run","controls":["cancel"]},{"backend":{"kind":"http","name":"mock-http"},"name":"run","controls":["pause","resume","cancel"]},{"backend":{"kind":"grpc","name":"mock-grpc"},"name":"run","controls":["pause","resume","cancel"]}]'
-    volumes:
-      - "./integration-test/mock-llm/llm-config.yaml:/config/llm.yaml"
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
-        condition: service_started
+        condition: service_healthy
       nats:
         condition: service_healthy
       nats-create-streams:
@@ -102,8 +64,6 @@ services:
         condition: service_healthy
       temporal-create-namespace:
         condition: service_completed_successfully
-      mock-llm:
-        condition: service_started
       mock-agent-backends:
         condition: service_healthy
     networks:
@@ -133,8 +93,6 @@ services:
       app:
         condition: service_started
       redis:
-        condition: service_started
-      mock-llm:
         condition: service_started
       mock-agent-backends:
         condition: service_healthy

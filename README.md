@@ -205,7 +205,6 @@ Versioned REST under `/v1`; full reference at [`/swagger`](http://127.0.0.1:8080
 | Metering & MCP Hub | `POST/GET /v1/agentos/usage-facts` · `POST/GET/DELETE /v1/agentos/mcp/profiles` · `POST /v1/agentos/mcp/profiles/{id}/evaluate` |
 | Skill Hub & `.agpkg` | `POST /v1/agentos/catalog/skills/releases` · `POST /import` · `PUT /bindings` · `POST /bindings/{id}/rollback` · `GET /manifest` (ETag 304) · `GET /blobs/{sha256}` |
 | IM Center | `POST/GET /v1/agentos/channels/instances` · `PUT/GET/DELETE /bindings` · `POST /inbound` · `POST /approvals/callback` · `GET /audits` |
-| Templates | `POST /v1/templates/import` · `GET /v1/templates/` |
 
 ## Project structure
 

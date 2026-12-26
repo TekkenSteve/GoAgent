@@ -27,8 +27,6 @@ sql:
       - "internal/repo/persistent/queries/action.sql"
       - "internal/repo/persistent/queries/ledger.sql"
       - "internal/repo/persistent/queries/artifact.sql"
-      - "internal/repo/persistent/queries/template.sql"
-      - "internal/repo/persistent/queries/agent.sql"
       - "internal/repo/persistent/queries/process.sql"
       - "internal/repo/persistent/queries/plan.sql"
     gen:

@@ -147,10 +147,6 @@ type (
 		TemporalPlanActivityTaskQueue    string `env:"AGENTFW_TEMPORAL_PLAN_ACTIVITY_TASK_QUEUE" envDefault:"agentos-plan-activity"`
 		TemporalProcessControlTaskQueue  string `env:"AGENTFW_TEMPORAL_PROCESS_CONTROL_TASK_QUEUE" envDefault:"agentos-process-control"`
 		TemporalProcessActivityTaskQueue string `env:"AGENTFW_TEMPORAL_PROCESS_ACTIVITY_TASK_QUEUE" envDefault:"agentos-process-activity"`
-		TemporalNativeControlTaskQueue   string `env:"AGENTFW_TEMPORAL_NATIVE_CONTROL_TASK_QUEUE" envDefault:"agentfw-native-control"`
-		TemporalNativeLLMTaskQueue       string `env:"AGENTFW_TEMPORAL_NATIVE_LLM_TASK_QUEUE" envDefault:"agentfw-native-llm"`
-		TemporalNativeToolTaskQueue      string `env:"AGENTFW_TEMPORAL_NATIVE_TOOL_TASK_QUEUE" envDefault:"agentfw-native-tool"`
-		TemporalStreamTaskQueue          string `env:"AGENTFW_TEMPORAL_STREAM_TASK_QUEUE" envDefault:"agentfw-stream"`
 		TemporalNexusTaskQueue           string `env:"AGENTFW_TEMPORAL_NEXUS_TASK_QUEUE" envDefault:"agentos-nexus"`
 		// Event backbone (NATS JetStream). An empty URL leaves it disabled,
 		// so a deployment without a fact log stays supported.
@@ -205,23 +201,6 @@ type (
 		MaxConcurrentWorkflowTaskPollers int `env:"AGENTFW_MAX_CONCURRENT_WORKFLOW_TASK_POLLERS" envDefault:"2"`
 		MaxConcurrentActivityTaskPollers int `env:"AGENTFW_MAX_CONCURRENT_ACTIVITY_TASK_POLLERS" envDefault:"2"`
 		MaxConcurrentActivityExecution   int `env:"AGENTFW_MAX_CONCURRENT_ACTIVITY_EXECUTION" envDefault:"100"`
-
-		// Delegation bounds. Every delegation level re-injects the delegate
-		// tool, so without a limit a prompt that talks an agent into
-		// delegating to itself builds an unbounded tree of paid LLM calls.
-		MaxDelegateDepth int `env:"AGENTFW_MAX_DELEGATE_DEPTH" envDefault:"3"`
-		// DelegateTokenBudget bounds what a run's whole delegation tree may
-		// spend. Zero means no token bound.
-		DelegateTokenBudget int64 `env:"AGENTFW_DELEGATE_TOKEN_BUDGET" envDefault:"0"`
-		// RunWorkflowTimeoutSeconds bounds one root workflow execution. It
-		// must comfortably exceed the await-user-input window, or a run
-		// waiting for a person would be killed instead of answered.
-		RunWorkflowTimeoutSeconds       int64 `env:"AGENTFW_RUN_WORKFLOW_TIMEOUT_SECONDS" envDefault:"172800"`
-		ContinueAsNewStepThreshold      int32 `env:"AGENTFW_CONTINUE_AS_NEW_STEP_THRESHOLD" envDefault:"80"`
-		ContinueAsNewHistoryThreshold   int   `env:"AGENTFW_CONTINUE_AS_NEW_HISTORY_THRESHOLD" envDefault:"10000"`
-		ContinueAsNewStateSizeThreshold int   `env:"AGENTFW_CONTINUE_AS_NEW_STATE_SIZE_THRESHOLD_BYTES" envDefault:"524288"`
-		ContinueAsNewWallClockSeconds   int   `env:"AGENTFW_CONTINUE_AS_NEW_WALL_CLOCK_THRESHOLD_SECONDS" envDefault:"3000"`
-		ContinueAsNewMaxContinuations   int32 `env:"AGENTFW_CONTINUE_AS_NEW_MAX_CONTINUATIONS" envDefault:"1000"`
 	}
 
 	// StreamCentrifugo configures the external Centrifugo data-plane bus. When

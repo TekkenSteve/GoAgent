@@ -34,7 +34,7 @@ func (r *Runtime) persistEvent(ctx context.Context, tx pgx.Tx, event *agentos.Ex
 		return agentos.ConversationEvent{}, projectionErr
 	}
 
-	stored, err := r.appendEvent(ctx, tx, event.ThreadID, event.RunID, run.ProcessID, event.SourceEventID, event.SourceSequence, event.EventType, event.OccurredAt, event.Payload)
+	stored, err := r.appendEvent(ctx, tx, event.ThreadID, run.AccountID, event.RunID, run.ProcessID, event.SourceEventID, event.SourceSequence, event.EventType, event.OccurredAt, event.Payload)
 	if err != nil {
 		return agentos.ConversationEvent{}, err
 	}
@@ -43,7 +43,7 @@ func (r *Runtime) persistEvent(ctx context.Context, tx pgx.Tx, event *agentos.Ex
 	// Before, the caller was told the turn failed and the fact was lost with
 	// it, which is how a steer turn disappeared silently.
 	if parked {
-		if err := deferProjection(ctx, tx, event.ThreadID, stored.Sequence, event.RunID, string(event.EventType)); err != nil {
+		if err := deferProjection(ctx, tx, event.ThreadID, run.AccountID, stored.Sequence, event.RunID, string(event.EventType)); err != nil {
 			return agentos.ConversationEvent{}, err
 		}
 	}
@@ -139,10 +139,11 @@ func applyEventProjectionIsolated(ctx context.Context, tx pgx.Tx, run *agentos.C
 }
 
 // deferProjection queues an event whose projection cannot be applied yet.
-func deferProjection(ctx context.Context, tx pgx.Tx, threadID string, sequence int64, runID, eventType string) error {
+func deferProjection(ctx context.Context, tx pgx.Tx, threadID, accountID string, sequence int64, runID, eventType string) error {
 	if err := convsql.New(tx).InsertDeferredProjection(ctx, convsql.InsertDeferredProjectionParams{
 		ThreadID:  threadID,
 		Sequence:  sequence,
+		AccountID: accountID,
 		RunID:     runID,
 		EventType: eventType,
 	}); err != nil {
@@ -170,10 +171,11 @@ func (r *Runtime) GetThreadSnapshot(ctx context.Context, scope agentos.ThreadSco
 		return agentos.ThreadSnapshot{}, err
 	}
 
+	tenantCtx := withTenantAccount(ctx, scope.AccountID)
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 
-	return withConversationTx(ctx, r.pool, &options, func(tx pgx.Tx) (agentos.ThreadSnapshot, error) {
-		return loadThreadSnapshot(ctx, tx, scope)
+	return withConversationTx(tenantCtx, r.pool, &options, func(tx pgx.Tx) (agentos.ThreadSnapshot, error) {
+		return loadThreadSnapshot(tenantCtx, tx, scope)
 	})
 }
 
@@ -250,7 +252,9 @@ func (r *Runtime) SubscribeThread(ctx context.Context, scope agentos.ThreadStrea
 		return nil, err
 	}
 
-	exists, err := convsql.New(r.pool).ThreadExistsForTenant(ctx, convsql.ThreadExistsForTenantParams{
+	tenantCtx := withTenantAccount(ctx, scope.AccountID)
+
+	exists, err := convsql.New(r.pool).ThreadExistsForTenant(tenantCtx, convsql.ThreadExistsForTenantParams{
 		ThreadID:  scope.ThreadID,
 		AccountID: scope.AccountID,
 		ProjectID: scope.ProjectID,
@@ -263,7 +267,7 @@ func (r *Runtime) SubscribeThread(ctx context.Context, scope agentos.ThreadStrea
 		return nil, ErrThreadNotFound
 	}
 
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancel(tenantCtx)
 	stopRuntimeCancel := context.AfterFunc(r.closeCtx, cancel)
 	sub := &subscription{events: make(chan core.Event, conversationSubscriberBuf), cancel: func() {
 		stopRuntimeCancel()

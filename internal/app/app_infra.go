@@ -13,7 +13,6 @@ import (
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
-	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
 	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/TekkenSteve/GoAgent/pkg/tracing"
@@ -24,9 +23,7 @@ type appInfrastructure struct {
 	rdb             *goredis.Redis
 	eventIngest     *eventing.Service
 	dataPlane       *agentostemporal.StreamingDataPlane
-	templateRepo    *temporalrepo.WorkflowTemplateRepo
 	runBackendIndex *temporalrepo.RunBackendIndexRepo
-	templateUC      *templatepkg.UseCase
 	fwCfg           agentfwconfig.Config
 }
 
@@ -76,9 +73,7 @@ func initInfrastructure(cfg *config.Config, l *logger.Logger) *appInfrastructure
 		))
 	}
 
-	templateRepo := temporalrepo.NewWorkflowTemplateRepo(pg)
 	runBackendIndex := temporalrepo.NewRunBackendIndexRepo(pg)
-	templateUC := templatepkg.New(templateRepo)
 	ctx := context.Background()
 
 	rdb, eventDedupeStore := initEventDedupe(ctx, cfg, l, pg)
@@ -111,9 +106,8 @@ func initInfrastructure(cfg *config.Config, l *logger.Logger) *appInfrastructure
 
 	return &appInfrastructure{
 		pg: pg, rdb: rdb, eventIngest: eventIngest, dataPlane: dataPlane,
-		templateRepo:    templateRepo,
-		runBackendIndex: runBackendIndex, templateUC: templateUC,
-		fwCfg: fwCfg,
+		runBackendIndex: runBackendIndex,
+		fwCfg:           fwCfg,
 	}
 }
 

@@ -113,7 +113,7 @@ func TestRuntimeKeepsActiveRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	runtime := newSweeperTestRuntime(ctx, t, postgresURL, 30*time.Millisecond)
+	runtime := newSweeperTestRuntime(ctx, t, postgresURL, 200*time.Millisecond)
 
 	suffix := fmt.Sprintf("active-%d", time.Now().UnixNano())
 	scope := conversationTestScope{
@@ -127,7 +127,7 @@ func TestRuntimeKeepsActiveRuns(t *testing.T) {
 	// Facts keep arriving, so the lease never expires: the run is slow, not
 	// dead, and abandoning it would cut real work short.
 	for sequence := int64(2); sequence <= 5; sequence++ {
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(70 * time.Millisecond)
 
 		scope.ingest(ctx, t, runtime, sequence, agentos.ConversationEventTextMessageStart, map[string]any{
 			"message_id": fmt.Sprintf("message-%d-%s", sequence, suffix), "role": "assistant",

@@ -205,7 +205,6 @@ REST версионируется под `/v1`; полный справочни�
 | Учёт и MCP Hub | `POST/GET /v1/agentos/usage-facts` · `POST/GET/DELETE /v1/agentos/mcp/profiles` · `POST /v1/agentos/mcp/profiles/{id}/evaluate` |
 | Skill Hub и `.agpkg` | `POST /v1/agentos/catalog/skills/releases` · `POST /import` · `PUT /bindings` · `POST /bindings/{id}/rollback` · `GET /manifest` (ETag 304) · `GET /blobs/{sha256}` |
 | IM Center | `POST/GET /v1/agentos/channels/instances` · `PUT/GET/DELETE /bindings` · `POST /inbound` · `POST /approvals/callback` · `GET /audits` |
-| Шаблоны | `POST /v1/templates/import` · `GET /v1/templates/` |
 
 ## Структура проекта
 

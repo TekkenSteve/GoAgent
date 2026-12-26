@@ -591,10 +591,6 @@ func agentOSTemporalTaskQueues(taskQueues *agentfwconfig.TaskQueues) agentostemp
 		PlanActivity:    taskQueues.PlanActivity,
 		ProcessControl:  taskQueues.ProcessControl,
 		ProcessActivity: taskQueues.ProcessActivity,
-		NativeControl:   taskQueues.NativeControl,
-		NativeLLM:       taskQueues.NativeLLM,
-		NativeTool:      taskQueues.NativeTool,
-		Stream:          taskQueues.Stream,
 		Nexus:           taskQueues.Nexus,
 	}
 }

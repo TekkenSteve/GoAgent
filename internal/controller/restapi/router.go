@@ -12,7 +12,6 @@ import (
 	"github.com/TekkenSteve/GoAgent/internal/authn"
 	"github.com/TekkenSteve/GoAgent/internal/controller/restapi/middleware"
 	v1 "github.com/TekkenSteve/GoAgent/internal/controller/restapi/v1"
-	"github.com/TekkenSteve/GoAgent/internal/usecase"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/ansrivas/fiberprometheus/v2"
@@ -60,7 +59,6 @@ func (d AuthDeps) assertWired() {
 // Routes under /v1 expose the API; /healthz and /swagger serve probes and docs.
 func NewRouter(app *fiber.App, cfg *config.Config, l logger.Interface,
 	cancelWorkflow v1.CancelWorkflowFn, signalWorkflow v1.SignalWorkflowFn,
-	m usecase.TemplateManager,
 	eventIngest *eventing.Service,
 	agentOSRuntime agentos.Runtime,
 	agentOSPlanRuntime agentos.PlanRuntime,
@@ -103,6 +101,6 @@ func NewRouter(app *fiber.App, cfg *config.Config, l logger.Interface,
 			apiV1Group.Use(otelfiber.Middleware())
 		}
 
-		v1.NewRoutes(apiV1Group, l, cancelWorkflow, signalWorkflow, m, eventIngest, agentOSRuntime, agentOSPlanRuntime, agentOSPlatformRuntime, runEventReader, auth.Authorizer, routeOpts...)
+		v1.NewRoutes(apiV1Group, l, cancelWorkflow, signalWorkflow, eventIngest, agentOSRuntime, agentOSPlanRuntime, agentOSPlatformRuntime, runEventReader, auth.Authorizer, routeOpts...)
 	}
 }

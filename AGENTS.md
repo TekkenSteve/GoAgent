@@ -128,8 +128,8 @@ Decide by asking what the code knows about:
 | an HTTP status or a JSON envelope | `internal/controller/restapi/v1/` | handler + DTOs in `internal/controller/restapi/v1/request/` and `internal/controller/restapi/v1/response/` |
 | a server, pool, client, or middleware with no domain knowledge | `pkg/<name>/` or `internal/pkg/<name>/` | reusable package |
 
-`internal/entity` still carries the legacy native-loop domain types (`agent.go`, `step.go`,
-`tool_call.go`, …) with their sentinels in `internal/entity/errors.go`; the AgentOS contracts carry
+`internal/entity` still carries internal domain types (`usage_fact.go`,
+`mcp_profile.go`, `skill.go`, `channel.go`, …) with their sentinels in `internal/entity/errors.go`; the AgentOS contracts carry
 theirs in `agentos/core`.
 
 ## The handler contract
@@ -191,7 +191,7 @@ neighbouring handler (`agentos_runs.go` is a good example) rather than inventing
 | `docs/docs.go`, `docs/swagger.json`, `docs/swagger.yaml` | `make swag-v1` |
 | `docs/schemas/*.schema.json` (run-plan, plan-delta, capability, artifact catalogs) | `make agentos-plan-schema` |
 | `internal/repo/persistent/sqlcgen/` | `make sqlc` |
-| `internal/usecase/mocks_repo_test.go`, `mocks_usecase_test.go` | `make mock` |
+| `internal/usecase/mocks_usecase_test.go` | `make mock` |
 | `docs/api-surface/*.txt` | `make api-surface` |
 
 ## Database and migrations
@@ -234,8 +234,8 @@ would silently stop matching.
 - **Unit** (`make test`): `./agentos/... ./internal/... ./migrations/... ./pkg/...` with `-race`. Table-driven,
   `t.Parallel()` everywhere (`paralleltest` enforces it). Use-case tests use the generated gomock
   mocks from `make mock`.
-- **Integration** (`make compose-up-integration-test`): runs inside the docker network against a
-  mock LLM and mock agent backends (`integration-test/`). It cannot resolve container hostnames on
+- **Integration** (`make compose-up-integration-test`): runs inside the docker network against mock
+  agent backends (`integration-test/`). It cannot resolve container hostnames on
   the host.
 - **Postgres integration** (`make postgres-integration-test`): `./internal/repo/persistent` with
   build tag `postgres_integration`, against `GOAGENT_POSTGRES_TEST_URL`.

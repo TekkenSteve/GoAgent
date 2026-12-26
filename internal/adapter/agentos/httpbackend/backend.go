@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosruntime "github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
 )
+
+const _defaultHTTPBackendTimeout = 30 * time.Second
 
 var (
 	errHTTPBackendSubscriberNotConfigured = errors.New("http backend: event subscriber is not configured")
@@ -35,7 +38,7 @@ func NewBackend(client *http.Client, subscriber agentosruntime.EventSubscriber, 
 	}
 
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: _defaultHTTPBackendTimeout}
 	}
 
 	return &Backend{

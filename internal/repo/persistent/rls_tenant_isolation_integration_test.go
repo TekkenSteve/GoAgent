@@ -171,6 +171,27 @@ func TestTenantRLSPoolHooks(t *testing.T) {
 	assertPoolCount(postgres.WithTenantAccount(ctx, rlsTenantBeta), 1, "tenant beta context")
 	assertPoolCount(postgres.WithSystemTenant(ctx), 2, "system context")
 	assertPoolCount(ctx, 0, "unmarked context after system release")
+
+	// 5. Shared cluster-wide catalog tables (agentos_capabilities) are readable
+	// by authenticated tenants and writable only in system mode.
+	sysCtx := postgres.WithSystemTenant(ctx)
+	if _, err := appPool.Pool.Exec(sysCtx, `
+		INSERT INTO agentos_capabilities (backend_kind, backend_name, capability_name, capability_json, idempotency_key)
+		VALUES ('http', 'soc-agent', 'triage', '{}'::jsonb, 'cap-rls-1')`); err != nil {
+		t.Fatalf("system INSERT agentos_capabilities: %v", err)
+	}
+
+	var capCount int
+	if err := appPool.Pool.QueryRow(alphaCtx, "SELECT count(*) FROM agentos_capabilities").Scan(&capCount); err != nil || capCount != 1 {
+		t.Fatalf("tenant SELECT agentos_capabilities = (%d, %v), want (1, nil)", capCount, err)
+	}
+
+	_, err = appPool.Pool.Exec(alphaCtx, `
+		INSERT INTO agentos_capabilities (backend_kind, backend_name, capability_name, capability_json, idempotency_key)
+		VALUES ('http', 'soc-agent', 'hijack', '{}'::jsonb, 'cap-rls-2')`)
+	if !errors.As(err, &pgErr) || pgErr.Code != rlsPolicyViolationCode {
+		t.Fatalf("tenant INSERT agentos_capabilities: want RLS violation (%s), got %v", rlsPolicyViolationCode, err)
+	}
 }
 
 // newRLSIntegrationDB creates the throwaway database, applies the migration

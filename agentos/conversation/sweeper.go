@@ -40,12 +40,14 @@ const (
 // sweepOnce performs one pass: abandon runs whose lease expired, then apply the
 // projections that were waiting for a free thread.
 func (r *Runtime) sweepOnce(ctx context.Context) (abandoned, projected int, err error) {
-	abandoned, err = r.abandonExpiredRuns(ctx)
+	systemCtx := withSystemTenant(ctx)
+
+	abandoned, err = r.abandonExpiredRuns(systemCtx)
 	if err != nil {
 		return abandoned, 0, err
 	}
 
-	projected, err = r.applyDeferredProjections(ctx)
+	projected, err = r.applyDeferredProjections(systemCtx)
 
 	return abandoned, projected, err
 }

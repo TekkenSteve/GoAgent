@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func (r *Runtime) appendEvent(ctx context.Context, tx pgx.Tx, threadID, runID, processID, sourceEventID string, sourceSequence int64, eventType core.EventType, occurredAt time.Time, payload map[string]any) (agentos.ConversationEvent, error) {
+func (r *Runtime) appendEvent(ctx context.Context, tx pgx.Tx, threadID, accountID, runID, processID, sourceEventID string, sourceSequence int64, eventType core.EventType, occurredAt time.Time, payload map[string]any) (agentos.ConversationEvent, error) {
 	q := convsql.New(tx)
 
 	sequence, err := q.AllocateThreadSequence(ctx, convsql.AllocateThreadSequenceParams{
@@ -38,6 +38,7 @@ func (r *Runtime) appendEvent(ctx context.Context, tx pgx.Tx, threadID, runID, p
 	if err := q.InsertConversationEvent(ctx, convsql.InsertConversationEventParams{
 		ThreadID:       threadID,
 		Sequence:       sequence,
+		AccountID:      accountID,
 		EventID:        eventID,
 		RunID:          runID,
 		ProcessID:      processID,
@@ -50,7 +51,7 @@ func (r *Runtime) appendEvent(ctx context.Context, tx pgx.Tx, threadID, runID, p
 		return agentos.ConversationEvent{}, fmt.Errorf("agentos conversation: insert event: %w", err)
 	}
 
-	if err := r.enqueueEventOutbox(ctx, tx, threadID, sequence); err != nil {
+	if err := r.enqueueEventOutbox(ctx, tx, threadID, accountID, sequence); err != nil {
 		return agentos.ConversationEvent{}, err
 	}
 
@@ -69,14 +70,15 @@ func (r *Runtime) appendEvent(ctx context.Context, tx pgx.Tx, threadID, runID, p
 // The row is a claim check: it carries the event's identity and nothing else,
 // so the payload is never stored twice and the drainer reads it from
 // agentos_conversation_events when it publishes.
-func (r *Runtime) enqueueEventOutbox(ctx context.Context, tx pgx.Tx, threadID string, sequence int64) error {
+func (r *Runtime) enqueueEventOutbox(ctx context.Context, tx pgx.Tx, threadID, accountID string, sequence int64) error {
 	if !r.eventOutbox {
 		return nil
 	}
 
 	if err := convsql.New(tx).EnqueueConversationEventOutbox(ctx, convsql.EnqueueConversationEventOutboxParams{
-		ThreadID: threadID,
-		Sequence: sequence,
+		ThreadID:  threadID,
+		Sequence:  sequence,
+		AccountID: accountID,
 	}); err != nil {
 		return fmt.Errorf("agentos conversation: enqueue event outbox: %w", err)
 	}

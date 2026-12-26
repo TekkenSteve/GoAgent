@@ -126,14 +126,15 @@ func (q *Queries) HasCompletedAssistantMessage(ctx context.Context, runID string
 
 const insertStreamingMessage = `-- name: InsertStreamingMessage :execrows
 INSERT INTO agentos_messages (
-    message_id, thread_id, run_id, process_id, role, status, metadata, created_at
-) VALUES ($1, $2, $3, $4, $5, 'streaming', $6, $7)
+    message_id, thread_id, account_id, run_id, process_id, role, status, metadata, created_at
+) VALUES ($1, $2, $3, $4, $5, $6, 'streaming', $7, $8)
 ON CONFLICT (message_id) DO NOTHING
 `
 
 type InsertStreamingMessageParams struct {
 	MessageID string
 	ThreadID  string
+	AccountID string
 	RunID     string
 	ProcessID string
 	Role      string
@@ -145,6 +146,7 @@ func (q *Queries) InsertStreamingMessage(ctx context.Context, arg InsertStreamin
 	result, err := q.db.Exec(ctx, insertStreamingMessage,
 		arg.MessageID,
 		arg.ThreadID,
+		arg.AccountID,
 		arg.RunID,
 		arg.ProcessID,
 		arg.Role,
@@ -159,14 +161,15 @@ func (q *Queries) InsertStreamingMessage(ctx context.Context, arg InsertStreamin
 
 const insertUserMessage = `-- name: InsertUserMessage :exec
 INSERT INTO agentos_messages (
-    message_id, thread_id, run_id, process_id, role, content, status,
+    message_id, thread_id, account_id, run_id, process_id, role, content, status,
     attachments, metadata, created_at, completed_at
-) VALUES ($1, $2, $3, $4, 'user', $5, 'completed', $6, $7, $8, $8)
+) VALUES ($1, $2, $3, $4, $5, 'user', $6, 'completed', $7, $8, $9, $9)
 `
 
 type InsertUserMessageParams struct {
 	MessageID   string
 	ThreadID    string
+	AccountID   string
 	RunID       string
 	ProcessID   string
 	Content     string
@@ -179,6 +182,7 @@ func (q *Queries) InsertUserMessage(ctx context.Context, arg InsertUserMessagePa
 	_, err := q.db.Exec(ctx, insertUserMessage,
 		arg.MessageID,
 		arg.ThreadID,
+		arg.AccountID,
 		arg.RunID,
 		arg.ProcessID,
 		arg.Content,
@@ -197,15 +201,29 @@ WHERE thread_id = $1
 ORDER BY created_at ASC, message_id ASC
 `
 
-func (q *Queries) ListMessagesByThread(ctx context.Context, threadID string) ([]AgentosMessage, error) {
+type ListMessagesByThreadRow struct {
+	MessageID   string
+	ThreadID    string
+	RunID       string
+	ProcessID   string
+	Role        string
+	Content     string
+	Status      string
+	Attachments []byte
+	Metadata    []byte
+	CreatedAt   time.Time
+	CompletedAt *time.Time
+}
+
+func (q *Queries) ListMessagesByThread(ctx context.Context, threadID string) ([]ListMessagesByThreadRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesByThread, threadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AgentosMessage
+	var items []ListMessagesByThreadRow
 	for rows.Next() {
-		var i AgentosMessage
+		var i ListMessagesByThreadRow
 		if err := rows.Scan(
 			&i.MessageID,
 			&i.ThreadID,

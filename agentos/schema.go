@@ -21,9 +21,10 @@ import (
 // schemas. Per-module minimum versions are declared in ModuleMinVersions and
 // verified against migrations/<module>/*.up.sql by unit tests.
 const (
-	MinSchemaVersion   int64 = 20261209000001
-	_catalogMinVersion int64 = 20261225000001
-	_channelMinVersion int64 = 20261225000002
+	MinSchemaVersion         int64 = 20261209000001
+	_catalogMinVersion       int64 = 20261225000001
+	_channelMinVersion       int64 = 20261225000002
+	_childTenantRLSMigration int64 = 20261227000001
 )
 
 // ModuleMinVersions returns the minimum schema version each GoAgent database
@@ -31,13 +32,13 @@ const (
 // entry, leaving unrelated modules untouched.
 func ModuleMinVersions() map[migrations.Module]int64 {
 	return map[migrations.Module]int64{
-		migrations.ModuleControl:      MinSchemaVersion,
+		migrations.ModuleControl:      _childTenantRLSMigration,
 		migrations.ModuleGovernance:   MinSchemaVersion,
-		migrations.ModuleConversation: MinSchemaVersion,
+		migrations.ModuleConversation: _childTenantRLSMigration,
 		migrations.ModuleMetering:     MinSchemaVersion,
 		migrations.ModuleCatalog:      _catalogMinVersion,
 		migrations.ModuleChannel:      _channelMinVersion,
-		migrations.ModuleRLS:          _channelMinVersion,
+		migrations.ModuleRLS:          _childTenantRLSMigration,
 	}
 }
 

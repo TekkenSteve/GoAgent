@@ -1,8 +1,8 @@
 -- name: InsertUserMessage :exec
 INSERT INTO agentos_messages (
-    message_id, thread_id, run_id, process_id, role, content, status,
+    message_id, thread_id, account_id, run_id, process_id, role, content, status,
     attachments, metadata, created_at, completed_at
-) VALUES ($1, $2, $3, $4, 'user', $5, 'completed', $6, $7, $8, $8);
+) VALUES ($1, $2, $3, $4, $5, 'user', $6, 'completed', $7, $8, $9, $9);
 
 -- name: LookupMessageOwner :one
 SELECT run_id, thread_id, status
@@ -11,8 +11,8 @@ WHERE message_id = $1;
 
 -- name: InsertStreamingMessage :execrows
 INSERT INTO agentos_messages (
-    message_id, thread_id, run_id, process_id, role, status, metadata, created_at
-) VALUES ($1, $2, $3, $4, $5, 'streaming', $6, $7)
+    message_id, thread_id, account_id, run_id, process_id, role, status, metadata, created_at
+) VALUES ($1, $2, $3, $4, $5, $6, 'streaming', $7, $8)
 ON CONFLICT (message_id) DO NOTHING;
 
 -- name: AppendMessageContent :execrows

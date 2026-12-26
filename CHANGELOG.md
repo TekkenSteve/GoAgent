@@ -42,6 +42,22 @@ and is not a contract. Versioned releases start at **v0.1.0**.
   (`Plan`, `Process`, `RunSupervisor`).
 - Made `REDIS_URL` optional (in-process event dedupe fallback) and split
   `internal/app/app.go` into focused wiring modules.
+- Removed the 4 idle legacy native-loop Temporal task queues (`NativeControl`,
+  `NativeLLM`, `NativeTool`, `Stream`) from `agentos/temporal.TaskQueues` and
+  `internal/temporal/config`, keeping only the 5 active control-plane queues
+  (`PlanControl`, `PlanActivity`, `ProcessControl`, `ProcessActivity`, `Nexus`).
+- Retired the legacy `/v1/templates` native-orchestration YAML template route
+  (`internal/usecase/template`, `internal/usecase/loader`, `entity/{team,step,step_mutation,workflow_template}.go`).
+- Completed full-table PostgreSQL RLS coverage (`migrations/{control,conversation,rls}/20261227000001_*`):
+  denormalized `account_id` onto all 7 active tenant child/outbox tables (zero
+  parent-table `EXISTS` joins), upgraded all policies to InitPlan-cached
+  `(SELECT current_setting(...))`, and added Shared Table policies for global
+  catalogs (`agentos_capabilities`, `agentos_artifact_schemas`).
+- Added fail-closed Postgres RLS runtime propagation across HTTP auth
+  (`internal/controller/restapi/middleware`), `internal/pkg/postgres`,
+  `agentos/conversation` (via package-private `sqlc` bindings), platform
+  background loops, and a Temporal `workflow.ContextPropagator`
+  (`internal/temporal/runtime.NewTenantRLSPropagator`).
 - Added pluggable external backend providers (`agentos/temporal/backend_providers.go`).
 - Added composable sub-plane interfaces (`agentos/platform.ControlPlane`,
   `GovernancePlane`, `WorksetPlane`), the Functional-Options Go host embedding

@@ -4,7 +4,6 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosplatform "github.com/TekkenSteve/GoAgent/agentos/platform"
-	"github.com/TekkenSteve/GoAgent/internal/usecase"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/go-playground/validator/v10"
@@ -53,7 +52,6 @@ func WithChannels(svc ChannelService) RouteOption {
 // passed as parameters, all route groups registered inside.
 func NewRoutes(apiV1Group fiber.Router, l logger.Interface,
 	cancelWorkflow CancelWorkflowFn, signalWorkflow SignalWorkflowFn,
-	m usecase.TemplateManager,
 	eventIngest *eventing.Service,
 	agentOSRuntime agentos.Runtime,
 	planRuntime agentos.PlanRuntime,
@@ -63,7 +61,6 @@ func NewRoutes(apiV1Group fiber.Router, l logger.Interface,
 	options ...RouteOption,
 ) {
 	r := newV1(l, cancelWorkflow, signalWorkflow, eventIngest, agentOSRuntime, planRuntime, platformRuntime, runEventReader, authorizer, options...)
-	registerTemplateRoutes(apiV1Group, m, l)
 	registerAgentOSRoutes(apiV1Group, r, eventIngest, agentOSRuntime, planRuntime, platformRuntime, runEventReader)
 }
 
@@ -98,17 +95,6 @@ func newV1(
 	}
 
 	return v
-}
-
-func registerTemplateRoutes(apiV1Group fiber.Router, m usecase.TemplateManager, l logger.Interface) {
-	if m != nil {
-		tpl := &templateHandler{m: m, l: l}
-		tplGroup := apiV1Group.Group("/templates")
-		tplGroup.Post("/import", tpl.importYAML)
-		tplGroup.Get("/", tpl.list)
-		tplGroup.Get("/:template_id", tpl.get)
-		tplGroup.Delete("/:template_id", tpl.delete)
-	}
 }
 
 func registerAgentOSRoutes(

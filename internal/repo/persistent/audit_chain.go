@@ -140,7 +140,7 @@ func (r *AgentOSPlanRepo) insertAuditRecordChained(ctx context.Context, record *
 		// nanosecond value the database would truncate.
 		createdAt := record.CreatedAt.UTC().Truncate(time.Microsecond)
 
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, auditChainLockKey(record.AccountID, record.ProjectID)); err != nil {
+		if err := queries.LockAuditChainTenant(ctx, auditChainLockKey(record.AccountID, record.ProjectID)); err != nil {
 			return fmt.Errorf("audit chain - lock tenant chain: %w", err)
 		}
 

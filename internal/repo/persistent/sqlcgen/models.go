@@ -64,6 +64,7 @@ type AgentosConversationDeferredProjection struct {
 	EventType string
 	Attempts  int32
 	CreatedAt time.Time
+	AccountID string
 }
 
 type AgentosConversationEvent struct {
@@ -77,6 +78,7 @@ type AgentosConversationEvent struct {
 	EventType      string
 	OccurredAt     time.Time
 	Payload        []byte
+	AccountID      string
 }
 
 type AgentosConversationEventOutbox struct {
@@ -86,6 +88,7 @@ type AgentosConversationEventOutbox struct {
 	AvailableAt time.Time
 	LastError   string
 	CreatedAt   time.Time
+	AccountID   string
 }
 
 type AgentosConversationRun struct {
@@ -121,6 +124,7 @@ type AgentosMessage struct {
 	Metadata    []byte
 	CreatedAt   time.Time
 	CompletedAt pgtype.Timestamptz
+	AccountID   string
 }
 
 type AgentosRunEvent struct {
@@ -134,6 +138,7 @@ type AgentosRunEvent struct {
 	OccurredAt time.Time
 	Payload    []byte
 	CreatedAt  time.Time
+	AccountID  string
 }
 
 type AgentosRunEventOutbox struct {
@@ -143,6 +148,7 @@ type AgentosRunEventOutbox struct {
 	AvailableAt time.Time
 	LastError   string
 	CreatedAt   time.Time
+	AccountID   string
 }
 
 type AgentosThread struct {
@@ -416,6 +422,7 @@ type PlanNode struct {
 	StatusJson     []byte
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	AccountID      string
 }
 
 type Process struct {

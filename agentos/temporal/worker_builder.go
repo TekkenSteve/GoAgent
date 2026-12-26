@@ -141,10 +141,7 @@ func openWorkerResources(cfg *WorkerConfig) (*workerResources, error) {
 		TemporalTaskQueues: cfg.TemporalTaskQueues,
 	})
 
-	temporalClient, err := client.Dial(client.Options{
-		HostPort:  fwTemporal.Address,
-		Namespace: fwTemporal.Namespace,
-	})
+	temporalClient, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		pg.Close()
 

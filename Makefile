@@ -198,7 +198,6 @@ postgres-integration-test: ### run Postgres-backed AgentOS persistence integrati
 .PHONY: postgres-integration-test
 
 mock: ### run mockgen
-	$(GO) tool mockgen -source ./internal/repo/contracts.go -package usecase_test > ./internal/usecase/mocks_repo_test.go
 	$(GO) tool mockgen -source ./internal/usecase/contracts.go -package usecase_test > ./internal/usecase/mocks_usecase_test.go
 .PHONY: mock
 

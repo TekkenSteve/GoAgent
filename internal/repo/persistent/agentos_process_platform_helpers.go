@@ -61,47 +61,6 @@ func optionalInt8(value int) pgtype.Int8 {
 	return pgtype.Int8{Int64: int64(value), Valid: true}
 }
 
-// optionalText binds a nil pointer as NULL, which is how a partial update
-// omits a field.
-func optionalText(value *string) pgtype.Text {
-	if value == nil {
-		return pgtype.Text{}
-	}
-
-	return pgtype.Text{String: *value, Valid: true}
-}
-
-// optionalBool binds a nil pointer as NULL, which is how a partial update
-// omits a field.
-func optionalBool(value *bool) pgtype.Bool {
-	if value == nil {
-		return pgtype.Bool{}
-	}
-
-	return pgtype.Bool{Bool: *value, Valid: true}
-}
-
-// optionalStrings binds a nil pointer as NULL, which is how a partial update
-// omits an array field.
-func optionalStrings(value *[]string) []string {
-	if value == nil {
-		return nil
-	}
-
-	return *value
-}
-
-// decodeRecordJSON decodes one JSON column into the destination field a
-// generated-row mapper is filling. The column name is part of the error so a
-// malformed document names what failed.
-func decodeRecordJSON(name, column string, data []byte, target any) error {
-	if err := json.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("%s - unmarshal %s: %w", name, column, err)
-	}
-
-	return nil
-}
-
 // getJSONRecord resolves one JSON-document lookup: a missing row is the
 // caller's not-found case, and a present one decodes into the domain record.
 func getJSONRecord[T any](name string, data []byte, queryErr error) (record T, exists bool, err error) {

@@ -66,7 +66,7 @@ func TestChannelCenterRESTEndpoints(t *testing.T) {
 
 	app := fiber.New()
 	withTestPrincipal(t, app)
-	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, nil, nil, nil, nil, authz.TenantAuthorizer{}, WithChannels(stubChannelService{}))
+	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, nil, nil, nil, authz.TenantAuthorizer{}, WithChannels(stubChannelService{}))
 
 	instBody := `{"instance_id":"feishu-1","project_id":"soc","platform":"feishu","bot_name":"SOC Bot"}`
 	if status, _ := doJSONRequest(t, app, http.MethodPost, "/v1/agentos/channels/instances", instBody); status != http.StatusOK {

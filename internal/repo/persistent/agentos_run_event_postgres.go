@@ -123,9 +123,12 @@ func (r *AgentOSRunEventRepo) AppendRunEvent(ctx context.Context, ev *agentoscor
 // or predates the outbox and was published by the path that stored it, so an
 // upgrade cannot flood the log with history it already carries.
 func (r *AgentOSRunEventRepo) storeRunEvent(ctx context.Context, tx *sqlcgen.Queries, ev *agentoscore.Event, payloadJSON []byte) error {
+	accountID := runEventAccountID(ctx, ev)
+
 	stored, err := tx.InsertRunEvent(ctx, sqlcgen.InsertRunEventParams{
 		RunID:      ev.RunID,
 		Sequence:   ev.Sequence,
+		AccountID:  accountID,
 		EventID:    ev.EventID,
 		EventType:  string(ev.EventType),
 		ThreadID:   ev.ThreadID,
@@ -147,13 +150,28 @@ func (r *AgentOSRunEventRepo) storeRunEvent(ctx context.Context, tx *sqlcgen.Que
 	}
 
 	if err := tx.EnqueueRunEventOutbox(ctx, sqlcgen.EnqueueRunEventOutboxParams{
-		RunID:    ev.RunID,
-		Sequence: ev.Sequence,
+		RunID:     ev.RunID,
+		Sequence:  ev.Sequence,
+		AccountID: accountID,
 	}); err != nil {
 		return fmt.Errorf("AgentOSRunEventRepo - AppendRunEvent - enqueue outbox: %w", err)
 	}
 
 	return nil
+}
+
+func runEventAccountID(ctx context.Context, ev *agentoscore.Event) string {
+	if accountID, ok := postgres.TenantAccountFromContext(ctx); ok {
+		return accountID
+	}
+
+	if ev != nil && ev.Payload != nil {
+		if accountID, ok := ev.Payload["account_id"].(string); ok {
+			return accountID
+		}
+	}
+
+	return ""
 }
 
 // ListRunEvents returns a run's projected milestones in sequence order,

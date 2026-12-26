@@ -79,6 +79,7 @@ ON CONFLICT (plan_id) DO UPDATE SET
 INSERT INTO plan_nodes (
     plan_id,
     node_id,
+    account_id,
     run_id,
     backend_kind,
     backend_name,
@@ -87,8 +88,9 @@ INSERT INTO plan_nodes (
     attempts,
     reason,
     status_json
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (plan_id, node_id) DO UPDATE SET
+    account_id = EXCLUDED.account_id,
     run_id = EXCLUDED.run_id,
     backend_kind = EXCLUDED.backend_kind,
     backend_name = EXCLUDED.backend_name,
@@ -476,3 +478,6 @@ LEFT JOIN run_backend_index r
    AND r.project_id = $5
 WHERE n.plan_id = $1
   AND n.node_id = $2;
+
+-- name: LockAuditChainTenant :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);

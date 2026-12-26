@@ -312,7 +312,7 @@ func (r *AgentOSPlanRepo) savePlanStateWithTx(ctx context.Context, tx pgx.Tx, sn
 	capabilityByNode := r.buildNodeCapabilityMap(snapshot.Spec.Nodes)
 	for i := range snapshot.Status.Nodes {
 		node := &snapshot.Status.Nodes[i]
-		if err := r.upsertPlanNode(ctx, queries, snapshot.Spec.PlanID, capabilityByNode[node.NodeID], node); err != nil {
+		if err := r.upsertPlanNode(ctx, queries, snapshot.Spec.PlanID, snapshot.Spec.AccountID, capabilityByNode[node.NodeID], node); err != nil {
 			return err
 		}
 	}
@@ -348,7 +348,7 @@ func (r *AgentOSPlanRepo) planSpecForUpdate(ctx context.Context, queries *sqlcge
 	return getJSONRecord[agentos.RunPlanSpec]("AgentOSPlanRepo - planSpecForUpdate", specJSON, err)
 }
 
-func (r *AgentOSPlanRepo) upsertPlanNode(ctx context.Context, queries *sqlcgen.Queries, planID, capability string, node *agentos.PlanNodeStatus) error {
+func (r *AgentOSPlanRepo) upsertPlanNode(ctx context.Context, queries *sqlcgen.Queries, planID, accountID, capability string, node *agentos.PlanNodeStatus) error {
 	statusJSON, err := marshalProcessPlatformJSON("AgentOSPlanRepo - upsertPlanNode", node)
 	if err != nil {
 		return err
@@ -357,6 +357,7 @@ func (r *AgentOSPlanRepo) upsertPlanNode(ctx context.Context, queries *sqlcgen.Q
 	if err := queries.UpsertPlanNode(ctx, sqlcgen.UpsertPlanNodeParams{
 		PlanID:         planID,
 		NodeID:         node.NodeID,
+		AccountID:      accountID,
 		RunID:          node.RunID,
 		BackendKind:    string(node.Backend.Kind),
 		BackendName:    node.Backend.Name,

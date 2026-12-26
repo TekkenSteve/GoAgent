@@ -63,7 +63,7 @@ func newTestSkillApp(t *testing.T, svc SkillHubService, rt agentos.Runtime) *fib
 
 	app := fiber.New()
 	withTestPrincipal(t, app)
-	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, rt, nil, nil, nil, authz.TenantAuthorizer{}, WithSkillHub(svc))
+	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, rt, nil, nil, nil, authz.TenantAuthorizer{}, WithSkillHub(svc))
 
 	return app
 }

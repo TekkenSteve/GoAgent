@@ -71,7 +71,7 @@ func newTestMCPApp(t *testing.T, svc MCPProfileService, rt agentos.Runtime) *fib
 
 	app := fiber.New()
 	withTestPrincipal(t, app)
-	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, rt, nil, nil, nil, authz.TenantAuthorizer{}, WithMCPProfiles(svc))
+	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, rt, nil, nil, nil, authz.TenantAuthorizer{}, WithMCPProfiles(svc))
 
 	return app
 }

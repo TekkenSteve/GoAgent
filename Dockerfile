@@ -34,8 +34,6 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 # Step 4: Final
 FROM scratch
 
-COPY --from=runtime-assets /app/config /config
-COPY --from=runtime-assets /app/migrations /migrations
 COPY --from=runtime-assets /bin/app /app
 COPY --from=runtime-assets /bin/healthcheck /healthcheck
 COPY --from=runtime-assets /runtime/var/lib/goagent /var/lib/goagent

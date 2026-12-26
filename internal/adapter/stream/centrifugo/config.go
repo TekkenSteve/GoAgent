@@ -35,13 +35,16 @@ type Config struct {
 	ConnectTimeout time.Duration
 
 	// HTTPClient overrides the client used for publish requests. Zero value
-	// means http.DefaultClient.
+	// constructs a dedicated http.Client with defaultHTTPTimeout.
 	HTTPClient *http.Client
 }
 
 const (
 	// defaultConnectTimeout bounds websocket establishment and subscribe.
 	defaultConnectTimeout = 5 * time.Second
+
+	// defaultHTTPTimeout bounds server HTTP API publish requests.
+	defaultHTTPTimeout = 10 * time.Second
 
 	// maxResponseBodySize caps how much of an error response we read.
 	maxResponseBodySize = 4096
@@ -63,7 +66,7 @@ func (c Config) normalize() Config {
 	}
 
 	if c.HTTPClient == nil {
-		c.HTTPClient = http.DefaultClient
+		c.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 
 	return c

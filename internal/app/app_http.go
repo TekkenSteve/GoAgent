@@ -22,7 +22,6 @@ import (
 	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	mcppkg "github.com/TekkenSteve/GoAgent/internal/usecase/mcp"
 	skillpkg "github.com/TekkenSteve/GoAgent/internal/usecase/skill"
-	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
 	"github.com/TekkenSteve/GoAgent/pkg/httpserver"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 )
@@ -33,7 +32,6 @@ type httpServerDeps struct {
 	rdb             *goredis.Redis
 	cancelWorkflow  restapiv1.CancelWorkflowFn
 	signalWorkflow  restapiv1.SignalWorkflowFn
-	templateUC      *templatepkg.UseCase
 	eventIngest     *eventing.Service
 	agentOSRuntime  agentos.Runtime
 	planRuntime     agentos.PlanRuntime
@@ -87,7 +85,7 @@ func runHTTPServer(deps *httpServerDeps) {
 
 	httpServer := httpserver.New(deps.logger, httpserver.Port(deps.cfg.HTTP.Port), httpserver.Prefork(deps.cfg.HTTP.UsePreforkMode))
 	restapi.NewRouter(httpServer.App, deps.cfg, deps.logger,
-		deps.cancelWorkflow, deps.signalWorkflow, deps.templateUC, deps.eventIngest,
+		deps.cancelWorkflow, deps.signalWorkflow, deps.eventIngest,
 		deps.agentOSRuntime, deps.planRuntime, deps.platformRuntime, deps.runEventReader, authDeps,
 		routeOpts...)
 	httpServer.Start()

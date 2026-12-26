@@ -1211,10 +1211,6 @@ type TaskQueues struct {
 	PlanActivity    string
 	ProcessControl  string
 	ProcessActivity string
-	NativeControl   string
-	NativeLLM       string
-	NativeTool      string
-	Stream          string
 	// Nexus is the router queue hosting the AgentOS Nexus service.
 	Nexus string
 }
@@ -1742,10 +1738,7 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 		return nil, err
 	}
 
-	c, err := client.Dial(client.Options{
-		HostPort:  fwTemporal.Address,
-		Namespace: fwTemporal.Namespace,
-	})
+	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal runtime client: %w", err)
 	}

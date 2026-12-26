@@ -72,7 +72,6 @@ func buildHTTPServerDeps(cfg *config.Config, l *logger.Logger, infra *appInfrast
 		cfg:            cfg,
 		logger:         l,
 		rdb:            infra.rdb,
-		templateUC:     infra.templateUC,
 		eventIngest:    infra.eventIngest,
 		runEventReader: temporalrepo.NewAgentOSRunEventRepo(infra.pg),
 	}

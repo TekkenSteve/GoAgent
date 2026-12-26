@@ -121,6 +121,8 @@ func newRuntime(ctx context.Context, config Config) (*Runtime, error) {
 		poolConfig.MaxConns = config.MaxConns
 	}
 
+	installRLSHooks(poolConfig)
+
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("agentos conversation: connect postgres: %w", err)
@@ -223,8 +225,10 @@ func (r *Runtime) StartRun(ctx context.Context, spec *agentos.StartConversationR
 		return agentos.ConversationRun{}, err
 	}
 
-	return persistConversationChange(ctx, r, func(tx pgx.Tx) (agentos.ConversationRun, error) {
-		return r.persistStartRun(ctx, tx, &prepared)
+	tenantCtx := withTenantAccount(ctx, prepared.AccountID)
+
+	return persistConversationChange(tenantCtx, r, func(tx pgx.Tx) (agentos.ConversationRun, error) {
+		return r.persistStartRun(tenantCtx, tx, &prepared)
 	})
 }
 
@@ -335,6 +339,7 @@ func insertUserMessage(ctx context.Context, tx pgx.Tx, spec *agentos.StartConver
 	if err := convsql.New(tx).InsertUserMessage(ctx, convsql.InsertUserMessageParams{
 		MessageID:   spec.MessageID,
 		ThreadID:    spec.ThreadID,
+		AccountID:   spec.AccountID,
 		RunID:       spec.RunID,
 		ProcessID:   spec.ProcessID,
 		Content:     spec.UserMessage,
@@ -358,7 +363,7 @@ func (r *Runtime) appendUserMessageEvents(ctx context.Context, tx pgx.Tx, spec *
 		{agentos.ConversationEventTextMessageEnd, map[string]any{"message_id": spec.MessageID, "role": "user", "content": spec.UserMessage}},
 	}
 	for _, event := range events {
-		if _, err := r.appendEvent(ctx, tx, spec.ThreadID, spec.RunID, spec.ProcessID, "", 0, event.typeName, spec.RequestedAt, event.payload); err != nil {
+		if _, err := r.appendEvent(ctx, tx, spec.ThreadID, spec.AccountID, spec.RunID, spec.ProcessID, "", 0, event.typeName, spec.RequestedAt, event.payload); err != nil {
 			return err
 		}
 	}
@@ -373,8 +378,10 @@ func (r *Runtime) IngestEvent(ctx context.Context, incoming *agentos.ExternalCon
 		return agentos.ConversationEvent{}, err
 	}
 
-	return persistConversationChange(ctx, r, func(tx pgx.Tx) (agentos.ConversationEvent, error) {
-		return r.persistEvent(ctx, tx, &event)
+	tenantCtx := withTenantAccount(ctx, event.AccountID)
+
+	return persistConversationChange(tenantCtx, r, func(tx pgx.Tx) (agentos.ConversationEvent, error) {
+		return r.persistEvent(tenantCtx, tx, &event)
 	})
 }
 

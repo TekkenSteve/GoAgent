@@ -34,7 +34,7 @@ type Querier interface {
 	InsertUserMessage(ctx context.Context, arg InsertUserMessageParams) error
 	ListEventsAfterSequence(ctx context.Context, arg ListEventsAfterSequenceParams) ([]ListEventsAfterSequenceRow, error)
 	ListExpiredRunningRuns(ctx context.Context, arg ListExpiredRunningRunsParams) ([]ListExpiredRunningRunsRow, error)
-	ListMessagesByThread(ctx context.Context, threadID string) ([]AgentosMessage, error)
+	ListMessagesByThread(ctx context.Context, threadID string) ([]ListMessagesByThreadRow, error)
 	ListNextDeferredProjections(ctx context.Context, limit int32) ([]ListNextDeferredProjectionsRow, error)
 	ListRecentEventsByThread(ctx context.Context, arg ListRecentEventsByThreadParams) ([]ListRecentEventsByThreadRow, error)
 	ListRunsByThread(ctx context.Context, threadID string) ([]ListRunsByThreadRow, error)
@@ -43,6 +43,7 @@ type Querier interface {
 	LookupMessageOwner(ctx context.Context, messageID string) (LookupMessageOwnerRow, error)
 	MarkRunError(ctx context.Context, arg MarkRunErrorParams) error
 	MarkRunRunning(ctx context.Context, arg MarkRunRunningParams) error
+	SetRLSSessionConfig(ctx context.Context, arg SetRLSSessionConfigParams) error
 	ThreadExistsForTenant(ctx context.Context, arg ThreadExistsForTenantParams) (bool, error)
 }
 

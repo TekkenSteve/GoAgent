@@ -144,10 +144,7 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 		return nil, err
 	}
 
-	c, err := client.Dial(client.Options{
-		HostPort:  fwTemporal.Address,
-		Namespace: fwTemporal.Namespace,
-	})
+	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal runtime client: %w", err)
 	}

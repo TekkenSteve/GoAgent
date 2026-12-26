@@ -33,13 +33,14 @@ func TestMinSchemaVersionMatchesNewestMigration(t *testing.T) {
 func TestCheckSchemaRefusesOlderSchema(t *testing.T) {
 	t.Parallel()
 
-	db := &stubSchemaQuerier{status: agentos.SchemaStatus{Version: agentos.MinSchemaVersion - 1}}
+	controlMin := agentos.ModuleMinVersions()[migrations.ModuleControl]
+	db := &stubSchemaQuerier{status: agentos.SchemaStatus{Version: controlMin - 1}}
 
 	status, err := agentos.CheckSchema(t.Context(), db)
 
 	require.ErrorIs(t, err, agentos.ErrSchemaTooOld)
-	require.Equal(t, agentos.MinSchemaVersion-1, status.Version)
-	require.Contains(t, err.Error(), strconv.FormatInt(agentos.MinSchemaVersion, 10))
+	require.Equal(t, controlMin-1, status.Version)
+	require.Contains(t, err.Error(), strconv.FormatInt(controlMin, 10))
 	require.Contains(t, err.Error(), "run the migrations")
 }
 
@@ -68,10 +69,11 @@ func TestCheckSchemaRefusesMissingHistory(t *testing.T) {
 func TestCheckModulesChecksOnlyRequestedModules(t *testing.T) {
 	t.Parallel()
 
+	versions := agentos.ModuleMinVersions()
 	db := &perTableStubQuerier{
 		tables: map[string]agentos.SchemaStatus{
-			migrations.MigrationTable(migrations.ModuleControl):      {Version: agentos.MinSchemaVersion},
-			migrations.MigrationTable(migrations.ModuleConversation): {Version: agentos.MinSchemaVersion},
+			migrations.MigrationTable(migrations.ModuleControl):      {Version: versions[migrations.ModuleControl]},
+			migrations.MigrationTable(migrations.ModuleConversation): {Version: versions[migrations.ModuleConversation]},
 			// Metering and governance are intentionally absent.
 		},
 	}

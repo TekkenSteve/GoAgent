@@ -132,6 +132,7 @@ func startMessage(ctx context.Context, tx pgx.Tx, run *agentos.ConversationRun, 
 	rowsAffected, err := convsql.New(tx).InsertStreamingMessage(ctx, convsql.InsertStreamingMessageParams{
 		MessageID: messageID,
 		ThreadID:  run.ThreadID,
+		AccountID: run.AccountID,
 		RunID:     run.RunID,
 		ProcessID: run.ProcessID,
 		Role:      role,

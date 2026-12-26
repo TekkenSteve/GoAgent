@@ -8,23 +8,8 @@ import (
 )
 
 type (
-	// --- Input ports (implemented by use cases, called by controllers) ---.
-
 	// StreamEventWriter is the destination for streaming events.
-	// Implementations write to Redis Stream, channel, etc.
 	StreamEventWriter interface {
 		WriteEvent(ctx context.Context, event entity.StreamEvent) error
-	}
-	// TemplateManager manages workflow template CRUD and YAML import.
-	TemplateManager interface {
-		Create(ctx context.Context, req *entity.CreateWorkflowTemplateRequest) (entity.WorkflowTemplate, error)
-		CreateFromYAML(ctx context.Context, accountID string, yamlData []byte) (entity.WorkflowTemplate, error)
-		// Get, Update and Delete name the owning account: a template is its
-		// account's, so the account is part of the lookup rather than a check
-		// applied afterwards.
-		Get(ctx context.Context, accountID, templateID string) (entity.WorkflowTemplate, error)
-		Update(ctx context.Context, accountID, templateID string, req entity.UpdateWorkflowTemplateRequest) (entity.WorkflowTemplate, error)
-		Delete(ctx context.Context, accountID, templateID string) error
-		ListByAccount(ctx context.Context, accountID string) ([]entity.WorkflowTemplate, error)
 	}
 )

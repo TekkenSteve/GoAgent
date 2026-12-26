@@ -11,17 +11,18 @@ import (
 )
 
 const enqueueConversationEventOutbox = `-- name: EnqueueConversationEventOutbox :exec
-INSERT INTO agentos_conversation_event_outbox (thread_id, sequence)
-VALUES ($1, $2)
+INSERT INTO agentos_conversation_event_outbox (thread_id, sequence, account_id)
+VALUES ($1, $2, $3)
 `
 
 type EnqueueConversationEventOutboxParams struct {
-	ThreadID string
-	Sequence int64
+	ThreadID  string
+	Sequence  int64
+	AccountID string
 }
 
 func (q *Queries) EnqueueConversationEventOutbox(ctx context.Context, arg EnqueueConversationEventOutboxParams) error {
-	_, err := q.db.Exec(ctx, enqueueConversationEventOutbox, arg.ThreadID, arg.Sequence)
+	_, err := q.db.Exec(ctx, enqueueConversationEventOutbox, arg.ThreadID, arg.Sequence, arg.AccountID)
 	return err
 }
 
@@ -106,14 +107,15 @@ func (q *Queries) GetStoredEvent(ctx context.Context, arg GetStoredEventParams) 
 
 const insertConversationEvent = `-- name: InsertConversationEvent :exec
 INSERT INTO agentos_conversation_events (
-    thread_id, sequence, event_id, run_id, process_id, source_event_id,
+    thread_id, sequence, account_id, event_id, run_id, process_id, source_event_id,
     source_sequence, event_type, occurred_at, payload
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertConversationEventParams struct {
 	ThreadID       string
 	Sequence       int64
+	AccountID      string
 	EventID        string
 	RunID          string
 	ProcessID      string
@@ -128,6 +130,7 @@ func (q *Queries) InsertConversationEvent(ctx context.Context, arg InsertConvers
 	_, err := q.db.Exec(ctx, insertConversationEvent,
 		arg.ThreadID,
 		arg.Sequence,
+		arg.AccountID,
 		arg.EventID,
 		arg.RunID,
 		arg.ProcessID,

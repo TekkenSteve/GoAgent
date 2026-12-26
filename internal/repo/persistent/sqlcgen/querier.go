@@ -112,10 +112,6 @@ type Querier interface {
 	// failure was a lease-gated unknown (wait out the dispatch lease) or a
 	// backend refusal.
 	DeferRunDispatch(ctx context.Context, arg DeferRunDispatchParams) (int64, error)
-	// DeleteAgent removes an agent record.
-	DeleteAgent(ctx context.Context, agentID string) error
-	// DeleteAgentVersionsByAgentID removes all version snapshots for an agent.
-	DeleteAgentVersionsByAgentID(ctx context.Context, agentID string) error
 	DeleteChannelBinding(ctx context.Context, arg DeleteChannelBindingParams) (int64, error)
 	DeleteMCPProfile(ctx context.Context, arg DeleteMCPProfileParams) (int64, error)
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
@@ -124,9 +120,6 @@ type Querier interface {
 	// DeletePlanNodesNotIn removes the nodes a snapshot dropped, keeping the
 	// ones it still carries.
 	DeletePlanNodesNotIn(ctx context.Context, arg DeletePlanNodesNotInParams) error
-	// DeleteWorkflowTemplate removes a template the account owns. A foreign id
-	// removes nothing, which the caller reports as not found.
-	DeleteWorkflowTemplate(ctx context.Context, arg DeleteWorkflowTemplateParams) (int64, error)
 	// Run dispatch outbox: acceptance writes, dispatch completion drops, the
 	// relay re-drives what remains. Claiming follows the run event outbox's
 	// discipline: FOR UPDATE SKIP LOCKED keeps two relays off the same row, the
@@ -146,10 +139,6 @@ type Querier interface {
 	// so a concurrent human decision always wins over the sweep. Zero affected
 	// rows means the precondition no longer held.
 	ExpireGovernedApproval(ctx context.Context, arg ExpireGovernedApprovalParams) (int64, error)
-	// GetAgent loads one agent by ID.
-	GetAgent(ctx context.Context, agentID string) (Agent, error)
-	// GetAgentVersion loads one version snapshot by ID.
-	GetAgentVersion(ctx context.Context, versionID string) (AgentVersion, error)
 	// GetArtifactByID loads one artifact's metadata by ID.
 	GetArtifactByID(ctx context.Context, artifactID string) (GetArtifactByIDRow, error)
 	// The node/run ownership join lives in queries/plan.sql as
@@ -270,12 +259,6 @@ type Querier interface {
 	GetSkillVersion(ctx context.Context, arg GetSkillVersionParams) (SkillVersion, error)
 	GetSkillVersionByDigest(ctx context.Context, arg GetSkillVersionByDigestParams) (SkillVersion, error)
 	GetUsageFact(ctx context.Context, arg GetUsageFactParams) (UsageFact, error)
-	// GetWorkflowTemplate loads one template by ID.
-	// GetWorkflowTemplate reads a template by id, scoped to its owning account. The
-	// account is part of the lookup rather than a check afterwards: a foreign id
-	// answers "not found", which is the same answer a nonexistent id gets, so the
-	// read cannot even confirm that someone else's template exists.
-	GetWorkflowTemplate(ctx context.Context, arg GetWorkflowTemplateParams) (WorkflowTemplate, error)
 	// GetWorksetByID loads a workset's spec and status documents by id.
 	GetWorksetByID(ctx context.Context, worksetID string) (GetWorksetByIDRow, error)
 	// GetWorksetByIdempotencyKey resolves a workset through its tenant-scoped
@@ -285,13 +268,6 @@ type Querier interface {
 	GetWorksetChunkStatus(ctx context.Context, arg GetWorksetChunkStatusParams) ([]byte, error)
 	// GetWorksetStatusUpdate loads the status a prior idempotent update stored.
 	GetWorksetStatusUpdate(ctx context.Context, arg GetWorksetStatusUpdateParams) ([]byte, error)
-	// Agent definitions and their version snapshots.
-	// InsertAgent creates an agent definition. The ID is minted by the database,
-	// and a new agent is never the account default — promotion happens through a
-	// later update.
-	InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent, error)
-	// InsertAgentVersion stores one version snapshot.
-	InsertAgentVersion(ctx context.Context, arg InsertAgentVersionParams) error
 	// Plan artifacts: metadata rows in Postgres, payload bytes in a blob store;
 	// the URI column is the pointer between them.
 	// InsertArtifact publishes metadata. ON CONFLICT DO NOTHING plus RETURNING
@@ -338,9 +314,6 @@ type Querier interface {
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (int64, error)
 	InsertSkillVersion(ctx context.Context, arg InsertSkillVersionParams) (SkillVersion, error)
 	InsertUsageFact(ctx context.Context, arg InsertUsageFactParams) (UsageFact, error)
-	// Workflow templates: named team specs an account can instantiate.
-	// InsertWorkflowTemplate creates a template and returns the stored row.
-	InsertWorkflowTemplate(ctx context.Context, arg InsertWorkflowTemplateParams) (WorkflowTemplate, error)
 	// Batch worksets: spec and status projections with idempotent status
 	// updates and chunk results. The spec/status pair is the projection; the
 	// workset_status_updates and workset_chunk_results tables are the
@@ -357,10 +330,6 @@ type Querier interface {
 	// predecessor of the next row. Empty when the tenant has no chained row yet.
 	LatestAuditRowHash(ctx context.Context, arg LatestAuditRowHashParams) (string, error)
 	ListActiveBindingsForTurn(ctx context.Context, arg ListActiveBindingsForTurnParams) ([]ListActiveBindingsForTurnRow, error)
-	// ListAgentVersions returns an agent's snapshots newest first.
-	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
-	// ListAgentsByAccount returns an account's agents newest first.
-	ListAgentsByAccount(ctx context.Context, accountID string) ([]Agent, error)
 	// ListArtifacts pages a plan scope's artifacts oldest-first. Optional filters
 	// are empty-string-means-absent; a NULL row_limit is LIMIT ALL.
 	ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([]ListArtifactsRow, error)
@@ -433,13 +402,12 @@ type Querier interface {
 	ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([]ListRunEventsRow, error)
 	ListSkillVersions(ctx context.Context, skillID string) ([]SkillVersion, error)
 	ListVisibleSkillPackages(ctx context.Context, arg ListVisibleSkillPackagesParams) ([]SkillPackage, error)
-	// ListWorkflowTemplatesByAccount returns an account's templates newest first.
-	ListWorkflowTemplatesByAccount(ctx context.Context, accountID string) ([]WorkflowTemplate, error)
 	// ListWorksets pages workset statuses newest-first inside a tenant. Optional
 	// filters are empty-string-means-absent: an empty narg disables the
 	// predicate, preserving the caller's filter semantics. A NULL row_limit is
 	// LIMIT ALL.
 	ListWorksets(ctx context.Context, arg ListWorksetsParams) ([][]byte, error)
+	LockAuditChainTenant(ctx context.Context, lockKey int64) error
 	// LockGovernedActionProjection serializes transitions before wall-clock deadline checks.
 	LockGovernedActionProjection(ctx context.Context, arg LockGovernedActionProjectionParams) (string, error)
 	// LockPlanEventSequence takes the plan row lock that serializes event
@@ -514,9 +482,6 @@ type Querier interface {
 	// sequence has not moved past the incoming one. Zero affected rows is the
 	// caller's backward-sequence case.
 	SavePlanMetricCheckpoint(ctx context.Context, arg SavePlanMetricCheckpointParams) (int64, error)
-	// UpdateAgent applies a partial update: every NULL parameter keeps the stored
-	// value, so a caller only sends what changed.
-	UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent, error)
 	// UpdatePlanCommandStatus transitions a command's lifecycle state using an
 	// optimistic CAS predicate on expected_status so concurrent writers cannot
 	// race past terminal states without relying on PL/pgSQL state-machine triggers.
@@ -527,10 +492,6 @@ type Querier interface {
 	// UpdateRunBackendLifecycle advances a run's lifecycle state on a bind whose
 	// run already exists with the same declaration.
 	UpdateRunBackendLifecycle(ctx context.Context, arg UpdateRunBackendLifecycleParams) error
-	// UpdateWorkflowTemplate applies a partial update: every NULL parameter
-	// keeps the stored value, so omitted fields stay untouched. updated_at is
-	// stamped server-side.
-	UpdateWorkflowTemplate(ctx context.Context, arg UpdateWorkflowTemplateParams) (WorkflowTemplate, error)
 	// UpdateWorksetProjection writes the claimed status into the projection.
 	// Zero affected rows means the workset vanished mid-update — a tenant-scope
 	// error to the caller, never a silent success.

@@ -249,10 +249,7 @@ func dialAndAssembleEmbeddedHost(ctx context.Context, postgresURL string, cfg *e
 		return nil, err
 	}
 
-	temporalClient, err := client.Dial(client.Options{
-		HostPort:  fwTemporal.Address,
-		Namespace: fwTemporal.Namespace,
-	})
+	temporalClient, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal embed - temporal client: %w", err)
 	}

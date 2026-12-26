@@ -19,10 +19,6 @@ func testAgentFWTaskQueues() TaskQueues {
 		PlanActivity:    queues.PlanActivity,
 		ProcessControl:  queues.ProcessControl,
 		ProcessActivity: queues.ProcessActivity,
-		NativeControl:   queues.NativeControl,
-		NativeLLM:       queues.NativeLLM,
-		NativeTool:      queues.NativeTool,
-		Stream:          queues.Stream,
 		Nexus:           queues.Nexus,
 	}
 }

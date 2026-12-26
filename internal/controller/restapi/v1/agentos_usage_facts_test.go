@@ -94,7 +94,7 @@ func TestUsageFactsRESTRecordReplayConflictAndGet(t *testing.T) {
 	svc := &fakeUsageFactService{facts: make(map[string]entity.StoredUsageFact)}
 	app := fiber.New()
 	withTestPrincipal(t, app)
-	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, nil, nil, nil, nil, authz.TenantAuthorizer{}, WithUsageFacts(svc))
+	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil, nil, nil, nil, authz.TenantAuthorizer{}, WithUsageFacts(svc))
 
 	body := `{
 		"fact_id":"bifrost-req-1",

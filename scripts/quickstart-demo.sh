@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Automated 5-minute quickstart demo:
-# Boots ONLY Postgres + Temporal + offline mock-llm (zero Redis/Centrifugo/NATS),
+# Boots ONLY Postgres + Temporal + external demo HTTP agent (zero Redis/Centrifugo/NATS),
 # runs GoAgent, submits a durable Run + high-risk Governed Action, sends a REAL
 # `kill -9` (SIGKILL) to GoAgent mid-run, restarts GoAgent with a new PID, and
 # proves the exact same run_id and approval gate survive and complete cleanly.

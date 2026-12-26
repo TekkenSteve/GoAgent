@@ -1,6 +1,6 @@
 -- name: InsertDeferredProjection :exec
-INSERT INTO agentos_conversation_deferred_projections (thread_id, sequence, run_id, event_type)
-VALUES ($1, $2, $3, $4)
+INSERT INTO agentos_conversation_deferred_projections (thread_id, sequence, account_id, run_id, event_type)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (thread_id, sequence) DO NOTHING;
 
 -- name: ListNextDeferredProjections :many

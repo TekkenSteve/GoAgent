@@ -7,9 +7,17 @@ import (
 	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 )
 
 var errTemporalConfigRequired = errors.New("agentfw runtime - temporal config is required")
+
+// DefaultContextPropagators returns the Temporal context propagators installed
+// on every GoAgent Temporal client so verified Postgres RLS tenant/system
+// markers flow automatically into workflows, child workflows, and activities.
+func DefaultContextPropagators() []workflow.ContextPropagator {
+	return []workflow.ContextPropagator{NewTenantRLSPropagator()}
+}
 
 // TemporalRuntime wires Temporal client and worker for the agent framework.
 type TemporalRuntime struct {
@@ -25,8 +33,9 @@ func NewTemporalRuntime(cfg *agentfwconfig.Temporal) (*TemporalRuntime, error) {
 	}
 
 	c, err := client.Dial(client.Options{
-		HostPort:  cfg.Address,
-		Namespace: cfg.Namespace,
+		HostPort:           cfg.Address,
+		Namespace:          cfg.Namespace,
+		ContextPropagators: DefaultContextPropagators(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("agentfw runtime - temporal client dial: %w", err)

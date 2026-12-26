@@ -1,14 +1,10 @@
 # Tenant isolation backstop — RLS design and activation plan
 
-> Status: **the database layer AND `internal/pkg/postgres` pool hooks + HTTP auth / platform-loop context wiring are landed and proven (`TestTenantRLSIsolation` and `TestTenantRLSPoolHooks`).**
-> The embedded `rls` module (`migrations/rls/`) dynamically creates the policies for whichever
-> tenant tables are installed in `current_schema()` plus the restricted `goagent_app` role.
-> `internal/pkg/postgres.New` installs fail-closed `PrepareConn`/`AfterRelease` GUC hooks,
-> `internal/controller/restapi/middleware` binds the verified principal's `account_id` onto
-> `ctx.UserContext()`, and platform background loops run under `postgres.WithSystemTenant`.
-> Remaining cutover work before switching production DSNs to `goagent_app` is noted below
-> (standalone `agentos/conversation` pool hooks, Temporal activity context propagation, and
-> join-only tables without `account_id`).
+> Status: **COMPLETE — every installed table across all 7 database modules is protected under `goagent_app` RLS, and runtime propagation is wired across HTTP auth, `internal/pkg/postgres`, `agentos/conversation`, background loops, and Temporal workflows/activities.**
+>
+> Proven by live PostgreSQL 18 tests: `TestTenantRLSIsolation`, `TestTenantRLSPoolHooks`,
+> `TestRuntimePostgresEnforcesTenantRLSUnderAppRole`, `TestTenantRLSPropagatorCarriesScopeToWorkflowActivities`,
+> and `make migration-drill`.
 > Reference: [`agentos-hardening-plan.md`](agentos-hardening-plan.md) D3 (行级隔离是硬要求).
 
 ## Why RLS when every query already scopes by tenant
@@ -19,37 +15,50 @@ scoping cannot survive: **one query with a forgotten `WHERE account_id = …`**.
 scoping is the front door; the policies are the wall behind it. A backdoor test that fails
 closed is the only proof either layer works.
 
-## The session contract
+## The session contract & industry-standard table classification
 
-Two custom GUCs drive every policy. Both are set per *session or transaction* with
-`set_config(name, value, is_local)` and reset to `''` on release:
+Two custom GUCs drive every policy. Both are set via `set_config(name, value, is_local)` on
+connection acquire (`PrepareConn`) and scrubbed to `''` on release (`AfterRelease`):
 
 | GUC | Value | Meaning |
 | --- | --- | --- |
 | `app.account_id` | tenant id | The connection acts for exactly this tenant. |
 | `app.tenant_mode` | `system` | The connection is a platform loop that legitimately spans tenants (outbox drainer, sweeper, plan-command recovery, metrics exporter, run-timeline projector, approval-expiry sweep). |
 
-Policy shape (applied dynamically to every installed tenant-keyed table in `current_schema()` via `migrations/rls/20261209000001_init.up.sql`):
+Following mature PostgreSQL multi-tenant practices (Citus, Nile, Supabase, GitLab Cells),
+GoAgent **never** uses parent-table `EXISTS` subqueries inside RLS policies (which degrade
+into nested loops on hot tables). Instead, `account_id` is denormalized onto every tenant
+child and outbox table (`migrations/control/20261227000001_tenant_child_account_id.up.sql`,
+`migrations/conversation/20261227000001_tenant_child_account_id.up.sql`), every policy wraps
+`current_setting(...)` in a scalar subselect `(SELECT current_setting(...))` so PostgreSQL
+caches it once per statement as an InitPlan (`migrations/rls/20261227000001_initplan_and_child_rls.up.sql`),
+and tables are classified cleanly into four policy classes:
 
-```sql
-CREATE POLICY tenant_isolation ON <current_schema>.<table>
-    USING      (account_id::text = current_setting('app.account_id', true)
-                OR current_setting('app.tenant_mode', true) = 'system')
-    WITH CHECK (account_id::text = current_setting('app.account_id', true)
-                OR current_setting('app.tenant_mode', true) = 'system');
-ALTER TABLE <current_schema>.<table> ENABLE ROW LEVEL SECURITY;
-ALTER TABLE <current_schema>.<table> FORCE ROW LEVEL SECURITY;
-```
+1. **Strict tenant tables (37 tables, incl. all 7 denormalized child/outbox tables)**:
+   ```sql
+   USING      (account_id::text = (SELECT current_setting('app.account_id', true))
+               OR (SELECT current_setting('app.tenant_mode', true)) = 'system')
+   WITH CHECK (account_id::text = (SELECT current_setting('app.account_id', true))
+               OR (SELECT current_setting('app.tenant_mode', true)) = 'system')
+   ```
+2. **Global-read / tenant-write Skill Hub tables** (`skill_packages`, `skill_versions`, `skill_bindings`):
+   `scope = 'global'` rows are readable by authenticated tenant sessions; writes stay strictly
+   scoped to `app.account_id` or `system`.
+3. **Cluster-wide Shared Catalog tables** (`agentos_capabilities`, `agentos_artifact_schemas`):
+   Readable by any authenticated tenant or system session (`SELECT`); writable strictly by
+   `app.tenant_mode = 'system'`.
+4. **Deprecated legacy tables** (`agent_versions`, `agentos_tool_idempotency`):
+   Locked to `app.tenant_mode = 'system'` only (fail closed for all tenant sessions).
 
 Properties:
 
-- **Fail closed.** Both GUCs unset → both predicates NULL → no rows visible, no writes
-  accepted (`42501`).
-- **`::text` comparison** so `uuid` tenant columns (`workflow_templates`) and `text`
-  columns share one policy shape; the text form of a UUID is its canonical string.
-- **`FORCE`** keeps the table owner honest if the app ever runs as a non-superuser owner.
-- **Owner/superuser DSNs bypass RLS entirely** — which is exactly why activation is a
-  role switch, not a policy change.
+- **Fail closed.** Both GUCs unset → no rows visible, no writes accepted (`42501`).
+- **Zero parent-table joins in RLS.** Every hot table (`agentos_messages`, `agentos_conversation_events`,
+  `agentos_run_events`, `plan_nodes`) carries its own `account_id` column and leading `(account_id, ...)` index.
+- **`FORCE` RLS.** Keeps non-superuser table owners honest.
+- **PgBouncer note.** Direct Postgres connections and PgBouncer Session Mode work out of the box via
+  `PrepareConn`/`AfterRelease`. Deployments placing PgBouncer in Transaction Pooling Mode should
+  additionally bind `SET LOCAL` inside transaction boundaries.
 
 ## Roles
 

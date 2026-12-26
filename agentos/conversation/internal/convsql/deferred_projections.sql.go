@@ -41,14 +41,15 @@ func (q *Queries) IncrementDeferredProjectionAttempts(ctx context.Context, arg I
 }
 
 const insertDeferredProjection = `-- name: InsertDeferredProjection :exec
-INSERT INTO agentos_conversation_deferred_projections (thread_id, sequence, run_id, event_type)
-VALUES ($1, $2, $3, $4)
+INSERT INTO agentos_conversation_deferred_projections (thread_id, sequence, account_id, run_id, event_type)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (thread_id, sequence) DO NOTHING
 `
 
 type InsertDeferredProjectionParams struct {
 	ThreadID  string
 	Sequence  int64
+	AccountID string
 	RunID     string
 	EventType string
 }
@@ -57,6 +58,7 @@ func (q *Queries) InsertDeferredProjection(ctx context.Context, arg InsertDeferr
 	_, err := q.db.Exec(ctx, insertDeferredProjection,
 		arg.ThreadID,
 		arg.Sequence,
+		arg.AccountID,
 		arg.RunID,
 		arg.EventType,
 	)

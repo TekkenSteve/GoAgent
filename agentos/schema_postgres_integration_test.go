@@ -30,20 +30,21 @@ func TestCheckSchemaRefusesARolledBackDatabase(t *testing.T) {
 
 	// Roll back the control module's recorded version by 1.
 	controlTable := migrations.MigrationTable(migrations.ModuleControl)
-	recordModuleVersion(ctx, t, pg, controlTable, agentosroot.MinSchemaVersion-1, false)
+	controlMinVersion := agentosroot.ModuleMinVersions()[migrations.ModuleControl]
+	recordModuleVersion(ctx, t, pg, controlTable, controlMinVersion-1, false)
 
 	status, err := agentosroot.CheckSchema(ctx, pg.Pool)
 	require.ErrorIs(t, err, agentosroot.ErrSchemaTooOld,
 		"a database behind on control module must be refused, got status %+v", status)
 	require.Equal(t, migrations.ModuleControl, status.Module)
-	require.Less(t, status.Version, agentosroot.MinSchemaVersion)
+	require.Less(t, status.Version, controlMinVersion)
 
 	// Restore version and confirm servable.
-	recordModuleVersion(ctx, t, pg, controlTable, agentosroot.MinSchemaVersion, false)
+	recordModuleVersion(ctx, t, pg, controlTable, controlMinVersion, false)
 
 	status, err = agentosroot.CheckSchema(ctx, pg.Pool)
 	require.NoError(t, err, "the same database must be servable once migrated")
-	require.Equal(t, agentosroot.MinSchemaVersion, status.Version)
+	require.Equal(t, controlMinVersion, status.Version)
 }
 
 func TestCheckSchemaRefusesADirtyMigration(t *testing.T) {

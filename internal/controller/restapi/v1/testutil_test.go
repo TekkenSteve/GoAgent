@@ -95,6 +95,6 @@ func registerTestRoutesWithAuthorizer(
 	runEventReader RunEventReader,
 	authorizer agentoscore.Authorizer,
 ) {
-	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil, nil,
+	NewRoutes(app.Group("/v1"), logger.New("error"), nil, nil, nil,
 		agentOSRuntime, planRuntime, platformRuntime, runEventReader, authorizer)
 }

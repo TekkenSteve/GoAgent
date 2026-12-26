@@ -91,10 +91,11 @@ func (r *Runtime) GetThreadSnapshot(ctx context.Context, scope agentos.ThreadSco
 		return agentos.ThreadSnapshot{}, err
 	}
 
+	tenantCtx := withTenantAccount(ctx, scope.AccountID)
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 
-	return withConversationTx(ctx, r.pool, &options, func(tx pgx.Tx) (agentos.ThreadSnapshot, error) {
-		return loadThreadSnapshot(ctx, tx, scope)
+	return withConversationTx(tenantCtx, r.pool, &options, func(tx pgx.Tx) (agentos.ThreadSnapshot, error) {
+		return loadThreadSnapshot(tenantCtx, tx, scope)
 	})
 }
 // IngestEvent appends an externally produced event to the run's durable event stream, enforcing source ordering and idempotency.
@@ -104,8 +105,10 @@ func (r *Runtime) IngestEvent(ctx context.Context, incoming *agentos.ExternalCon
 		return agentos.ConversationEvent{}, err
 	}
 
-	return persistConversationChange(ctx, r, func(tx pgx.Tx) (agentos.ConversationEvent, error) {
-		return r.persistEvent(ctx, tx, &event)
+	tenantCtx := withTenantAccount(ctx, event.AccountID)
+
+	return persistConversationChange(tenantCtx, r, func(tx pgx.Tx) (agentos.ConversationEvent, error) {
+		return r.persistEvent(tenantCtx, tx, &event)
 	})
 }
 // StartRun atomically persists a new conversation run with its initial user message and stream events.
@@ -115,8 +118,10 @@ func (r *Runtime) StartRun(ctx context.Context, spec *agentos.StartConversationR
 		return agentos.ConversationRun{}, err
 	}
 
-	return persistConversationChange(ctx, r, func(tx pgx.Tx) (agentos.ConversationRun, error) {
-		return r.persistStartRun(ctx, tx, &prepared)
+	tenantCtx := withTenantAccount(ctx, prepared.AccountID)
+
+	return persistConversationChange(tenantCtx, r, func(tx pgx.Tx) (agentos.ConversationRun, error) {
+		return r.persistStartRun(tenantCtx, tx, &prepared)
 	})
 }
 // SubscribeThread streams a thread's events by replaying persisted history and
@@ -126,7 +131,9 @@ func (r *Runtime) SubscribeThread(ctx context.Context, scope agentos.ThreadStrea
 		return nil, err
 	}
 
-	exists, err := convsql.New(r.pool).ThreadExistsForTenant(ctx, convsql.ThreadExistsForTenantParams{
+	tenantCtx := withTenantAccount(ctx, scope.AccountID)
+
+	exists, err := convsql.New(r.pool).ThreadExistsForTenant(tenantCtx, convsql.ThreadExistsForTenantParams{
 		ThreadID:  scope.ThreadID,
 		AccountID: scope.AccountID,
 		ProjectID: scope.ProjectID,
@@ -139,7 +146,7 @@ func (r *Runtime) SubscribeThread(ctx context.Context, scope agentos.ThreadStrea
 		return nil, ErrThreadNotFound
 	}
 
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancel(tenantCtx)
 	stopRuntimeCancel := context.AfterFunc(r.closeCtx, cancel)
 	sub := &subscription{events: make(chan core.Event, conversationSubscriberBuf), cancel: func() {
 		stopRuntimeCancel()
