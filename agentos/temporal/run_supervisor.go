@@ -52,11 +52,13 @@ const (
 	// RunSupervisorControlActivityName applies a control request to the backend run.
 	RunSupervisorControlActivityName = "AgentOSRunSupervisorApplyControl"
 
-	runSupervisorIDPrefix        = "agentos-run-supervisor-"
-	runSupervisorPollInterval    = 5 * time.Second
-	runSupervisorActivityTimeout = time.Minute
-	runSupervisorMaxAttempts     = 5
-	runSupervisorMaxInterval     = 30 * time.Second
+	runSupervisorIDPrefix                 = "agentos-run-supervisor-"
+	runSupervisorPollInterval             = 5 * time.Second
+	runSupervisorActivityTimeout          = time.Minute
+	runSupervisorMaxAttempts              = 5
+	runSupervisorMaxInterval              = 30 * time.Second
+	runSupervisorContinueAsNewEvents      = 2000
+	runSupervisorContinueAsNewVersionMark = "agentos-run-supervisor-continue-as-new"
 )
 
 var (
@@ -89,6 +91,7 @@ func RunSupervisorID(runID string) string {
 // backend through activities.
 func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agentos.RunStatus, error) {
 	status := in.Status
+	continueAsNewVersion := int(workflow.GetVersion(ctx, runSupervisorContinueAsNewVersionMark, workflow.DefaultVersion, 1))
 
 	if err := workflow.SetQueryHandler(ctx, RunSupervisorStatusQueryName, func() (agentos.RunStatus, error) {
 		return status, nil
@@ -108,39 +111,69 @@ func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agento
 	})
 
 	for !runTerminal(status.LifecycleState) {
-		if err := drainSupervisorSignals(actCtx, in.Ref, status.RunID, signalCh); err != nil {
+		if err := stepRunSupervisor(ctx, actCtx, in, signalCh, controlCh, &status, continueAsNewVersion); err != nil {
 			return status, err
 		}
-
-		controlled, err := drainSupervisorControls(actCtx, in.Ref, status.RunID, controlCh)
-		if err != nil {
-			return status, err
-		}
-
-		if controlled {
-			refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-			if err != nil {
-				return status, err
-			}
-
-			status = refreshed
-
-			continue
-		}
-
-		if err := workflow.Sleep(ctx, runSupervisorPollInterval); err != nil {
-			return status, cancelSupervisedRunOnExit(actCtx, ctx, in.Ref, status.RunID, err)
-		}
-
-		refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-		if err != nil {
-			return status, err
-		}
-
-		status = refreshed
 	}
 
 	return status, nil
+}
+
+func stepRunSupervisor(
+	ctx, actCtx workflow.Context,
+	in *RunSupervisorInput,
+	signalCh, controlCh workflow.ReceiveChannel,
+	status *agentos.RunStatus,
+	continueAsNewVersion int,
+) error {
+	if err := drainSupervisorSignals(actCtx, in.Ref, status.RunID, signalCh); err != nil {
+		return err
+	}
+
+	controlled, err := drainSupervisorControls(actCtx, in.Ref, status.RunID, controlCh)
+	if err != nil {
+		return err
+	}
+
+	if controlled {
+		refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
+		if err != nil {
+			return err
+		}
+
+		*status = refreshed
+
+		return nil
+	}
+
+	if continueAsNewVersion >= 1 && shouldContinueRunSupervisor(ctx) {
+		next := RunSupervisorInput{
+			Ref:    in.Ref,
+			Spec:   in.Spec,
+			Status: *status,
+		}
+
+		return workflow.NewContinueAsNewError(ctx, RunSupervisorWorkflowName, &next)
+	}
+
+	if err := workflow.Sleep(ctx, runSupervisorPollInterval); err != nil {
+		return cancelSupervisedRunOnExit(actCtx, ctx, in.Ref, status.RunID, err)
+	}
+
+	refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
+	if err != nil {
+		return err
+	}
+
+	*status = refreshed
+
+	return nil
+}
+
+func shouldContinueRunSupervisor(ctx workflow.Context) bool {
+	info := workflow.GetInfo(ctx)
+
+	return info.GetCurrentHistoryLength() >= runSupervisorContinueAsNewEvents || info.GetContinueAsNewSuggested()
 }
 
 func drainSupervisorSignals(actCtx workflow.Context, ref agentos.BackendRef, runID string, ch workflow.ReceiveChannel) error {

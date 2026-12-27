@@ -107,10 +107,16 @@ func ProcessWorkflow(ctx workflow.Context, input *processWorkflowInput) (agentos
 	lifecycleSync := newLifecycleSearchAttributeSync(processSearchAttributesEnabled, input.Spec.ProcessID)
 
 	for !processWorkflowTerminal(status.LifecycleState) {
-		if canErr := processWorkflowContinuation(ctx, input, &timers, continueAsNewEnabled); canErr != nil {
-			lifecycleSync.sync(ctx, status.LifecycleState)
+		if continueAsNewEnabled {
+			if canErr := processWorkflowContinuation(ctx, activityCtx, ref, input, &timers, signalCh, controlCh, &status); canErr != nil {
+				lifecycleSync.sync(ctx, status.LifecycleState)
 
-			return status, canErr
+				return status, canErr
+			}
+
+			if processWorkflowTerminal(status.LifecycleState) {
+				break
+			}
 		}
 
 		selector.Select(ctx)
@@ -164,25 +170,69 @@ func processWorkflowReceiveControl(ctx, activityCtx workflow.Context, ref agento
 }
 
 // processWorkflowContinuation returns a non-nil Continue-As-New error when the
-// current run should compact its history. The durable process store is the
-// source of truth for status and events, so a continuation re-runs
-// StartProcessActivity idempotently and picks up any state changed since the
-// prior run. Signals delivered to the same workflow ID during the continuation
-// handoff are not replayed here; idempotency keys make re-delivered signals
-// safe, and the handoff window is brief.
-func processWorkflowContinuation(ctx workflow.Context, input *processWorkflowInput, timers *processWorkflowTimers, enabled bool) error {
-	if !enabled {
+// current run should compact its history. Before returning Continue-As-New it
+// drains any buffered signals and controls so queued messages are not dropped
+// across the continuation boundary.
+func processWorkflowContinuation(
+	ctx, activityCtx workflow.Context,
+	ref agentosproc.Ref,
+	input *processWorkflowInput,
+	timers *processWorkflowTimers,
+	signalCh, controlCh workflow.ReceiveChannel,
+	status *agentosproc.Status,
+) error {
+	info := workflow.GetInfo(ctx)
+
+	decision := evaluateProcessContinuation(&input.Spec.Policy, processContinuationSnapshot{
+		HistoryEvents:          info.GetCurrentHistoryLength(),
+		ContinueAsNewSuggested: info.GetContinueAsNewSuggested(),
+	})
+	if !decision.ShouldContinue {
 		return nil
 	}
 
-	decision := evaluateProcessContinuation(&input.Spec.Policy, workflow.GetInfo(ctx).GetCurrentHistoryLength())
-	if !decision.ShouldContinue {
+	drainProcessWorkflowChannels(ctx, activityCtx, ref, signalCh, controlCh, status)
+
+	if processWorkflowTerminal(status.LifecycleState) {
 		return nil
 	}
 
 	nextInput := continuedProcessWorkflowInput(input, timers)
 
 	return workflow.NewContinueAsNewError(ctx, ProcessWorkflowName, nextInput)
+}
+
+func drainProcessWorkflowChannels(ctx, activityCtx workflow.Context, ref agentosproc.Ref, signalCh, controlCh workflow.ReceiveChannel, status *agentosproc.Status) {
+	var signal agentoscore.Signal
+	for !processWorkflowTerminal(status.LifecycleState) && signalCh.ReceiveAsync(&signal) {
+		var next agentosproc.Status
+		if err := workflow.ExecuteActivity(activityCtx, SignalProcessActivityName, signalProcessActivityInput{Ref: ref, Signal: signal}).Get(activityCtx, &next); err != nil {
+			failProcessWorkflowStatus(status, workflow.Now(ctx), err)
+
+			return
+		}
+
+		*status = next
+	}
+
+	var control agentoscore.ControlRequest
+	for !processWorkflowTerminal(status.LifecycleState) && controlCh.ReceiveAsync(&control) {
+		var next agentosproc.Status
+		if err := workflow.ExecuteActivity(activityCtx, ControlProcessActivityName, controlProcessActivityInput{Ref: ref, Control: control}).Get(activityCtx, &next); err != nil {
+			failProcessWorkflowStatus(status, workflow.Now(ctx), err)
+
+			return
+		}
+
+		*status = next
+	}
+}
+
+// processContinuationSnapshot captures the deterministic history counters
+// checked when deciding whether ProcessWorkflow should continue as new.
+type processContinuationSnapshot struct {
+	HistoryEvents          int
+	ContinueAsNewSuggested bool
 }
 
 // processContinuationDecision explains whether the current process workflow run
@@ -195,18 +245,21 @@ type processContinuationDecision struct {
 // evaluateProcessContinuation evaluates the durable process history guards from
 // deterministic workflow inputs. The proactive ContinueAsNewEvents threshold
 // triggers before the MaxHistoryEvents ceiling when both are configured
-// (validation requires continue-as-new events <= max history events).
-func evaluateProcessContinuation(policy *agentosproc.Policy, historyLength int) processContinuationDecision {
-	if policy == nil {
-		return processContinuationDecision{}
+// (validation requires continue-as-new events <= max history events), and
+// Temporal's server-advised byte-size suggestion always triggers continuation.
+func evaluateProcessContinuation(policy *agentosproc.Policy, snapshot processContinuationSnapshot) processContinuationDecision {
+	if policy != nil {
+		if policy.ContinueAsNewEvents > 0 && snapshot.HistoryEvents >= int(policy.ContinueAsNewEvents) {
+			return processContinuationDecision{ShouldContinue: true, Reason: "continue_as_new_events"}
+		}
+
+		if policy.MaxHistoryEvents > 0 && snapshot.HistoryEvents >= int(policy.MaxHistoryEvents) {
+			return processContinuationDecision{ShouldContinue: true, Reason: "max_history_events"}
+		}
 	}
 
-	if policy.ContinueAsNewEvents > 0 && historyLength >= int(policy.ContinueAsNewEvents) {
-		return processContinuationDecision{ShouldContinue: true, Reason: "continue_as_new_events"}
-	}
-
-	if policy.MaxHistoryEvents > 0 && historyLength >= int(policy.MaxHistoryEvents) {
-		return processContinuationDecision{ShouldContinue: true, Reason: "max_history_events"}
+	if snapshot.ContinueAsNewSuggested {
+		return processContinuationDecision{ShouldContinue: true, Reason: "server_suggested"}
 	}
 
 	return processContinuationDecision{}

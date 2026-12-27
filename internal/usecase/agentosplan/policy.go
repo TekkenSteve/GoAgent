@@ -9,8 +9,9 @@ import (
 
 // ContinuationSnapshot is deterministic input for RunPlan continuation policy.
 type ContinuationSnapshot struct {
-	AppliedTransitions int32
-	HistoryEvents      int
+	AppliedTransitions     int32
+	HistoryEvents          int
+	ContinueAsNewSuggested bool
 }
 
 // IterationSnapshot is deterministic input for RunPlan loop guard policy.
@@ -41,6 +42,10 @@ func EvaluateContinuationPolicy(policy agentos.PlanPolicy, snapshot Continuation
 
 	if policy.MaxHistoryEvents > 0 && snapshot.HistoryEvents >= int(policy.MaxHistoryEvents) {
 		return ContinuationDecision{ShouldContinue: true, Reason: "max_history_events"}
+	}
+
+	if snapshot.ContinueAsNewSuggested {
+		return ContinuationDecision{ShouldContinue: true, Reason: "server_suggested"}
 	}
 
 	return ContinuationDecision{}

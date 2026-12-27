@@ -31,6 +31,11 @@ func TestEvaluateContinuationPolicy(t *testing.T) {
 	if decision.ShouldContinue {
 		t.Fatalf("decision = %#v", decision)
 	}
+
+	decision = EvaluateContinuationPolicy(agentos.PlanPolicy{}, ContinuationSnapshot{ContinueAsNewSuggested: true})
+	if !decision.ShouldContinue || decision.Reason != "server_suggested" {
+		t.Fatalf("decision = %#v", decision)
+	}
 }
 
 func TestEvaluateIterationPolicy(t *testing.T) {

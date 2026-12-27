@@ -48,6 +48,19 @@ and is not a contract. Versioned releases start at **v0.1.0**.
   (`PlanControl`, `PlanActivity`, `ProcessControl`, `ProcessActivity`, `Nexus`).
 - Retired the legacy `/v1/templates` native-orchestration YAML template route
   (`internal/usecase/template`, `internal/usecase/loader`, `entity/{team,step,step_mutation,workflow_template}.go`).
+- Hardened `PlanWorkflow`, `ProcessWorkflow`, and `RunSupervisorWorkflow`
+  Continue-As-New and Temporal Nexus limits: prevented `PlanWorkflow` from
+  canceling in-flight Nexus node runs on Continue-As-New, added
+  `GetContinueAsNewSuggested()` byte-size checks across all three workflows,
+  capped Nexus-backed plan parallelism at `25` (below Temporal's 30 in-flight
+  Nexus Operations ceiling), drained buffered signals/controls before
+  `ProcessWorkflow` Continue-As-New, and added version-gated bounded-history
+  Continue-As-New to `RunSupervisorWorkflow` for multi-day external runs.
+- Documented the accepted ADR [`docs/architecture/collaboration-patterns.md`](docs/architecture/collaboration-patterns.md)
+  establishing that multi-agent collaboration patterns stay in user space (host
+  applications, standalone SDKs, or external `BackendRef` runtimes) composed over
+  GoAgent's existing control-plane primitives rather than being embedded into
+  the kernel.
 - Completed full-table PostgreSQL RLS coverage (`migrations/{control,conversation,rls}/20261227000001_*`):
   denormalized `account_id` onto all 7 active tenant child/outbox tables (zero
   parent-table `EXISTS` joins), upgraded all policies to InitPlan-cached

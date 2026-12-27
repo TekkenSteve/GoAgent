@@ -47,7 +47,10 @@ const (
 	planNodePollInterval       = 5 * time.Second
 	defaultActivityTimeout     = 5 * time.Minute
 	defaultActivityMaxAttempts = 3
-	defaultPlanParallelism     = 32
+	// defaultPlanParallelism and maxNexusPlanParallelism stay below Temporal's
+	// hard limit of 30 concurrent in-flight Nexus operations per workflow.
+	defaultPlanParallelism  = 25
+	maxNexusPlanParallelism = 25
 	// planSearchAttributesVersionMarker is the workflow.GetVersion marker that
 	// gates lifecycle search-attribute upserts. Upserts emit history events, so
 	// executions started before the marker replay without them; new executions
@@ -166,7 +169,7 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 		lifecycleSync.sync(ctx, setup.State.Status.LifecycleState)
 
 		if err != nil {
-			drainNexusNodeRuns(&runtime)
+			drainNexusNodeRunsOnExit(&runtime, err)
 
 			return setup.State.Status, err
 		}
@@ -266,13 +269,18 @@ type planWorkflowPreScheduleResult struct {
 }
 
 func newPlanWorkflowRuntime(activityCtx, workflowCtx workflow.Context, controlCh, signalCh workflow.ReceiveChannel, spec *agentos.RunPlanSpec, input *planWorkflowInput, compiler agentosplan.ExpressionCompiler, nexusNodeRuns bool) planWorkflowRuntime {
+	maxParallel := normalizePlanParallelism(spec.Policy.MaxParallelNodes)
+	if nexusNodeRuns {
+		maxParallel = nexusPlanParallelism(spec.Policy.MaxParallelNodes)
+	}
+
 	return planWorkflowRuntime{
 		ActivityCtx:       activityCtx,
 		WorkflowCtx:       workflowCtx,
 		ControlCh:         controlCh,
 		SignalCh:          signalCh,
 		Scheduler:         agentosplan.Scheduler{Expressions: compiler},
-		MaxParallel:       normalizePlanParallelism(spec.Policy.MaxParallelNodes),
+		MaxParallel:       maxParallel,
 		ProcessedControls: processedPlanWorkflowKeys(input.ProcessedControls),
 		ProcessedSignals:  processedPlanWorkflowKeys(input.ProcessedSignals),
 		NexusEndpoint:     input.NexusEndpoint,
@@ -328,8 +336,13 @@ func runPlanWorkflowIteration(
 	}
 
 	// When the settle wait paced this iteration, skip the trailing sleep:
-	// the poll interval was already consumed by the bounded promise wait.
+	// the poll interval was already consumed by the bounded promise wait,
+	// while still honoring Continue-As-New guards.
 	if paced {
+		if err := continuePlanWorkflowIfNeeded(runtime, input, spec, state, *expansionCount, iterationCount); err != nil {
+			return result, err
+		}
+
 		return result, nil
 	}
 
@@ -459,7 +472,7 @@ func applyPlanWorkflowPreScheduleGuards(
 		return planWorkflowPreScheduleResult{Done: true}, nil
 	}
 
-	if err := continuePlanWorkflowIfNeeded(runtime.WorkflowCtx, input, spec, state, *expansionCount, iterationCount, runtime.ProcessedControls, runtime.ProcessedSignals); err != nil {
+	if err := continuePlanWorkflowIfNeeded(runtime, input, spec, state, *expansionCount, iterationCount); err != nil {
 		return planWorkflowPreScheduleResult{}, err
 	}
 
@@ -605,7 +618,7 @@ func finishPlanWorkflowIteration(
 		return *result, fmt.Errorf("%w: %s", agentoscore.ErrInvalidRunPlan, reason)
 	}
 
-	if err := continuePlanWorkflowIfNeeded(runtime.WorkflowCtx, input, spec, state, *expansionCount, iterationCount, runtime.ProcessedControls, runtime.ProcessedSignals); err != nil {
+	if err := continuePlanWorkflowIfNeeded(runtime, input, spec, state, *expansionCount, iterationCount); err != nil {
 		return *result, err
 	}
 
@@ -624,22 +637,43 @@ func initialPlanWorkflowState(input *planWorkflowInput, now time.Time) (agentosp
 	return agentosplan.NewState(&input.Spec, now), nil
 }
 
-func continuePlanWorkflowIfNeeded(ctx workflow.Context, input *planWorkflowInput, spec *agentos.RunPlanSpec, state *agentosplan.State, expansionCount, iterationCount int32, processedControls, processedSignals map[string]bool) error {
+func continuePlanWorkflowIfNeeded(runtime *planWorkflowRuntime, input *planWorkflowInput, spec *agentos.RunPlanSpec, state *agentosplan.State, expansionCount, iterationCount int32) error {
 	if planTerminal(state.Status.LifecycleState) {
 		return nil
 	}
 
+	info := workflow.GetInfo(runtime.WorkflowCtx)
+
 	decision := agentosplan.EvaluateContinuationPolicy(spec.Policy, agentosplan.ContinuationSnapshot{
-		AppliedTransitions: state.AppliedTransitions(),
-		HistoryEvents:      workflow.GetInfo(ctx).GetCurrentHistoryLength(),
+		AppliedTransitions:     state.AppliedTransitions(),
+		HistoryEvents:          info.GetCurrentHistoryLength(),
+		ContinueAsNewSuggested: info.GetContinueAsNewSuggested(),
 	})
 	if !decision.ShouldContinue {
 		return nil
 	}
 
-	nextInput := continuedPlanWorkflowInput(input, spec, state, expansionCount, iterationCount, processedControls, processedSignals)
+	// Defer proactive transition-count CAN while a Nexus promise is in flight
+	// so promise-based completion settles cleanly at the next safepoint;
+	// hard history-length or server byte-size pressure continues immediately.
+	if decision.Reason == "continue_as_new_events" && runtime.NexusNodeRuns && runtime.NodeRuns.hasRunningPendingPromise(state) {
+		return nil
+	}
 
-	return workflow.NewContinueAsNewError(ctx, PlanWorkflowName, nextInput)
+	nextInput := continuedPlanWorkflowInput(input, spec, state, expansionCount, iterationCount, runtime.ProcessedControls, runtime.ProcessedSignals)
+
+	return workflow.NewContinueAsNewError(runtime.WorkflowCtx, PlanWorkflowName, nextInput)
+}
+
+// drainNexusNodeRunsOnExit cancels in-flight Nexus node runs on terminal errors,
+// leaving them alive when the workflow is only compacting history via
+// Continue-As-New.
+func drainNexusNodeRunsOnExit(runtime *planWorkflowRuntime, err error) {
+	if workflow.IsContinueAsNewError(err) {
+		return
+	}
+
+	drainNexusNodeRuns(runtime)
 }
 
 func continuedPlanWorkflowInput(input *planWorkflowInput, spec *agentos.RunPlanSpec, state *agentosplan.State, expansionCount, iterationCount int32, processedControls, processedSignals map[string]bool) planWorkflowInput {

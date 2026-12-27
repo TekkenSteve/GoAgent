@@ -537,6 +537,10 @@ func normalizePlanParallelism(maxParallel int32) int {
 	return int(maxParallel)
 }
 
+func nexusPlanParallelism(maxParallel int32) int {
+	return min(normalizePlanParallelism(maxParallel), maxNexusPlanParallelism)
+}
+
 func runningNodeCount(status *agentos.RunPlanStatus) int {
 	count := 0
 

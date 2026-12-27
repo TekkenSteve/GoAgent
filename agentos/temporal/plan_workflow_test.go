@@ -1314,6 +1314,44 @@ func TestPlanWorkflowContinuesAsNewWhenHistoryLimitReached(t *testing.T) {
 	require.True(t, workflow.IsContinueAsNewError(env.GetWorkflowError()))
 }
 
+func TestNormalizePlanParallelismCapsNexusBelowLimit(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, defaultPlanParallelism, normalizePlanParallelism(0))
+	require.Equal(t, maxNexusPlanParallelism, nexusPlanParallelism(0))
+	require.Equal(t, maxNexusPlanParallelism, nexusPlanParallelism(50))
+	require.Equal(t, 50, normalizePlanParallelism(50))
+	require.Equal(t, 8, nexusPlanParallelism(8))
+}
+
+func TestPlanWorkflowContinueAsNewDoesNotCancelInFlightNexusRun(t *testing.T) {
+	t.Parallel()
+
+	ref := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
+	spec := agentos.RunPlanSpec{
+		PlanID:         "plan-nexus-can",
+		IdempotencyKey: "plan-start-nexus-can",
+		Policy: agentos.PlanPolicy{
+			MaxHistoryEvents: 10,
+		},
+		Nodes: []agentos.PlanNodeSpec{
+			{NodeID: RUNNING, Run: agentos.RunSpec{RunID: "run-running", Backend: ref}},
+		},
+	}
+	mocks := &planWorkflowMocks{}
+
+	planWorkflowTestSpec(&spec)
+	env := newPlanWorkflowTestEnv(t, mocks, &spec)
+	env.SetCurrentHistoryLength(10)
+
+	env.ExecuteWorkflow(PlanWorkflow, planWorkflowInputForTest(&spec))
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+	require.True(t, workflow.IsContinueAsNewError(env.GetWorkflowError()))
+	require.Empty(t, mocks.controls, "Continue-As-New must not cancel in-flight Nexus node runs")
+}
+
 func TestPlanWorkflowFailsWhenMaxIterationsExceeded(t *testing.T) {
 	t.Parallel()
 

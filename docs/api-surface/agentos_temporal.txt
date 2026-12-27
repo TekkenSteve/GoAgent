@@ -19,7 +19,10 @@ const (
 	planNodePollInterval       = 5 * time.Second
 	defaultActivityTimeout     = 5 * time.Minute
 	defaultActivityMaxAttempts = 3
-	defaultPlanParallelism     = 32
+	// defaultPlanParallelism and maxNexusPlanParallelism stay below Temporal's
+	// hard limit of 30 concurrent in-flight Nexus operations per workflow.
+	defaultPlanParallelism  = 25
+	maxNexusPlanParallelism = 25
 	// planSearchAttributesVersionMarker is the workflow.GetVersion marker that
 	// gates lifecycle search-attribute upserts. Upserts emit history events, so
 	// executions started before the marker replay without them; new executions
@@ -147,11 +150,13 @@ const (
 	// RunSupervisorControlActivityName applies a control request to the backend run.
 	RunSupervisorControlActivityName = "AgentOSRunSupervisorApplyControl"
 
-	runSupervisorIDPrefix        = "agentos-run-supervisor-"
-	runSupervisorPollInterval    = 5 * time.Second
-	runSupervisorActivityTimeout = time.Minute
-	runSupervisorMaxAttempts     = 5
-	runSupervisorMaxInterval     = 30 * time.Second
+	runSupervisorIDPrefix                 = "agentos-run-supervisor-"
+	runSupervisorPollInterval             = 5 * time.Second
+	runSupervisorActivityTimeout          = time.Minute
+	runSupervisorMaxAttempts              = 5
+	runSupervisorMaxInterval              = 30 * time.Second
+	runSupervisorContinueAsNewEvents      = 2000
+	runSupervisorContinueAsNewVersionMark = "agentos-run-supervisor-continue-as-new"
 )
 const (
 	// SearchAttrRunID is the Temporal keyword search attribute carrying the
@@ -1993,7 +1998,7 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 		lifecycleSync.sync(ctx, setup.State.Status.LifecycleState)
 
 		if err != nil {
-			drainNexusNodeRuns(&runtime)
+			drainNexusNodeRunsOnExit(&runtime, err)
 
 			return setup.State.Status, err
 		}
@@ -2049,10 +2054,16 @@ func ProcessWorkflow(ctx workflow.Context, input *processWorkflowInput) (agentos
 	lifecycleSync := newLifecycleSearchAttributeSync(processSearchAttributesEnabled, input.Spec.ProcessID)
 
 	for !processWorkflowTerminal(status.LifecycleState) {
-		if canErr := processWorkflowContinuation(ctx, input, &timers, continueAsNewEnabled); canErr != nil {
-			lifecycleSync.sync(ctx, status.LifecycleState)
+		if continueAsNewEnabled {
+			if canErr := processWorkflowContinuation(ctx, activityCtx, ref, input, &timers, signalCh, controlCh, &status); canErr != nil {
+				lifecycleSync.sync(ctx, status.LifecycleState)
 
-			return status, canErr
+				return status, canErr
+			}
+
+			if processWorkflowTerminal(status.LifecycleState) {
+				break
+			}
 		}
 
 		selector.Select(ctx)
@@ -2252,6 +2263,7 @@ func RunSupervisorID(runID string) string {
 // backend through activities.
 func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agentos.RunStatus, error) {
 	status := in.Status
+	continueAsNewVersion := int(workflow.GetVersion(ctx, runSupervisorContinueAsNewVersionMark, workflow.DefaultVersion, 1))
 
 	if err := workflow.SetQueryHandler(ctx, RunSupervisorStatusQueryName, func() (agentos.RunStatus, error) {
 		return status, nil
@@ -2271,36 +2283,9 @@ func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agento
 	})
 
 	for !runTerminal(status.LifecycleState) {
-		if err := drainSupervisorSignals(actCtx, in.Ref, status.RunID, signalCh); err != nil {
+		if err := stepRunSupervisor(ctx, actCtx, in, signalCh, controlCh, &status, continueAsNewVersion); err != nil {
 			return status, err
 		}
-
-		controlled, err := drainSupervisorControls(actCtx, in.Ref, status.RunID, controlCh)
-		if err != nil {
-			return status, err
-		}
-
-		if controlled {
-			refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-			if err != nil {
-				return status, err
-			}
-
-			status = refreshed
-
-			continue
-		}
-
-		if err := workflow.Sleep(ctx, runSupervisorPollInterval); err != nil {
-			return status, cancelSupervisedRunOnExit(actCtx, ctx, in.Ref, status.RunID, err)
-		}
-
-		refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-		if err != nil {
-			return status, err
-		}
-
-		status = refreshed
 	}
 
 	return status, nil

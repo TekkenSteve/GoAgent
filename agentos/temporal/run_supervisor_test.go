@@ -418,3 +418,38 @@ func TestRunSupervisorID(t *testing.T) {
 
 	assert.Equal(t, "agentos-run-supervisor-run-9", RunSupervisorID("run-9"))
 }
+
+func TestRunSupervisorContinuesAsNewAtHistoryThreshold(t *testing.T) {
+	t.Parallel()
+
+	ref := agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: "python-soc"}
+	backend := &supervisorTestBackend{
+		statuses: []agentos.RunStatus{
+			{RunID: "run-long", LifecycleState: "running"},
+		},
+	}
+	acts, err := NewRunSupervisorActivities(func(agentos.BackendRef) (agentosruntime.AgentBackend, error) {
+		return backend, nil
+	})
+	require.NoError(t, err)
+
+	var suite testsuite.WorkflowTestSuite
+
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflow(RunSupervisorWorkflow)
+	env.RegisterActivityWithOptions(acts.ReadStatusActivity, activity.RegisterOptions{Name: RunSupervisorStatusActivityName})
+	env.RegisterActivityWithOptions(acts.ApplySignalActivity, activity.RegisterOptions{Name: RunSupervisorSignalActivityName})
+	env.RegisterActivityWithOptions(acts.ApplyControlActivity, activity.RegisterOptions{Name: RunSupervisorControlActivityName})
+	env.SetCurrentHistoryLength(runSupervisorContinueAsNewEvents)
+
+	env.ExecuteWorkflow(RunSupervisorWorkflow, &RunSupervisorInput{
+		Ref:    ref,
+		Spec:   agentos.RunSpec{RunID: "run-long", Backend: ref},
+		Status: agentos.RunStatus{RunID: "run-long", LifecycleState: "running"},
+	})
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+	require.True(t, workflow.IsContinueAsNewError(env.GetWorkflowError()))
+	require.False(t, backend.canceled, "Continue-As-New must not cancel the supervised external run")
+}
