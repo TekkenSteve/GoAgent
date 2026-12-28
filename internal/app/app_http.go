@@ -188,7 +188,11 @@ func buildSkillHubService(deps *httpServerDeps, authorizer agentoscore.Authorize
 	}
 
 	if keys, err := deps.cfg.AgentOS.SkillImportKeys(); err == nil && (len(keys.DecryptKey) > 0 || len(keys.VerifyPublicKey) > 0 || keys.RequireSignature) {
-		opts = append(opts, skillpkg.WithImportKeys(keys.DecryptKey, keys.VerifyPublicKey, keys.RequireSignature))
+		opts = append(opts, skillpkg.WithImportKeys(skillpkg.ImportKeyConfig{
+			DecryptKey:       keys.DecryptKey,
+			VerifyPublicKey:  keys.VerifyPublicKey,
+			RequireSignature: keys.RequireSignature,
+		}))
 	}
 
 	return skillpkg.NewService(deps.skillHubStore, skillBlobAdapter{blobs: blobs}, opts...)

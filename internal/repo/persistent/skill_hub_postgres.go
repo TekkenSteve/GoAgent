@@ -63,13 +63,13 @@ func (r *SkillHubRepo) GetSkillPackageByID(ctx context.Context, skillID string) 
 }
 
 // ListVisibleSkillPackages returns skill packages visible to the caller across all 4 tiers.
-func (r *SkillHubRepo) ListVisibleSkillPackages(ctx context.Context, accountID, projectID, ownerUserID, scopeFilter string, onlyEnabled bool) ([]entity.SkillPackage, error) {
+func (r *SkillHubRepo) ListVisibleSkillPackages(ctx context.Context, filter *entity.SkillPackageListFilter) ([]entity.SkillPackage, error) {
 	rows, err := r.queries.ListVisibleSkillPackages(ctx, sqlcgen.ListVisibleSkillPackagesParams{
-		OnlyEnabled: onlyEnabled,
-		AccountID:   accountID,
-		ProjectID:   projectID,
-		OwnerUserID: ownerUserID,
-		ScopeFilter: scopeFilter,
+		OnlyEnabled: filter.OnlyEnabled,
+		AccountID:   filter.AccountID,
+		ProjectID:   filter.ProjectID,
+		OwnerUserID: filter.OwnerUserID,
+		ScopeFilter: filter.ScopeFilter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list visible skill packages: %w", err)

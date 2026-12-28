@@ -9,6 +9,7 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 )
 
 // MemoryPlanStore is an explicit in-process PlanIndex, PlanTransitionStore,
@@ -17,7 +18,7 @@ type MemoryPlanStore struct {
 	mu                  sync.RWMutex
 	specs               map[string]agentos.RunPlanSpec
 	statuses            map[string]agentos.RunPlanStatus
-	planKeys            map[planStartKey]string
+	planKeys            map[entity.TenantIdempotencyKey]string
 	events              map[string][]agentos.PlanEvent
 	eventKeys           map[planEventIdempotencyKey]agentos.PlanEvent
 	transitionSnapshots map[planEventIdempotencyKey]string
@@ -31,25 +32,15 @@ type planEventIdempotencyKey struct {
 	IdempotencyKey string
 }
 
-type planStartKey struct {
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
-}
-
 type planMetricCheckpointKey struct {
 	ExporterID string
-	PlanID     string
-	AccountID  string
-	ProjectID  string
+	agentos.PlanRef
 }
 
 func planMetricCheckpointKeyFromRef(exporterID string, ref agentos.PlanRef) planMetricCheckpointKey {
 	return planMetricCheckpointKey{
 		ExporterID: exporterID,
-		PlanID:     ref.PlanID,
-		AccountID:  ref.AccountID,
-		ProjectID:  ref.ProjectID,
+		PlanRef:    ref,
 	}
 }
 
@@ -58,7 +49,7 @@ func NewMemoryPlanStore() *MemoryPlanStore {
 	return &MemoryPlanStore{
 		specs:               make(map[string]agentos.RunPlanSpec),
 		statuses:            make(map[string]agentos.RunPlanStatus),
-		planKeys:            make(map[planStartKey]string),
+		planKeys:            make(map[entity.TenantIdempotencyKey]string),
 		events:              make(map[string][]agentos.PlanEvent),
 		eventKeys:           make(map[planEventIdempotencyKey]agentos.PlanEvent),
 		transitionSnapshots: make(map[planEventIdempotencyKey]string),
@@ -68,14 +59,14 @@ func NewMemoryPlanStore() *MemoryPlanStore {
 	}
 }
 
-func (s *MemoryPlanStore) lookupExistingPlan(key planStartKey, spec *agentos.RunPlanSpec) (agentos.RunPlanStatus, bool, error) {
+func (s *MemoryPlanStore) lookupExistingPlan(key entity.TenantIdempotencyKey, spec *agentos.RunPlanSpec) (agentos.RunPlanStatus, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	return s.lookupExistingPlanLocked(key, spec)
 }
 
-func (s *MemoryPlanStore) lookupExistingPlanLocked(key planStartKey, spec *agentos.RunPlanSpec) (agentos.RunPlanStatus, bool, error) {
+func (s *MemoryPlanStore) lookupExistingPlanLocked(key entity.TenantIdempotencyKey, spec *agentos.RunPlanSpec) (agentos.RunPlanStatus, bool, error) {
 	if existingPlanID, exists := s.planKeys[key]; exists {
 		existingSpec := s.specs[existingPlanID]
 		existingStatus := s.statuses[existingPlanID]
@@ -112,11 +103,7 @@ func (s *MemoryPlanStore) CreatePlan(_ context.Context, spec *agentos.RunPlanSpe
 		return agentos.RunPlanStatus{}, false, err
 	}
 
-	key := planStartKey{
-		AccountID:      spec.AccountID,
-		ProjectID:      spec.ProjectID,
-		IdempotencyKey: spec.IdempotencyKey,
-	}
+	key := entity.NewTenantIdempotencyKey(spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
 
 	if status, found, err := s.lookupExistingPlan(key, spec); found || err != nil {
 		return status, false, err
@@ -144,7 +131,7 @@ func prepareMemoryCreatePlanSnapshot(spec *agentos.RunPlanSpec, status *agentos.
 	return normalizeMemoryPlanStateSnapshot(&snapshot)
 }
 
-func (s *MemoryPlanStore) createPlanSnapshot(key planStartKey, spec *agentos.RunPlanSpec, snapshot *PlanStateSnapshot) (agentos.RunPlanStatus, bool, error) {
+func (s *MemoryPlanStore) createPlanSnapshot(key entity.TenantIdempotencyKey, spec *agentos.RunPlanSpec, snapshot *PlanStateSnapshot) (agentos.RunPlanStatus, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -156,7 +143,7 @@ func (s *MemoryPlanStore) createPlanSnapshot(key planStartKey, spec *agentos.Run
 		return status, false, err
 	}
 
-	if err := s.savePlanStateLocked(snapshot, true); err != nil {
+	if err := s.savePlanStateLocked(snapshot, planStateCreateOrUpdate); err != nil {
 		return agentos.RunPlanStatus{}, false, err
 	}
 
@@ -322,7 +309,7 @@ func (s *MemoryPlanStore) SavePlanState(_ context.Context, snapshot *PlanStateSn
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.savePlanStateLocked(&normalized, false)
+	return s.savePlanStateLocked(&normalized, planStateUpdateOnly)
 }
 
 func normalizeMemoryPlanStateSnapshot(snapshot *PlanStateSnapshot) (PlanStateSnapshot, error) {
@@ -351,20 +338,23 @@ func normalizeMemoryPlanStateSnapshot(snapshot *PlanStateSnapshot) (PlanStateSna
 	return normalized, nil
 }
 
-func (s *MemoryPlanStore) savePlanStateLocked(snapshot *PlanStateSnapshot, allowCreate bool) error {
+type planStateSaveMode uint8
+
+const (
+	planStateUpdateOnly planStateSaveMode = iota
+	planStateCreateOrUpdate
+)
+
+func (s *MemoryPlanStore) savePlanStateLocked(snapshot *PlanStateSnapshot, mode planStateSaveMode) error {
 	if existingSpec, ok := s.specs[snapshot.Spec.PlanID]; ok {
 		if err := ValidatePlanStateIdentity(&existingSpec, &snapshot.Spec); err != nil {
 			return err
 		}
-	} else if !allowCreate {
+	} else if mode == planStateUpdateOnly {
 		return fmt.Errorf("%w: %s", agentoscore.ErrPlanRouteNotFound, snapshot.Spec.PlanID)
 	}
 
-	key := planStartKey{
-		AccountID:      snapshot.Spec.AccountID,
-		ProjectID:      snapshot.Spec.ProjectID,
-		IdempotencyKey: snapshot.Spec.IdempotencyKey,
-	}
+	key := entity.NewTenantIdempotencyKey(snapshot.Spec.AccountID, snapshot.Spec.ProjectID, snapshot.Spec.IdempotencyKey)
 	if existingPlanID, ok := s.planKeys[key]; ok && existingPlanID != snapshot.Spec.PlanID {
 		return fmt.Errorf("%w: plan idempotency key belongs to plan %q", agentoscore.ErrInvalidRunPlan, existingPlanID)
 	}
@@ -412,7 +402,7 @@ func (s *MemoryPlanStore) PersistPlanTransition(_ context.Context, snapshot *Pla
 		return clonePlanEvent(&existing), nil
 	}
 
-	if err := s.savePlanStateLocked(&normalizedSnapshot, false); err != nil {
+	if err := s.savePlanStateLocked(&normalizedSnapshot, planStateUpdateOnly); err != nil {
 		return agentos.PlanEvent{}, err
 	}
 

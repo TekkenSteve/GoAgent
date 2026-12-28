@@ -61,7 +61,7 @@ func TestStateApprovalGateLifecycle(t *testing.T) {
 	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{
 		Type: agentoscore.SignalPlanApprove, ActorID: "operator-1",
 		Payload: map[string]any{agentoscore.SignalPayloadReason: "looks good"},
-	}, true, now.Add(3*time.Second))
+	}, now.Add(3*time.Second))
 	require.NoError(t, err)
 	require.True(t, decision.Approved)
 	require.Equal(t, "operator-1", decision.ActorID)
@@ -117,7 +117,7 @@ func TestStateApprovalMarkedStaleOnExpansion(t *testing.T) {
 		Approval: &StateEventApproval{Gate: gate}, At: now.Add(2 * time.Second),
 	}))
 
-	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, true, now.Add(3*time.Second))
+	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, now.Add(3*time.Second))
 	require.NoError(t, err)
 	require.NoError(t, state.Apply(&StateEvent{
 		Kind: EventPlanApproved, Reason: decision.Reason,
@@ -136,7 +136,7 @@ func TestStateApprovalMarkedStaleOnExpansion(t *testing.T) {
 	require.Equal(t, agentos.PlanApprovalStale, state.Status.Approval.LifecycleState)
 
 	// A stale gate must not be decided.
-	_, err = PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, true, now.Add(5*time.Second))
+	_, err = PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, now.Add(5*time.Second))
 	require.Error(t, err)
 	require.True(t, errors.Is(err, agentoscore.ErrInvalidSignal))
 }
@@ -190,7 +190,7 @@ func TestPlanApprovalDecisionBackwardCompatibleWithoutGate(t *testing.T) {
 	// in-flight plan keeps working.
 	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{
 		Type: agentoscore.SignalPlanReject, ActorID: "operator-1",
-	}, false, now.Add(time.Second))
+	}, now.Add(time.Second))
 	require.NoError(t, err)
 	require.False(t, decision.Approved)
 	require.Equal(t, "operator-1", decision.ActorID)
@@ -211,14 +211,14 @@ func TestPlanApprovalDecisionRejectsAlreadyDecidedGate(t *testing.T) {
 		Approval: &StateEventApproval{Gate: gate}, At: now.Add(time.Second),
 	}))
 
-	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, true, now.Add(2*time.Second))
+	decision, err := PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-1"}, now.Add(2*time.Second))
 	require.NoError(t, err)
 	require.NoError(t, state.Apply(&StateEvent{
 		Kind: EventPlanApproved, Reason: decision.Reason,
 		Approval: &StateEventApproval{Decision: &decision}, At: now.Add(2 * time.Second),
 	}))
 
-	_, err = PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-2"}, true, now.Add(3*time.Second))
+	_, err = PlanApprovalDecisionFromSignal(spec, &state.Status, &agentoscore.Signal{Type: agentoscore.SignalPlanApprove, ActorID: "operator-2"}, now.Add(3*time.Second))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "already decided")
 }

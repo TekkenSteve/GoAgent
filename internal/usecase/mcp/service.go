@@ -25,7 +25,7 @@ const (
 type ProfileStore interface {
 	UpsertMCPProfile(ctx context.Context, profile *entity.MCPProfile) (entity.MCPProfile, error)
 	GetMCPProfile(ctx context.Context, accountID, projectID, profileID string) (entity.MCPProfile, error)
-	ListMCPProfiles(ctx context.Context, accountID, projectID string, onlyEnabled bool) ([]entity.MCPProfile, error)
+	ListMCPProfiles(ctx context.Context, filter entity.MCPProfileListFilter) ([]entity.MCPProfile, error)
 	DeleteMCPProfile(ctx context.Context, accountID, projectID, profileID string) error
 }
 
@@ -120,8 +120,12 @@ func (s *Service) Get(ctx context.Context, accountID, projectID, profileID strin
 }
 
 // List returns tenant-scoped MCP profiles ordered by name.
-func (s *Service) List(ctx context.Context, accountID, projectID string, onlyEnabled bool) ([]entity.MCPProfile, error) {
-	return s.store.ListMCPProfiles(ctx, strings.TrimSpace(accountID), strings.TrimSpace(projectID), onlyEnabled)
+func (s *Service) List(ctx context.Context, filter entity.MCPProfileListFilter) ([]entity.MCPProfile, error) {
+	return s.store.ListMCPProfiles(ctx, entity.MCPProfileListFilter{
+		AccountID:   strings.TrimSpace(filter.AccountID),
+		ProjectID:   strings.TrimSpace(filter.ProjectID),
+		OnlyEnabled: filter.OnlyEnabled,
+	})
 }
 
 // Delete removes one tenant-scoped MCP profile and cleans up its OpenFGA links.

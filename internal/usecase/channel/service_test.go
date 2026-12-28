@@ -205,17 +205,21 @@ func setupChannelTestEnv(t *testing.T, rateLimitRPM int) (*channelpkg.Service, *
 	}
 
 	if _, err := svc.UpsertBinding(context.Background(), &entity.ChannelBinding{
-		BindingID:         "b-secops-group",
-		AccountID:         "acct-1",
-		ProjectID:         "soc",
-		InstanceID:        "feishu-sec",
-		ChatScope:         entity.ChannelChatScopeGroup,
-		ExternalChatID:    "oc_secops",
-		TriggerMode:       entity.ChannelTriggerMention,
-		AllowedUserIDs:    []string{"ou_alice"},
-		TargetBackendKind: "http",
-		TargetBackendName: "python-soc",
-		Enabled:           true,
+		BindingID:      "b-secops-group",
+		AccountID:      "acct-1",
+		ProjectID:      "soc",
+		InstanceID:     "feishu-sec",
+		ChatScope:      entity.ChannelChatScopeGroup,
+		ExternalChatID: "oc_secops",
+		ChannelTriggerPolicy: entity.ChannelTriggerPolicy{
+			TriggerMode:    entity.ChannelTriggerMention,
+			AllowedUserIDs: []string{"ou_alice"},
+		},
+		ChannelRouteTarget: entity.ChannelRouteTarget{
+			TargetBackendKind: "http",
+			TargetBackendName: "python-soc",
+		},
+		Enabled: true,
 	}); err != nil {
 		t.Fatalf("UpsertBinding: %v", err)
 	}

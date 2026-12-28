@@ -28,18 +28,11 @@ var (
 type EmbedOption func(*embedConfig)
 
 type embedConfig struct {
-	temporalAddress          string
-	temporalNamespace        string
-	taskQueues               TaskQueues
-	nexusEndpoint            string
-	postgresPoolMax          int
-	modules                  []migrations.Module
-	autoMigrate              bool
-	artifactStore            ArtifactStoreConfig
-	httpBackends             []HTTPBackendConfig
-	grpcBackends             []GRPCBackendConfig
-	temporalExternalBackends []ExternalBackendConfig
-	dshBackends              []DSHBackendConfig
+	BackboneConfig
+	ExternalBackendsConfig
+
+	modules     []migrations.Module
+	autoMigrate bool
 }
 
 // WithEmbedModules selects which independent GoAgent Postgres modules this host
@@ -62,8 +55,8 @@ func WithEmbedAutoMigrate(enabled bool) EmbedOption {
 // WithEmbedTemporal overrides the Temporal host:port and namespace.
 func WithEmbedTemporal(address, namespace string) EmbedOption {
 	return func(c *embedConfig) {
-		c.temporalAddress = address
-		c.temporalNamespace = namespace
+		c.TemporalAddress = address
+		c.TemporalNamespace = namespace
 	}
 }
 
@@ -71,7 +64,7 @@ func WithEmbedTemporal(address, namespace string) EmbedOption {
 func WithEmbedTaskQueues(queues *TaskQueues) EmbedOption {
 	return func(c *embedConfig) {
 		if queues != nil {
-			c.taskQueues = *queues
+			c.TemporalTaskQueues = *queues
 		}
 	}
 }
@@ -80,7 +73,7 @@ func WithEmbedTaskQueues(queues *TaskQueues) EmbedOption {
 func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.artifactStore = *cfg
+			c.ArtifactStore = *cfg
 		}
 	}
 }
@@ -88,7 +81,7 @@ func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {
 // WithEmbedHTTPBackend registers one external HTTP agent backend.
 func WithEmbedHTTPBackend(cfg HTTPBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
-		c.httpBackends = append(c.httpBackends, cfg)
+		c.HTTPBackends = append(c.HTTPBackends, cfg)
 	}
 }
 
@@ -96,7 +89,7 @@ func WithEmbedHTTPBackend(cfg HTTPBackendConfig) EmbedOption {
 func WithEmbedGRPCBackend(cfg *GRPCBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.grpcBackends = append(c.grpcBackends, *cfg)
+			c.GRPCBackends = append(c.GRPCBackends, *cfg)
 		}
 	}
 }
@@ -105,7 +98,7 @@ func WithEmbedGRPCBackend(cfg *GRPCBackendConfig) EmbedOption {
 func WithEmbedTemporalExternalBackend(cfg *ExternalBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.temporalExternalBackends = append(c.temporalExternalBackends, *cfg)
+			c.TemporalExternalBackends = append(c.TemporalExternalBackends, *cfg)
 		}
 	}
 }
@@ -114,7 +107,7 @@ func WithEmbedTemporalExternalBackend(cfg *ExternalBackendConfig) EmbedOption {
 func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.dshBackends = append(c.dshBackends, *cfg)
+			c.DSHBackends = append(c.DSHBackends, *cfg)
 		}
 	}
 }
@@ -184,12 +177,14 @@ func resolveEmbedConfig(postgresURL string, opts []EmbedOption) (*embedConfig, e
 	}
 
 	cfg := &embedConfig{
-		taskQueues: DefaultTaskQueues(),
-		modules:    migrations.AllModules(),
-		artifactStore: ArtifactStoreConfig{
-			Backend: ArtifactStoreBackendLocal,
-			Local:   LocalArtifactStoreConfig{Root: _defaultEmbeddedArtifactRoot},
+		BackboneConfig: BackboneConfig{
+			TemporalTaskQueues: DefaultTaskQueues(),
+			ArtifactStore: ArtifactStoreConfig{
+				Backend: ArtifactStoreBackendLocal,
+				Local:   LocalArtifactStoreConfig{Root: _defaultEmbeddedArtifactRoot},
+			},
 		},
+		modules: migrations.AllModules(),
 	}
 
 	for _, opt := range opts {
@@ -230,21 +225,15 @@ func verifyEmbeddedSchema(ctx context.Context, postgresURL string, modules []mig
 }
 
 func dialAndAssembleEmbeddedHost(ctx context.Context, postgresURL string, cfg *embedConfig) (*EmbeddedHost, error) {
+	backbone := cfg.BackboneConfig
+	backbone.PostgresURL = postgresURL
+
 	rtCfg := RuntimeConfig{
-		TemporalAddress:          cfg.temporalAddress,
-		TemporalNamespace:        cfg.temporalNamespace,
-		TemporalTaskQueues:       cfg.taskQueues,
-		NexusEndpoint:            cfg.nexusEndpoint,
-		PostgresURL:              postgresURL,
-		PostgresPoolMax:          cfg.postgresPoolMax,
-		ArtifactStore:            cfg.artifactStore,
-		HTTPBackends:             cfg.httpBackends,
-		GRPCBackends:             cfg.grpcBackends,
-		TemporalExternalBackends: cfg.temporalExternalBackends,
-		DSHBackends:              cfg.dshBackends,
+		BackboneConfig:         backbone,
+		ExternalBackendsConfig: cfg.ExternalBackendsConfig,
 	}
 
-	fwTemporal := temporalConfig(&rtCfg)
+	fwTemporal := temporalConfig(&rtCfg.BackboneConfig)
 	if err := fwTemporal.TaskQueues.Validate(); err != nil {
 		return nil, err
 	}

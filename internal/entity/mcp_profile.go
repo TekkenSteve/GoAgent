@@ -43,6 +43,13 @@ var (
 	ErrMCPToolNotAllowed = errors.New("mcp tool is not allowed by profile")
 )
 
+// MCPProfileListFilter scopes MCP profile listing queries.
+type MCPProfileListFilter struct {
+	AccountID   string
+	ProjectID   string
+	OnlyEnabled bool
+}
+
 // MCPProfile binds a tenant project to an external MCP Gateway (Bifrost,
 // ContextForge, or custom) together with a tool allowlist and a list of
 // high-risk tools that require GoAgent GovernedAction approval before execution.

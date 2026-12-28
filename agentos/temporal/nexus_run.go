@@ -123,15 +123,11 @@ type nexusRunActivityInput struct {
 }
 
 type nexusRunStatusInput struct {
-	RunID     string `json:"run_id"`
-	AccountID string `json:"account_id,omitempty"`
-	ProjectID string `json:"project_id,omitempty"`
+	agentos.RunRef
 }
 
 type nexusRunControlInput struct {
-	RunID          string `json:"run_id"`
-	AccountID      string `json:"account_id,omitempty"`
-	ProjectID      string `json:"project_id,omitempty"`
+	agentos.RunRef
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
@@ -153,7 +149,7 @@ func NexusRunOperationWorkflow(ctx workflow.Context, in nexusRunWorkflowInput) (
 		return nexusapi.RunOutput{}, err
 	}
 
-	terminal, err := awaitRunTerminal(ctx, in.ActivityTaskQueue, &started, in.Request.PlanScope, runTenantRef(in.Request.Spec), nexusOperationCancelKey(in.Request.RequestID))
+	terminal, err := awaitRunTerminal(ctx, in.ActivityTaskQueue, &started, in.Request.PlanScope, runTenantScope(in.Request.Spec), nexusOperationCancelKey(in.Request.RequestID))
 	if err != nil {
 		return nexusapi.RunOutput{}, err
 	}
@@ -218,19 +214,12 @@ func retryWindow(initial, maximum time.Duration, coefficient float64, totalAttem
 	return window
 }
 
-// runTenant is the tenant a Nexus run belongs to, carried from the request
-// spec into the activities that address the run by id.
-type runTenant struct {
-	AccountID string
-	ProjectID string
-}
-
-func runTenantRef(spec *agentos.RunSpec) runTenant {
+func runTenantScope(spec *agentos.RunSpec) agentoscore.TenantScope {
 	if spec == nil {
-		return runTenant{}
+		return agentoscore.TenantScope{}
 	}
 
-	return runTenant{AccountID: spec.AccountID, ProjectID: spec.ProjectID}
+	return agentoscore.TenantScope{AccountID: spec.AccountID, ProjectID: spec.ProjectID}
 }
 
 func startRunViaActivity(ctx workflow.Context, taskQueue string, spec *agentos.RunSpec, planScope *nexusapi.RunPlanScope) (agentos.RunStatus, error) {
@@ -255,7 +244,7 @@ func awaitRunTerminal(
 	taskQueue string,
 	started *agentos.RunStatus,
 	planScope *nexusapi.RunPlanScope,
-	tenant runTenant,
+	tenant agentoscore.TenantScope,
 	operationCancelKey string,
 ) (agentos.RunStatus, error) {
 	statusCtx := workflow.WithTaskQueue(workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -295,9 +284,11 @@ func awaitRunTerminal(
 
 		var current agentos.RunStatus
 		if err := workflow.ExecuteActivity(statusCtx, NexusStatusRunActivityName, nexusRunStatusInput{
-			RunID:     status.RunID,
-			AccountID: tenant.AccountID,
-			ProjectID: tenant.ProjectID,
+			RunRef: agentos.RunRef{
+				RunID:     status.RunID,
+				AccountID: tenant.AccountID,
+				ProjectID: tenant.ProjectID,
+			},
 		}).Get(statusCtx, &current); err != nil {
 			return agentos.RunStatus{}, fmt.Errorf("nexus run operation - status run: %w", err)
 		}
@@ -312,7 +303,7 @@ func awaitRunTerminal(
 // from the canceled parent (the workflow context is already canceled at this
 // point) and returns the original cancellation cause regardless of the
 // control outcome.
-func cancelRunBestEffort(statusCtx workflow.Context, runID, idempotencyKey string, tenant runTenant, cause error) error {
+func cancelRunBestEffort(statusCtx workflow.Context, runID, idempotencyKey string, tenant agentoscore.TenantScope, cause error) error {
 	if runID == "" {
 		return cause
 	}
@@ -327,9 +318,11 @@ func cancelRunBestEffort(statusCtx workflow.Context, runID, idempotencyKey strin
 	}))
 
 	if err := workflow.ExecuteActivity(detached, NexusCancelRunActivityName, nexusRunControlInput{
-		RunID:          runID,
-		AccountID:      tenant.AccountID,
-		ProjectID:      tenant.ProjectID,
+		RunRef: agentos.RunRef{
+			RunID:     runID,
+			AccountID: tenant.AccountID,
+			ProjectID: tenant.ProjectID,
+		},
 		IdempotencyKey: idempotencyKey,
 	}).Get(detached, nil); err != nil {
 		workflow.GetLogger(statusCtx).Warn("nexus run operation - best-effort cancel failed", "error", err)
@@ -426,11 +419,7 @@ func (a *NexusRunActivities) startPlanScopedRun(ctx context.Context, in nexusRun
 
 // StatusRunActivity reads run status via the AgentOS runtime.
 func (a *NexusRunActivities) StatusRunActivity(ctx context.Context, in nexusRunStatusInput) (agentos.RunStatus, error) {
-	status, err := a.Runtime.Status(ctx, agentos.RunRef{
-		RunID:     in.RunID,
-		AccountID: in.AccountID,
-		ProjectID: in.ProjectID,
-	})
+	status, err := a.Runtime.Status(ctx, in.RunRef)
 	if err != nil {
 		return agentos.RunStatus{}, fmt.Errorf("NexusRunActivities - StatusRunActivity: %w", err)
 	}
@@ -442,11 +431,7 @@ func (a *NexusRunActivities) StatusRunActivity(ctx context.Context, in nexusRunS
 func (a *NexusRunActivities) CancelRunActivity(ctx context.Context, in nexusRunControlInput) error {
 	// The command record is durable under the caller's idempotency key; the
 	// activity's contract is whether the handoff succeeded.
-	if _, err := a.Runtime.Control(ctx, agentos.RunRef{
-		RunID:     in.RunID,
-		AccountID: in.AccountID,
-		ProjectID: in.ProjectID,
-	}, &agentoscore.ControlRequest{
+	if _, err := a.Runtime.Control(ctx, in.RunRef, &agentoscore.ControlRequest{
 		Operation:      agentoscore.ControlCancel,
 		IdempotencyKey: in.IdempotencyKey,
 		RequestedAt:    time.Now().UTC(),

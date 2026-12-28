@@ -35,12 +35,14 @@ func (r *AgentOSPlanRepo) PersistPlanTransition(ctx context.Context, snapshot *a
 		return agentos.PlanEvent{}, err
 	}
 
-	existing, exists, err := r.existingPlanTransitionEvent(ctx, queries, scope, planFound, &normalizedEvent, idempotencyKey, transitionIdentity)
-	if err != nil || exists {
-		return existing, err
+	if planFound {
+		existing, exists, err := r.existingPlanTransitionEvent(ctx, queries, scope, &normalizedEvent, idempotencyKey, transitionIdentity)
+		if err != nil || exists {
+			return existing, err
+		}
 	}
 
-	if err := r.savePlanStateWithTx(ctx, tx, &normalizedSnapshot, false); err != nil {
+	if err := r.savePlanStateWithTx(ctx, tx, &normalizedSnapshot, planStateSaveUpdateOnly); err != nil {
 		return agentos.PlanEvent{}, err
 	}
 
@@ -88,15 +90,10 @@ func (r *AgentOSPlanRepo) existingPlanTransitionEvent(
 	ctx context.Context,
 	queries *sqlcgen.Queries,
 	scope planTenantScope,
-	planFound bool,
 	event *agentos.PlanEvent,
 	idempotencyKey string,
 	transitionIdentity agentosplan.PlanTransitionSnapshotIdentity,
 ) (agentos.PlanEvent, bool, error) {
-	if !planFound {
-		return agentos.PlanEvent{}, false, nil
-	}
-
 	existing, exists, err := r.planEventByIdempotencyKeyWith(ctx, queries, scope, event.PlanID, idempotencyKey)
 	if err != nil || !exists {
 		return agentos.PlanEvent{}, false, err

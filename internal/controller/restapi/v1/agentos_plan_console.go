@@ -131,16 +131,17 @@ func (r *V1) collectPlanConsoleData(ctx *fiber.Ctx, ref agentos.PlanRef, eventLi
 		return planConsoleData{}, err
 	}
 
-	events, err := r.planRuntime.ListPlanEvents(ctx.UserContext(), &agentos.PlanEventScope{
-		PlanID: ref.PlanID, AccountID: ref.AccountID, ProjectID: ref.ProjectID, Limit: eventLimit,
-	})
+	eventScope := agentos.PlanEventScope{
+		PlanStreamScope: agentos.PlanStreamScope{PlanID: ref.PlanID, AccountID: ref.AccountID, ProjectID: ref.ProjectID},
+		Limit:           eventLimit,
+	}
+
+	events, err := r.planRuntime.ListPlanEvents(ctx.UserContext(), &eventScope)
 	if err != nil {
 		return planConsoleData{}, err
 	}
 
-	debugTraces, err := r.planRuntime.ListPlanDebugTraces(ctx.UserContext(), &agentos.PlanDebugTraceScope{
-		PlanID: ref.PlanID, AccountID: ref.AccountID, ProjectID: ref.ProjectID, Limit: eventLimit,
-	})
+	debugTraces, err := r.planRuntime.ListPlanDebugTraces(ctx.UserContext(), &eventScope)
 	if err != nil {
 		return planConsoleData{}, err
 	}

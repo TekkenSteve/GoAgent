@@ -228,7 +228,7 @@ func (s *MemoryPlanStore) updatePlanCommandStatus(ref PlanCommandRef, status Pla
 }
 
 // GetAuditRecord returns the stored audit record for an audit reference.
-func (s *MemoryPlanStore) GetAuditRecord(_ context.Context, ref AuditRef) (AuditRecord, bool, error) {
+func (s *MemoryPlanStore) GetAuditRecord(_ context.Context, ref AuditRef) (record AuditRecord, found bool, err error) {
 	if err := ValidateAuditRef(ref); err != nil {
 		return AuditRecord{}, false, err
 	}
@@ -236,9 +236,9 @@ func (s *MemoryPlanStore) GetAuditRecord(_ context.Context, ref AuditRef) (Audit
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	record, ok := s.auditKeys[ref]
+	stored, ok := s.auditKeys[ref]
 
-	return cloneAuditRecord(&record), ok, nil
+	return cloneAuditRecord(&stored), ok, nil
 }
 
 // ListAuditRecords returns the audit records of a plan matching the audit scope, sorted and limited.

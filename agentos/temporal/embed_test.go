@@ -41,12 +41,12 @@ func TestResolveEmbedConfigAppliesFunctionalOptions(t *testing.T) {
 		t.Fatalf("resolveEmbedConfig: %v", err)
 	}
 
-	if !cfg.autoMigrate || cfg.temporalAddress != "127.0.0.1:17233" || cfg.temporalNamespace != "host-ns" {
+	if !cfg.autoMigrate || cfg.TemporalAddress != "127.0.0.1:17233" || cfg.TemporalNamespace != "host-ns" {
 		t.Fatalf("unexpected embed config: %+v", cfg)
 	}
 
-	if len(cfg.httpBackends) != 1 || cfg.httpBackends[0].Name != "soc-agent" {
-		t.Fatalf("unexpected http backends: %+v", cfg.httpBackends)
+	if len(cfg.HTTPBackends) != 1 || cfg.HTTPBackends[0].Name != "soc-agent" {
+		t.Fatalf("unexpected http backends: %+v", cfg.HTTPBackends)
 	}
 
 	if !slices.Equal(cfg.modules, []migrations.Module{migrations.ModuleControl, migrations.ModuleGovernance, migrations.ModuleRLS}) {

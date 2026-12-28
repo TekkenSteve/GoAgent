@@ -63,8 +63,8 @@ func TestAgentOSQueryScopeValidationRejectsMissingProject(t *testing.T) {
 	app.Get("/scope", func(ctx *fiber.Ctx) error {
 		var req request.AgentOSPlanScope
 
-		_, ok := parseRuntimeScopedQuery(&V1{v: validator.New(validator.WithRequiredStructEnabled())}, ctx,
-			"plan scope", agentoscore.ActionPlanRead, "plan", true, "", &req)
+		_, ok := parseScopedQuery(&V1{v: validator.New(validator.WithRequiredStructEnabled())}, ctx,
+			"plan scope", agentoscore.ActionPlanRead, "plan", &req)
 		if !ok {
 			return nil
 		}

@@ -215,7 +215,7 @@ func (b *Backend) doJSON(ctx context.Context, method, path string, input, output
 		return fmt.Errorf("build request: %w", err)
 	}
 
-	applyJSONHeaders(req, input != nil, b.config.Headers)
+	applyJSONHeaders(req, b.config.Headers)
 
 	resp, err := b.client.Do(req)
 	if err != nil {
@@ -248,10 +248,10 @@ func jsonBody(input any) (io.Reader, error) {
 	return bytes.NewReader(data), nil
 }
 
-func applyJSONHeaders(req *http.Request, hasInput bool, headers map[string]string) {
+func applyJSONHeaders(req *http.Request, headers map[string]string) {
 	req.Header.Set("Accept", "application/json")
 
-	if hasInput {
+	if req.Body != nil && req.Body != http.NoBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 

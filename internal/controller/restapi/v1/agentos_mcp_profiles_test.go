@@ -38,7 +38,7 @@ func (s *stubMCPProfileService) Get(_ context.Context, _, _, _ string) (entity.M
 	return s.profile, nil
 }
 
-func (s *stubMCPProfileService) List(_ context.Context, _, _ string, _ bool) ([]entity.MCPProfile, error) {
+func (s *stubMCPProfileService) List(_ context.Context, _ entity.MCPProfileListFilter) ([]entity.MCPProfile, error) {
 	return []entity.MCPProfile{s.profile}, nil
 }
 

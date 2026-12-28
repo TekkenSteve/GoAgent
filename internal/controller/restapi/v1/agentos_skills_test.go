@@ -38,7 +38,7 @@ func (s *stubSkillHubService) ImportAgpkg(_ context.Context, _ []byte, scope ent
 	}, nil
 }
 
-func (s *stubSkillHubService) ListPackages(_ context.Context, _, _, _, _ string, _ bool) ([]entity.SkillPackage, error) {
+func (s *stubSkillHubService) ListPackages(_ context.Context, _ *entity.SkillPackageListFilter) ([]entity.SkillPackage, error) {
 	return []entity.SkillPackage{{SkillID: "global:triage", Slug: "triage", Scope: entity.SkillScopeGlobal, Enabled: true}}, nil
 }
 

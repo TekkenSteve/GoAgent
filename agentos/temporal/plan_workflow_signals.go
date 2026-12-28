@@ -16,47 +16,48 @@ type planControlDrainResult struct {
 	Paused   bool
 }
 
-func drainPlanControl(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, ch workflow.ReceiveChannel, state *agentosplan.State, paused bool, controlsByNode map[string][]agentoscore.ControlOperation, processed map[string]bool) (canceled, pausedOut bool, err error) {
+func drainPlanControl(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, controlsByNode map[string][]agentoscore.ControlOperation) (bool, error) {
 	var control agentoscore.ControlRequest
-	for ch.ReceiveAsync(&control) {
+	for runtime.ControlCh.ReceiveAsync(&control) {
 		if err := agentoscore.ValidateControlRequest(&control); err != nil {
-			return false, paused, err
+			return false, err
 		}
 
 		if control.IdempotencyKey == "" {
-			return false, paused, fmt.Errorf("%w: control idempotency key is required", agentoscore.ErrInvalidControlOperation)
+			return false, fmt.Errorf("%w: control idempotency key is required", agentoscore.ErrInvalidControlOperation)
 		}
 
-		if processed[control.IdempotencyKey] {
+		if runtime.ProcessedControls[control.IdempotencyKey] {
 			continue
 		}
 
-		processed[control.IdempotencyKey] = true
+		runtime.ProcessedControls[control.IdempotencyKey] = true
 
-		result, err := applyPlanControl(activityCtx, workflowCtx, spec, state, paused, &control, controlsByNode)
+		result, err := applyPlanControl(runtime, spec, state, &control, controlsByNode)
+		runtime.Paused = result.Paused
+
 		if err != nil {
-			return false, result.Paused, err
+			return false, err
 		}
 
-		paused = result.Paused
 		if result.Canceled {
-			return true, paused, nil
+			return true, nil
 		}
 	}
 
-	return false, paused, nil
+	return false, nil
 }
 
-func applyPlanControl(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, state *agentosplan.State, paused bool, control *agentoscore.ControlRequest, controlsByNode map[string][]agentoscore.ControlOperation) (planControlDrainResult, error) {
-	result := planControlDrainResult{Paused: paused}
+func applyPlanControl(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, control *agentoscore.ControlRequest, controlsByNode map[string][]agentoscore.ControlOperation) (planControlDrainResult, error) {
+	result := planControlDrainResult{Paused: runtime.Paused}
 
 	switch control.Operation {
 	case agentoscore.ControlCancel:
-		return cancelPlanFromControl(activityCtx, workflowCtx, spec, state, control, controlsByNode, result)
+		return cancelPlanFromControl(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, control, controlsByNode, result)
 	case agentoscore.ControlPause:
-		return pausePlanFromControl(activityCtx, workflowCtx, spec, state, control, controlsByNode, result)
+		return pausePlanFromControl(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, control, controlsByNode, result)
 	case agentoscore.ControlResume:
-		return resumePlanFromControl(activityCtx, workflowCtx, spec, state, control, controlsByNode, result)
+		return resumePlanFromControl(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, control, controlsByNode, result)
 	default:
 		return result, nil
 	}
@@ -210,10 +211,8 @@ func activePlanNodeControlInputs(spec *agentos.RunPlanSpec, status *agentos.RunP
 		nodeRef := planNodeRunRef(spec, node.RunID)
 
 		inputs = append(inputs, controlPlanNodeInput{
-			RunID:     nodeRef.RunID,
-			AccountID: nodeRef.AccountID,
-			ProjectID: nodeRef.ProjectID,
-			Control:   childControl,
+			planNodeRunTarget: planNodeRunTargetFromRef(nodeRef),
+			Control:           childControl,
 		})
 	}
 
@@ -230,48 +229,46 @@ type planSignalDrainResult struct {
 	Progressed bool
 }
 
-func drainPlanSignals(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, ch workflow.ReceiveChannel, state *agentosplan.State, paused bool, nodes map[string]agentos.PlanNodeSpec, controlsByNode map[string][]agentoscore.ControlOperation, processed map[string]bool) (rejected, pausedOut, progressedOut bool, err error) {
+func drainPlanSignals(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, nodes map[string]agentos.PlanNodeSpec, controlsByNode map[string][]agentoscore.ControlOperation) (rejected, progressed bool, err error) {
 	var signal agentoscore.Signal
 
-	progressed := false
-
-	for ch.ReceiveAsync(&signal) {
+	for runtime.SignalCh.ReceiveAsync(&signal) {
 		if err := agentosplan.ValidatePlanSignal(&signal); err != nil {
-			return false, paused, progressed, err
+			return false, progressed, err
 		}
 
-		if processed[signal.IdempotencyKey] {
+		if runtime.ProcessedSignals[signal.IdempotencyKey] {
 			continue
 		}
 
-		processed[signal.IdempotencyKey] = true
+		runtime.ProcessedSignals[signal.IdempotencyKey] = true
 
-		result, err := applyPlanSignal(activityCtx, workflowCtx, spec, state, paused, nodes, controlsByNode, &signal)
-		if err != nil {
-			return false, result.Paused, progressed || result.Progressed, err
-		}
-
-		paused = result.Paused
+		result, err := applyPlanSignal(runtime, spec, state, nodes, controlsByNode, &signal)
+		runtime.Paused = result.Paused
 		progressed = progressed || result.Progressed
 
+		if err != nil {
+			return false, progressed, err
+		}
+
 		if result.Rejected {
-			return true, paused, progressed, nil
+			return true, progressed, nil
 		}
 	}
 
-	return false, paused, progressed, nil
+	return false, progressed, nil
 }
 
-func applyPlanSignal(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, state *agentosplan.State, paused bool, nodes map[string]agentos.PlanNodeSpec, controlsByNode map[string][]agentoscore.ControlOperation, signal *agentoscore.Signal) (planSignalDrainResult, error) {
-	result := planSignalDrainResult{Paused: paused}
+func applyPlanSignal(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, nodes map[string]agentos.PlanNodeSpec, controlsByNode map[string][]agentoscore.ControlOperation, signal *agentoscore.Signal) (planSignalDrainResult, error) {
+	result := planSignalDrainResult{Paused: runtime.Paused}
 
 	switch signal.Type {
 	case agentoscore.SignalPlanNodeRetry:
-		return retryPlanNodeFromSignal(activityCtx, workflowCtx, spec, state, nodes, signal, result)
+		return retryPlanNodeFromSignal(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, nodes, signal, result)
 	case agentoscore.SignalPlanApprove:
-		return approvePlanFromSignal(activityCtx, workflowCtx, spec, state, signal, result)
+		return approvePlanFromSignal(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, signal, result)
 	case agentoscore.SignalPlanReject:
-		return rejectPlanFromSignal(activityCtx, workflowCtx, spec, state, controlsByNode, signal, result)
+		return rejectPlanFromSignal(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, controlsByNode, signal, result)
 	case agentoscore.SignalControlPause, agentoscore.SignalControlResume, agentoscore.SignalControlCancel:
 		return result, nil
 	// Signals addressed to whatever is running inside a node are forwarded to
@@ -281,7 +278,7 @@ func applyPlanSignal(activityCtx, workflowCtx workflow.Context, spec *agentos.Ru
 		agentoscore.SignalToolResult, agentoscore.SignalHumanFeedback, agentoscore.SignalConfigPatch,
 		agentoscore.SignalStepModify, agentoscore.SignalExternalEvent,
 		agentoscore.SignalMemoryPatch:
-		if err := signalActivePlanNodes(activityCtx, spec, state, signal); err != nil {
+		if err := signalActivePlanNodes(runtime.ActivityCtx, spec, state, signal); err != nil {
 			return result, err
 		}
 
@@ -301,10 +298,8 @@ func signalActivePlanNodes(activityCtx workflow.Context, spec *agentos.RunPlanSp
 		nodeRef := planNodeRunRef(spec, node.RunID)
 
 		if err := workflow.ExecuteActivity(activityCtx, SignalPlanNodeActivityName, signalPlanNodeInput{
-			RunID:     nodeRef.RunID,
-			AccountID: nodeRef.AccountID,
-			ProjectID: nodeRef.ProjectID,
-			Signal:    *signal,
+			planNodeRunTarget: planNodeRunTargetFromRef(nodeRef),
+			Signal:            *signal,
 		}).Get(activityCtx, nil); err != nil {
 			return err
 		}
@@ -329,7 +324,7 @@ func approvePlanFromSignal(activityCtx, workflowCtx workflow.Context, spec *agen
 		return result, fmt.Errorf("%w: approve requires blocked plan state", agentoscore.ErrInvalidSignal)
 	}
 
-	decision, err := agentosplan.PlanApprovalDecisionFromSignal(spec, &state.Status, signal, true, workflow.Now(workflowCtx))
+	decision, err := agentosplan.PlanApprovalDecisionFromSignal(spec, &state.Status, signal, workflow.Now(workflowCtx))
 	if err != nil {
 		return result, err
 	}
@@ -356,7 +351,7 @@ func approvePlanFromSignal(activityCtx, workflowCtx workflow.Context, spec *agen
 }
 
 func rejectPlanFromSignal(activityCtx, workflowCtx workflow.Context, spec *agentos.RunPlanSpec, state *agentosplan.State, controlsByNode map[string][]agentoscore.ControlOperation, signal *agentoscore.Signal, result planSignalDrainResult) (planSignalDrainResult, error) {
-	decision, err := agentosplan.PlanApprovalDecisionFromSignal(spec, &state.Status, signal, false, workflow.Now(workflowCtx))
+	decision, err := agentosplan.PlanApprovalDecisionFromSignal(spec, &state.Status, signal, workflow.Now(workflowCtx))
 	if err != nil {
 		return result, err
 	}

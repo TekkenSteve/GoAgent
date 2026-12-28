@@ -127,28 +127,40 @@ func (c *ChannelInstance) normalizeFields() {
 	}
 }
 
+// ChannelTriggerPolicy configures when an inbound IM message activates a
+// binding and which external users are permitted to invoke it.
+type ChannelTriggerPolicy struct {
+	TriggerMode    string   `json:"trigger_mode"`
+	TriggerPrefix  string   `json:"trigger_prefix,omitempty"`
+	AllowedUserIDs []string `json:"allowed_user_ids"`
+}
+
+// ChannelRouteTarget identifies the AgentOS backend, model, MCP profile, and
+// system prompt a matched IM binding dispatches to.
+type ChannelRouteTarget struct {
+	TargetBackendKind string `json:"target_backend_kind"`
+	TargetBackendName string `json:"target_backend_name"`
+	AgentID           string `json:"agent_id,omitempty"`
+	ModelRef          string `json:"model_ref,omitempty"`
+	MCPProfileID      string `json:"mcp_profile_id,omitempty"`
+	SystemPrompt      string `json:"system_prompt,omitempty"`
+}
+
 // ChannelBinding maps a specific IM group or DM (or "*" wildcard) to an AgentOS
 // backend, optional MCP profile, and per-binding trigger/user allowlist policy.
 type ChannelBinding struct {
-	BindingID         string          `json:"binding_id"`
-	AccountID         string          `json:"account_id"`
-	ProjectID         string          `json:"project_id"`
-	InstanceID        string          `json:"instance_id"`
-	ChatScope         string          `json:"chat_scope"`
-	ExternalChatID    string          `json:"external_chat_id"`
-	TriggerMode       string          `json:"trigger_mode"`
-	TriggerPrefix     string          `json:"trigger_prefix,omitempty"`
-	AllowedUserIDs    []string        `json:"allowed_user_ids"`
-	TargetBackendKind string          `json:"target_backend_kind"`
-	TargetBackendName string          `json:"target_backend_name"`
-	AgentID           string          `json:"agent_id,omitempty"`
-	ModelRef          string          `json:"model_ref,omitempty"`
-	MCPProfileID      string          `json:"mcp_profile_id,omitempty"`
-	SystemPrompt      string          `json:"system_prompt,omitempty"`
-	Enabled           bool            `json:"enabled"`
-	Metadata          json.RawMessage `json:"metadata,omitempty"`
-	CreatedAt         time.Time       `json:"created_at,omitzero"`
-	UpdatedAt         time.Time       `json:"updated_at,omitzero"`
+	BindingID      string `json:"binding_id"`
+	AccountID      string `json:"account_id"`
+	ProjectID      string `json:"project_id"`
+	InstanceID     string `json:"instance_id"`
+	ChatScope      string `json:"chat_scope"`
+	ExternalChatID string `json:"external_chat_id"`
+	ChannelTriggerPolicy
+	ChannelRouteTarget
+	Enabled   bool            `json:"enabled"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
+	CreatedAt time.Time       `json:"created_at,omitzero"`
+	UpdatedAt time.Time       `json:"updated_at,omitzero"`
 }
 
 // Validate normalizes and validates a ChannelBinding.

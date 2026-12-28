@@ -277,6 +277,27 @@ type ArtifactStoreConfig struct {
 	Local   LocalArtifactStoreConfig
 	S3      S3ArtifactStoreConfig
 }
+// BackboneConfig configures the shared Temporal, Nexus, Postgres, and
+// artifact-store backbone used by both RuntimeConfig and WorkerConfig.
+type BackboneConfig struct {
+	TemporalAddress    string
+	TemporalNamespace  string
+	TemporalTaskQueues TaskQueues
+	// NexusEndpoint overrides the default Nexus endpoint name callers use to
+	// reach the AgentOS run service. Empty keeps the framework default.
+	NexusEndpoint string
+	// NexusPeers maps a peer town to the Nexus endpoint that reaches it, so a
+	// plan node can run in another town. Empty keeps every node local.
+	NexusPeers map[string]string
+	// RunBackendResolver lets the worker supervise external-backend runs
+	// (HTTP, gRPC, DSH): their signal/control/status then run through a
+	// Temporal workflow instead of backend I/O. Optional — embedders that do
+	// not expose their run backends keep the direct control path.
+	RunBackendResolver BackendResolver
+	PostgresURL        string
+	PostgresPoolMax    int
+	ArtifactStore      ArtifactStoreConfig
+}
 // BackendResolver resolves a backend ref to its undecorated implementation.
 // Run supervisor activities use it to reach the backend directly.
 type BackendResolver interface {
@@ -343,6 +364,14 @@ type ExternalBackendConfig struct {
 	QueryType    string
 	Signals      ExternalSignalNames
 }
+// ExternalBackendsConfig configures external agent backends shared by both
+// RuntimeConfig and WorkerConfig.
+type ExternalBackendsConfig struct {
+	TemporalExternalBackends []ExternalBackendConfig
+	HTTPBackends             []HTTPBackendConfig
+	GRPCBackends             []GRPCBackendConfig
+	DSHBackends              []DSHBackendConfig
+}
 // ExternalSignalNames maps AgentOS signals and controls to external workflow signal names.
 type ExternalSignalNames struct {
 	Pause    string
@@ -395,11 +424,7 @@ type NexusRunActivities struct {
 // CancelRunActivity requests run cancellation via the AgentOS runtime.
 func (a *NexusRunActivities) CancelRunActivity(ctx context.Context, in nexusRunControlInput) error {
 
-	if _, err := a.Runtime.Control(ctx, agentos.RunRef{
-		RunID:     in.RunID,
-		AccountID: in.AccountID,
-		ProjectID: in.ProjectID,
-	}, &agentoscore.ControlRequest{
+	if _, err := a.Runtime.Control(ctx, in.RunRef, &agentoscore.ControlRequest{
 		Operation:      agentoscore.ControlCancel,
 		IdempotencyKey: in.IdempotencyKey,
 		RequestedAt:    time.Now().UTC(),
@@ -426,11 +451,7 @@ func (a *NexusRunActivities) StartRunActivity(ctx context.Context, in nexusRunAc
 }
 // StatusRunActivity reads run status via the AgentOS runtime.
 func (a *NexusRunActivities) StatusRunActivity(ctx context.Context, in nexusRunStatusInput) (agentos.RunStatus, error) {
-	status, err := a.Runtime.Status(ctx, agentos.RunRef{
-		RunID:     in.RunID,
-		AccountID: in.AccountID,
-		ProjectID: in.ProjectID,
-	})
+	status, err := a.Runtime.Status(ctx, in.RunRef)
 	if err != nil {
 		return agentos.RunStatus{}, fmt.Errorf("NexusRunActivities - StatusRunActivity: %w", err)
 	}
@@ -464,11 +485,7 @@ func (a *PlanActivities) ControlPlanNodeActivity(ctx context.Context, input *con
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	_, err := a.Runtime.Control(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	}, &input.Control)
+	_, err := a.Runtime.Control(ctx, input.runRef(), &input.Control)
 
 	return err
 }
@@ -605,11 +622,7 @@ func (a *PlanActivities) SignalPlanNodeActivity(ctx context.Context, input *sign
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	return a.Runtime.Signal(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	}, &input.Signal)
+	return a.Runtime.Signal(ctx, input.runRef(), &input.Signal)
 }
 // StartPlanNodeActivity starts one backend-owned child run.
 func (a *PlanActivities) StartPlanNodeActivity(ctx context.Context, input *startPlanNodeInput) (StartPlanNodeOutput, error) {
@@ -663,11 +676,7 @@ func (a *PlanActivities) StatusPlanNodeActivity(ctx context.Context, input statu
 		return StatusPlanNodeOutput{}, fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	status, err := a.Runtime.Status(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	})
+	status, err := a.Runtime.Status(ctx, input.runRef())
 	if err != nil {
 		return StatusPlanNodeOutput{}, err
 	}
@@ -956,23 +965,10 @@ type RunSupervisorInput struct {
 }
 // RuntimeConfig configures the default Temporal runtime implementation.
 type RuntimeConfig struct {
-	TemporalAddress    string
-	TemporalNamespace  string
-	TemporalTaskQueues TaskQueues
-	// NexusEndpoint overrides the default Nexus endpoint name callers use to
-	// reach the AgentOS run service. Empty keeps the framework default.
-	NexusEndpoint string
-	// NexusPeers maps a peer town to the Nexus endpoint that reaches it, so a
-	// plan node can run in another town. Empty keeps every node local.
-	NexusPeers map[string]string
-	// RunBackendResolver lets the worker supervise external-backend runs
-	// (HTTP, gRPC, DSH): their signal/control/status then run through a
-	// Temporal workflow instead of backend I/O. Optional — embedders that do
-	// not expose their run backends keep the direct control path.
-	RunBackendResolver BackendResolver
-	PostgresURL        string
-	PostgresPoolMax    int
-	Subscriber         agentosstream.Subscriber
+	BackboneConfig
+	ExternalBackendsConfig
+
+	Subscriber agentosstream.Subscriber
 	// Publisher is the data-plane write side one-shot external backends (HTTP /
 	// gRPC / temporal_external) mirror their observable lifecycle onto: Start
 	// success → RUN_STARTED, a terminal Status → RUN_FINISHED / RUN_ERROR /
@@ -987,14 +983,9 @@ type RuntimeConfig struct {
 	Facts *streamadapter.MilestoneRecorder
 	// Logger reports data-plane publish failures from the external-backend
 	// lifecycle adapters. Nil drops those diagnostics.
-	Logger                   logger.Interface
-	PlanEventPublisher       agentosplan.PlanEventPublisher
-	PlanEventSubscriber      agentosplan.PlanEventSubscriber
-	ArtifactStore            ArtifactStoreConfig
-	TemporalExternalBackends []ExternalBackendConfig
-	HTTPBackends             []HTTPBackendConfig
-	GRPCBackends             []GRPCBackendConfig
-	DSHBackends              []DSHBackendConfig
+	Logger              logger.Interface
+	PlanEventPublisher  agentosplan.PlanEventPublisher
+	PlanEventSubscriber agentosplan.PlanEventSubscriber
 }
 // RuntimeOption customizes runtime construction.
 type RuntimeOption func(*runtimeOptions)
@@ -1350,31 +1341,12 @@ type ValidatePlanOutput struct {
 // WorkerConfig configures registration of GoAgent workflows and activities into
 // a Temporal worker.
 type WorkerConfig struct {
-	TemporalAddress    string
-	TemporalNamespace  string
-	TemporalTaskQueues TaskQueues
-	// NexusEndpoint overrides the default Nexus endpoint name callers use to
-	// reach the AgentOS run service. Empty keeps the framework default.
-	NexusEndpoint string
-	// NexusPeers maps a peer town to the Nexus endpoint that reaches it, so a
-	// plan node can run in another town. Empty keeps every node local.
-	NexusPeers map[string]string
-	// RunBackendResolver lets the worker supervise external-backend runs
-	// (HTTP, gRPC, DSH): their signal/control/status then run through a
-	// Temporal workflow instead of backend I/O. Optional — embedders that do
-	// not expose their run backends keep the direct control path.
-	RunBackendResolver BackendResolver
-	PostgresURL        string
-	PostgresPoolMax    int
-	LogLevel           string
-	ArtifactStore      ArtifactStoreConfig
+	BackboneConfig
+	ExternalBackendsConfig
 
-	TemporalExternalBackends []ExternalBackendConfig
-	HTTPBackends             []HTTPBackendConfig
-	GRPCBackends             []GRPCBackendConfig
-	DSHBackends              []DSHBackendConfig
-	Capabilities             []agentos.Capability
-	ArtifactSchemas          []agentos.ArtifactSchema
+	LogLevel        string
+	Capabilities    []agentos.Capability
+	ArtifactSchemas []agentos.ArtifactSchema
 
 	// StreamCentrifugo configures the Centrifugo data-plane bus the streaming
 	// activities mirror their AG-UI timeline onto — the default transport. Leave
@@ -1614,14 +1586,14 @@ func NewPlanRuntime(ctx context.Context, cfg *RuntimeConfig) (agentos.PlanRuntim
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
 	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal plan runtime client: %w", err)
 	}
 
-	rt, err := newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), true)
+	rt, err := newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
 	if err != nil {
 		c.Close()
 
@@ -1640,7 +1612,7 @@ func NewPlanRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c client.
 		return nil, errPlanRuntimeNilTemporalClient
 	}
 
-	return newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), false)
+	return newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
 }
 // NewPlanWorkerKit creates the minimal worker registration kit required by
 // the AgentOS RunPlan control plane.
@@ -1694,14 +1666,14 @@ func NewProcessRuntime(ctx context.Context, cfg *RuntimeConfig) (agentosproc.Run
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
 	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal process runtime client: %w", err)
 	}
 
-	rt, err := newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), true)
+	rt, err := newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
 	if err != nil {
 		c.Close()
 
@@ -1720,7 +1692,7 @@ func NewProcessRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c clie
 		return nil, errProcessRuntimeNilTemporalClient
 	}
 
-	return newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), false)
+	return newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
 }
 // NewRunSupervisorActivities creates the supervisor activities.
 func NewRunSupervisorActivities(resolve func(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)) (*RunSupervisorActivities, error) {
@@ -1738,7 +1710,7 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 		return nil, errRuntimeConfigRequired
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 	if err := fwTemporal.TaskQueues.Validate(); err != nil {
 		return nil, err
 	}
@@ -1780,7 +1752,7 @@ func NewRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c client.Client
 		return nil, errRuntimeNilTemporalClient
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 	if err := fwTemporal.TaskQueues.Validate(); err != nil {
 		return nil, err
 	}
@@ -1913,7 +1885,7 @@ func NexusRunOperationWorkflow(ctx workflow.Context, in nexusRunWorkflowInput) (
 		return nexusapi.RunOutput{}, err
 	}
 
-	terminal, err := awaitRunTerminal(ctx, in.ActivityTaskQueue, &started, in.Request.PlanScope, runTenantRef(in.Request.Spec), nexusOperationCancelKey(in.Request.RequestID))
+	terminal, err := awaitRunTerminal(ctx, in.ActivityTaskQueue, &started, in.Request.PlanScope, runTenantScope(in.Request.Spec), nexusOperationCancelKey(in.Request.RequestID))
 	if err != nil {
 		return nexusapi.RunOutput{}, err
 	}
@@ -1958,7 +1930,7 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 	searchAttributesEnabled := workflow.GetVersion(ctx, planSearchAttributesVersionMarker, workflow.DefaultVersion, 1)
 	lifecycleSync := newLifecycleSearchAttributeSync(searchAttributesEnabled, setup.Spec.PlanID)
 
-	nexusNodeRuns := workflow.GetVersion(ctx, planNexusNodeRunsVersionMarker, workflow.DefaultVersion, 1) == 1
+	dispatchMode := planWorkflowDispatchMode(ctx)
 
 	if err := registerPlanStatusQuery(ctx, &setup.State); err != nil {
 		return setup.State.Status, err
@@ -1987,13 +1959,12 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 
 	expansionCount := input.ExpansionCount
 	iterationCount := input.IterationCount
-	paused := setup.State.Status.LifecycleState == agentos.PlanLifecycleBlocked
-	runtime := newPlanWorkflowRuntime(activityCtx, ctx, controlCh, signalCh, setup.Spec, input, compiler, nexusNodeRuns)
+	runtime := newPlanWorkflowRuntime(activityCtx, ctx, controlCh, signalCh, setup.Spec, input, compiler, dispatchMode)
+	runtime.Paused = setup.State.Status.LifecycleState == agentos.PlanLifecycleBlocked
 
 	for {
 		iterationCount++
-		result, err := runPlanWorkflowIteration(&runtime, input, setup.Spec, &setup.State, &validation, &expansionCount, iterationCount, paused)
-		paused = result.Paused
+		result, err := runPlanWorkflowIteration(&runtime, input, setup.Spec, &setup.State, &validation, &expansionCount, iterationCount)
 
 		lifecycleSync.sync(ctx, setup.State.Status.LifecycleState)
 
@@ -2389,7 +2360,7 @@ func TriggerDispatchWorkflow(ctx workflow.Context, input *triggerDispatchWorkflo
 func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.artifactStore = *cfg
+			c.ArtifactStore = *cfg
 		}
 	}
 }
@@ -2404,7 +2375,7 @@ func WithEmbedAutoMigrate(enabled bool) EmbedOption {
 func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.dshBackends = append(c.dshBackends, *cfg)
+			c.DSHBackends = append(c.DSHBackends, *cfg)
 		}
 	}
 }
@@ -2412,14 +2383,14 @@ func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
 func WithEmbedGRPCBackend(cfg *GRPCBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.grpcBackends = append(c.grpcBackends, *cfg)
+			c.GRPCBackends = append(c.GRPCBackends, *cfg)
 		}
 	}
 }
 // WithEmbedHTTPBackend registers one external HTTP agent backend.
 func WithEmbedHTTPBackend(cfg HTTPBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
-		c.httpBackends = append(c.httpBackends, cfg)
+		c.HTTPBackends = append(c.HTTPBackends, cfg)
 	}
 }
 // WithEmbedModules selects which independent GoAgent Postgres modules this host
@@ -2434,22 +2405,22 @@ func WithEmbedModules(modules ...migrations.Module) EmbedOption {
 func WithEmbedTaskQueues(queues *TaskQueues) EmbedOption {
 	return func(c *embedConfig) {
 		if queues != nil {
-			c.taskQueues = *queues
+			c.TemporalTaskQueues = *queues
 		}
 	}
 }
 // WithEmbedTemporal overrides the Temporal host:port and namespace.
 func WithEmbedTemporal(address, namespace string) EmbedOption {
 	return func(c *embedConfig) {
-		c.temporalAddress = address
-		c.temporalNamespace = namespace
+		c.TemporalAddress = address
+		c.TemporalNamespace = namespace
 	}
 }
 // WithEmbedTemporalExternalBackend registers one external Temporal agent backend.
 func WithEmbedTemporalExternalBackend(cfg *ExternalBackendConfig) EmbedOption {
 	return func(c *embedConfig) {
 		if cfg != nil {
-			c.temporalExternalBackends = append(c.temporalExternalBackends, *cfg)
+			c.TemporalExternalBackends = append(c.TemporalExternalBackends, *cfg)
 		}
 	}
 }

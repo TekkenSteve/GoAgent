@@ -51,7 +51,7 @@ func TestPlanActivitiesStartStatusControl(t *testing.T) {
 		t.Fatalf("unexpected start: %#v %#v", started, runtime.started)
 	}
 
-	status, err := activities.StatusPlanNodeActivity(context.Background(), statusPlanNodeInput{RunID: "run-1"})
+	status, err := activities.StatusPlanNodeActivity(context.Background(), statusPlanNodeInput{planNodeRunTarget: planNodeRunTarget{RunID: "run-1"}})
 	if err != nil {
 		t.Fatalf("StatusPlanNodeActivity: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestPlanActivitiesStartStatusControl(t *testing.T) {
 		t.Fatalf("status = %#v", status)
 	}
 
-	if err := activities.ControlPlanNodeActivity(context.Background(), &controlPlanNodeInput{RunID: "run-1", Control: agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}}); err != nil {
+	if err := activities.ControlPlanNodeActivity(context.Background(), &controlPlanNodeInput{planNodeRunTarget: planNodeRunTarget{RunID: "run-1"}, Control: agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}}); err != nil {
 		t.Fatalf("ControlPlanNodeActivity: %v", err)
 	}
 

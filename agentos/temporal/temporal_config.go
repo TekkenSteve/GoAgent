@@ -4,7 +4,7 @@ import (
 	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 )
 
-func temporalConfig(cfg *RuntimeConfig) agentfwconfig.Temporal {
+func temporalConfig(cfg *BackboneConfig) agentfwconfig.Temporal {
 	base := agentfwconfig.Default().Temporal
 	base.TaskQueues = agentfwconfig.TaskQueues{}
 

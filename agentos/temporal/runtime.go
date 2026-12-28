@@ -139,7 +139,7 @@ func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption)
 		return nil, errRuntimeConfigRequired
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 	if err := fwTemporal.TaskQueues.Validate(); err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func NewRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c client.Client
 		return nil, errRuntimeNilTemporalClient
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 	if err := fwTemporal.TaskQueues.Validate(); err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func (r *runtime) configureRouter(temporalClient client.Client, cfg *RuntimeConf
 	r.backends = registry
 	r.rawBackends = rawRegistry
 
-	supervisor, err := NewSupervisorClient(temporalClient, temporalConfig(cfg).TaskQueues.ProcessControl)
+	supervisor, err := NewSupervisorClient(temporalClient, temporalConfig(&cfg.BackboneConfig).TaskQueues.ProcessControl)
 	if err != nil {
 		return err
 	}

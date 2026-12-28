@@ -365,25 +365,12 @@ type PlanStreamScope struct {
 
 // PlanEventScope selects durable plan events for timeline/debug queries.
 type PlanEventScope struct {
-	PlanID        string `json:"plan_id"`
-	AccountID     string `json:"account_id"`
-	ProjectID     string `json:"project_id"`
-	NodeID        string `json:"node_id,omitempty"`
-	RunID         string `json:"run_id,omitempty"`
-	AfterSequence int64  `json:"after_sequence,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
+	PlanStreamScope
+	Limit int `json:"limit,omitempty"`
 }
 
 // PlanDebugTraceScope selects durable debug traces projected from PlanEvents.
-type PlanDebugTraceScope struct {
-	PlanID        string `json:"plan_id"`
-	AccountID     string `json:"account_id"`
-	ProjectID     string `json:"project_id"`
-	NodeID        string `json:"node_id,omitempty"`
-	RunID         string `json:"run_id,omitempty"`
-	AfterSequence int64  `json:"after_sequence,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
-}
+type PlanDebugTraceScope = PlanEventScope
 
 // PlanEvent is the public event envelope for plan-level events.
 type PlanEvent struct {

@@ -12,8 +12,9 @@ import (
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 )
 
-// RuntimeConfig configures the default Temporal runtime implementation.
-type RuntimeConfig struct {
+// BackboneConfig configures the shared Temporal, Nexus, Postgres, and
+// artifact-store backbone used by both RuntimeConfig and WorkerConfig.
+type BackboneConfig struct {
 	TemporalAddress    string
 	TemporalNamespace  string
 	TemporalTaskQueues TaskQueues
@@ -30,7 +31,24 @@ type RuntimeConfig struct {
 	RunBackendResolver BackendResolver
 	PostgresURL        string
 	PostgresPoolMax    int
-	Subscriber         agentosstream.Subscriber
+	ArtifactStore      ArtifactStoreConfig
+}
+
+// ExternalBackendsConfig configures external agent backends shared by both
+// RuntimeConfig and WorkerConfig.
+type ExternalBackendsConfig struct {
+	TemporalExternalBackends []ExternalBackendConfig
+	HTTPBackends             []HTTPBackendConfig
+	GRPCBackends             []GRPCBackendConfig
+	DSHBackends              []DSHBackendConfig
+}
+
+// RuntimeConfig configures the default Temporal runtime implementation.
+type RuntimeConfig struct {
+	BackboneConfig
+	ExternalBackendsConfig
+
+	Subscriber agentosstream.Subscriber
 	// Publisher is the data-plane write side one-shot external backends (HTTP /
 	// gRPC / temporal_external) mirror their observable lifecycle onto: Start
 	// success → RUN_STARTED, a terminal Status → RUN_FINISHED / RUN_ERROR /
@@ -45,14 +63,9 @@ type RuntimeConfig struct {
 	Facts *streamadapter.MilestoneRecorder
 	// Logger reports data-plane publish failures from the external-backend
 	// lifecycle adapters. Nil drops those diagnostics.
-	Logger                   logger.Interface
-	PlanEventPublisher       agentosplan.PlanEventPublisher
-	PlanEventSubscriber      agentosplan.PlanEventSubscriber
-	ArtifactStore            ArtifactStoreConfig
-	TemporalExternalBackends []ExternalBackendConfig
-	HTTPBackends             []HTTPBackendConfig
-	GRPCBackends             []GRPCBackendConfig
-	DSHBackends              []DSHBackendConfig
+	Logger              logger.Interface
+	PlanEventPublisher  agentosplan.PlanEventPublisher
+	PlanEventSubscriber agentosplan.PlanEventSubscriber
 }
 
 // ExternalBackendConfig configures a temporal_external AgentOS backend.
@@ -203,31 +216,12 @@ func WithRunBackendSelector(selector RunBackendSelector) RuntimeOption {
 // WorkerConfig configures registration of GoAgent workflows and activities into
 // a Temporal worker.
 type WorkerConfig struct {
-	TemporalAddress    string
-	TemporalNamespace  string
-	TemporalTaskQueues TaskQueues
-	// NexusEndpoint overrides the default Nexus endpoint name callers use to
-	// reach the AgentOS run service. Empty keeps the framework default.
-	NexusEndpoint string
-	// NexusPeers maps a peer town to the Nexus endpoint that reaches it, so a
-	// plan node can run in another town. Empty keeps every node local.
-	NexusPeers map[string]string
-	// RunBackendResolver lets the worker supervise external-backend runs
-	// (HTTP, gRPC, DSH): their signal/control/status then run through a
-	// Temporal workflow instead of backend I/O. Optional — embedders that do
-	// not expose their run backends keep the direct control path.
-	RunBackendResolver BackendResolver
-	PostgresURL        string
-	PostgresPoolMax    int
-	LogLevel           string
-	ArtifactStore      ArtifactStoreConfig
+	BackboneConfig
+	ExternalBackendsConfig
 
-	TemporalExternalBackends []ExternalBackendConfig
-	HTTPBackends             []HTTPBackendConfig
-	GRPCBackends             []GRPCBackendConfig
-	DSHBackends              []DSHBackendConfig
-	Capabilities             []agentos.Capability
-	ArtifactSchemas          []agentos.ArtifactSchema
+	LogLevel        string
+	Capabilities    []agentos.Capability
+	ArtifactSchemas []agentos.ArtifactSchema
 
 	// StreamCentrifugo configures the Centrifugo data-plane bus the streaming
 	// activities mirror their AG-UI timeline onto — the default transport. Leave

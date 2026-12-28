@@ -81,24 +81,24 @@ func (r *AgentOSPlanRepo) CreatePlan(ctx context.Context, spec *agentos.RunPlanS
 
 func (r *AgentOSPlanRepo) existingPlanForCreate(ctx context.Context, spec *agentos.RunPlanSpec) (agentos.RunPlanStatus, bool, error) {
 	existingSpec, existing, exists, err := r.planByIdempotencyKey(ctx, spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
-	if err != nil || exists {
-		return existing, exists, validateExistingPlanStart(&existingSpec, spec, exists)
+	if err != nil {
+		return agentos.RunPlanStatus{}, false, err
+	}
+
+	if exists {
+		return existing, true, agentosplan.ValidatePlanStartIdempotency(&existingSpec, spec)
 	}
 
 	existingSpec, existing, exists, err = r.GetPlan(ctx, spec.PlanID)
-	if err != nil || exists {
-		return existing, exists, validateExistingPlanStart(&existingSpec, spec, exists)
+	if err != nil {
+		return agentos.RunPlanStatus{}, false, err
+	}
+
+	if exists {
+		return existing, true, agentosplan.ValidatePlanStartIdempotency(&existingSpec, spec)
 	}
 
 	return agentos.RunPlanStatus{}, false, nil
-}
-
-func validateExistingPlanStart(existingSpec, spec *agentos.RunPlanSpec, exists bool) error {
-	if !exists {
-		return nil
-	}
-
-	return agentosplan.ValidatePlanStartIdempotency(existingSpec, spec)
 }
 
 func (r *AgentOSPlanRepo) resolvePlanCreateConflict(ctx context.Context, spec *agentos.RunPlanSpec, err error) (*agentos.RunPlanStatus, error) {
@@ -137,7 +137,7 @@ func (r *AgentOSPlanRepo) createPlanState(ctx context.Context, snapshot *agentos
 		errcheckIgnore(tx.Rollback(ctx))
 	}()
 
-	if err := r.savePlanStateWithTx(ctx, tx, &normalized, true); err != nil {
+	if err := r.savePlanStateWithTx(ctx, tx, &normalized, planStateSaveCreateOrUpdate); err != nil {
 		return agentos.RunPlanStatus{}, err
 	}
 
@@ -228,7 +228,7 @@ func (r *AgentOSPlanRepo) SavePlanState(ctx context.Context, snapshot *agentospl
 		errcheckIgnore(tx.Rollback(ctx))
 	}()
 
-	if err := r.savePlanStateWithTx(ctx, tx, &normalized, false); err != nil {
+	if err := r.savePlanStateWithTx(ctx, tx, &normalized, planStateSaveUpdateOnly); err != nil {
 		return err
 	}
 
@@ -272,7 +272,14 @@ func normalizePlanStateSnapshotForPostgres(snapshot *agentosplan.PlanStateSnapsh
 	return normalized, nil
 }
 
-func (r *AgentOSPlanRepo) savePlanStateWithTx(ctx context.Context, tx pgx.Tx, snapshot *agentosplan.PlanStateSnapshot, allowCreate bool) error {
+type planStateSaveMode uint8
+
+const (
+	planStateSaveUpdateOnly planStateSaveMode = iota
+	planStateSaveCreateOrUpdate
+)
+
+func (r *AgentOSPlanRepo) savePlanStateWithTx(ctx context.Context, tx pgx.Tx, snapshot *agentosplan.PlanStateSnapshot, mode planStateSaveMode) error {
 	specJSON, err := marshalProcessPlatformJSON("AgentOSPlanRepo - SavePlanState spec", snapshot.Spec)
 	if err != nil {
 		return err
@@ -290,7 +297,12 @@ func (r *AgentOSPlanRepo) savePlanStateWithTx(ctx context.Context, tx pgx.Tx, sn
 		return err
 	}
 
-	if err := validatePlanStateSaveTarget(&existingSpec, &snapshot.Spec, exists, allowCreate); err != nil {
+	var existingTarget *agentos.RunPlanSpec
+	if exists {
+		existingTarget = &existingSpec
+	}
+
+	if err := validatePlanStateSaveTarget(existingTarget, &snapshot.Spec, mode); err != nil {
 		return err
 	}
 
@@ -320,12 +332,12 @@ func (r *AgentOSPlanRepo) savePlanStateWithTx(ctx context.Context, tx pgx.Tx, sn
 	return r.deleteStalePlanNodes(ctx, queries, snapshot.Spec.PlanID, snapshot.Status.Nodes)
 }
 
-func validatePlanStateSaveTarget(existingSpec, spec *agentos.RunPlanSpec, exists, allowCreate bool) error {
-	if exists {
+func validatePlanStateSaveTarget(existingSpec, spec *agentos.RunPlanSpec, mode planStateSaveMode) error {
+	if existingSpec != nil {
 		return agentosplan.ValidatePlanStateIdentity(existingSpec, spec)
 	}
 
-	if !allowCreate {
+	if mode == planStateSaveUpdateOnly {
 		return fmt.Errorf("%w: %s", agentoscore.ErrPlanRouteNotFound, spec.PlanID)
 	}
 

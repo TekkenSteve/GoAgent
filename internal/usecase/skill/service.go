@@ -45,7 +45,7 @@ type BlobStore interface {
 type Store interface {
 	UpsertSkillPackage(ctx context.Context, pkg *entity.SkillPackage) (entity.SkillPackage, error)
 	GetSkillPackageByID(ctx context.Context, skillID string) (entity.SkillPackage, error)
-	ListVisibleSkillPackages(ctx context.Context, accountID, projectID, ownerUserID, scopeFilter string, onlyEnabled bool) ([]entity.SkillPackage, error)
+	ListVisibleSkillPackages(ctx context.Context, filter *entity.SkillPackageListFilter) ([]entity.SkillPackage, error)
 	InsertSkillVersion(ctx context.Context, ver *entity.SkillVersion) (entity.SkillVersion, bool, error)
 	GetSkillVersion(ctx context.Context, skillID, version string) (entity.SkillVersion, error)
 	GetSkillVersionByDigest(ctx context.Context, contentSHA256, accountID string) (entity.SkillVersion, error)
@@ -78,13 +78,21 @@ func WithAuthorizer(authorizer agentoscore.Authorizer) Option {
 	}
 }
 
+// ImportKeyConfig holds optional cryptographic keys and signature policy for
+// POST /v1/agentos/catalog/skills/import (.agpkg).
+type ImportKeyConfig struct {
+	DecryptKey       []byte
+	VerifyPublicKey  ed25519.PublicKey
+	RequireSignature bool
+}
+
 // WithImportKeys configures optional AES-256-GCM decryption and Ed25519 signature
 // verification keys for POST /v1/agentos/catalog/skills/import (.agpkg).
-func WithImportKeys(decryptKey []byte, verifyPubKey ed25519.PublicKey, requireSig bool) Option {
+func WithImportKeys(cfg ImportKeyConfig) Option {
 	return func(s *Service) {
-		s.importDecryptKey = decryptKey
-		s.importVerifyKey = verifyPubKey
-		s.requireImportSig = requireSig
+		s.importDecryptKey = cfg.DecryptKey
+		s.importVerifyKey = cfg.VerifyPublicKey
+		s.requireImportSig = cfg.RequireSignature
 	}
 }
 
@@ -354,12 +362,8 @@ func (s *Service) SyncFromUpstream(
 }
 
 // ListPackages returns visible skill packages for the caller's tenant/project/user.
-func (s *Service) ListPackages(
-	ctx context.Context,
-	accountID, projectID, ownerUserID, scopeFilter string,
-	onlyEnabled bool,
-) ([]entity.SkillPackage, error) {
-	return s.store.ListVisibleSkillPackages(ctx, accountID, projectID, ownerUserID, scopeFilter, onlyEnabled)
+func (s *Service) ListPackages(ctx context.Context, filter *entity.SkillPackageListFilter) ([]entity.SkillPackage, error) {
+	return s.store.ListVisibleSkillPackages(ctx, filter)
 }
 
 // UpsertBinding binds a skill package to a scope + target_backend (with optional pinned_version).

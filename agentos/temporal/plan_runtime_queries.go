@@ -175,9 +175,7 @@ func (r *planRuntime) ListPlanEvents(ctx context.Context, scope *agentos.PlanEve
 		return nil, err
 	}
 
-	streamScope := planEventStreamScope(scope)
-
-	return r.planEvents.ListPlanEvents(ctx, &streamScope, scope.Limit)
+	return r.planEvents.ListPlanEvents(ctx, &scope.PlanStreamScope, scope.Limit)
 }
 
 func (r *planRuntime) ListPlanDebugTraces(ctx context.Context, scope *agentos.PlanDebugTraceScope) ([]agentos.PlanDebugTrace, error) {
@@ -197,9 +195,7 @@ func (r *planRuntime) ListPlanDebugTraces(ctx context.Context, scope *agentos.Pl
 		return nil, err
 	}
 
-	streamScope := planDebugTraceStreamScope(scope)
-
-	events, err := r.planEvents.ListPlanEvents(ctx, &streamScope, 0)
+	events, err := r.planEvents.ListPlanEvents(ctx, &scope.PlanStreamScope, 0)
 	if err != nil {
 		return nil, err
 	}

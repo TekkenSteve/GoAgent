@@ -67,7 +67,7 @@ func (m *memSkillStore) GetSkillPackageByID(_ context.Context, skillID string) (
 	return p, nil
 }
 
-func (m *memSkillStore) ListVisibleSkillPackages(_ context.Context, _, _, _, _ string, _ bool) ([]entity.SkillPackage, error) {
+func (m *memSkillStore) ListVisibleSkillPackages(_ context.Context, _ *entity.SkillPackageListFilter) ([]entity.SkillPackage, error) {
 	out := make([]entity.SkillPackage, 0, len(m.packages))
 	for k := range m.packages {
 		out = append(out, m.packages[k])
@@ -217,7 +217,11 @@ func setupSkillTestService(t *testing.T) (*skillpkg.Service, ed25519.PrivateKey,
 		newMemSkillStore(),
 		newMemBlobStore(),
 		skillpkg.WithRelationStore(&stubRelStore{}),
-		skillpkg.WithImportKeys(kek, pub, true),
+		skillpkg.WithImportKeys(skillpkg.ImportKeyConfig{
+			DecryptKey:       kek,
+			VerifyPublicKey:  pub,
+			RequireSignature: true,
+		}),
 	)
 
 	return svc, priv, kek

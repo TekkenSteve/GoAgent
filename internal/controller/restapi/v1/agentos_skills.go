@@ -22,7 +22,7 @@ import (
 type SkillHubService interface {
 	PublishRelease(ctx context.Context, req *skillpkg.PublishReleaseRequest) (skillpkg.ReleaseReceipt, error)
 	ImportAgpkg(ctx context.Context, archive []byte, scopeOverride entity.SkillScope, accountID, projectID, ownerUserID, publishedBy string) (skillpkg.ReleaseReceipt, error)
-	ListPackages(ctx context.Context, accountID, projectID, ownerUserID, scopeFilter string, onlyEnabled bool) ([]entity.SkillPackage, error)
+	ListPackages(ctx context.Context, filter *entity.SkillPackageListFilter) ([]entity.SkillPackage, error)
 	UpsertBinding(ctx context.Context, binding *entity.SkillBinding) (entity.SkillBinding, error)
 	RollbackBinding(ctx context.Context, bindingID, accountID string) (entity.SkillBinding, error)
 	ResolveManifest(ctx context.Context, principal agentoscore.Principal, scope agentoscore.TenantScope, targetBackend string) (entity.ResolvedSkillManifest, error)
@@ -194,7 +194,13 @@ func (r *V1) listAgentOSSkillPackages(ctx *fiber.Ctx) error {
 	onlyEnabled := strings.EqualFold(strings.TrimSpace(ctx.Query("only_enabled")), "true")
 	scopeFilter := strings.TrimSpace(ctx.Query("scope"))
 
-	packages, err := r.skillHub.ListPackages(ctx.UserContext(), scope.AccountID, scope.ProjectID, principal.EffectiveActor(), scopeFilter, onlyEnabled)
+	packages, err := r.skillHub.ListPackages(ctx.UserContext(), &entity.SkillPackageListFilter{
+		AccountID:   scope.AccountID,
+		ProjectID:   scope.ProjectID,
+		OwnerUserID: principal.EffectiveActor(),
+		ScopeFilter: scopeFilter,
+		OnlyEnabled: onlyEnabled,
+	})
 	if err != nil {
 		return skillHubError(ctx, err)
 	}

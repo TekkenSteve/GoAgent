@@ -267,19 +267,21 @@ func buildPlanRuntimeConfig(cfg *config.Config, fwCfg *agentfwconfig.Config, pla
 	}
 
 	return agentostemporal.RuntimeConfig{
-		TemporalAddress:   fwCfg.Temporal.Address,
-		TemporalNamespace: fwCfg.Temporal.Namespace,
-		// The plan caller must address the endpoint this deployment actually
-		// registered; leaving it empty silently falls back to the framework
-		// default and breaks every plan node when the endpoint differs.
-		NexusEndpoint:       fwCfg.Temporal.NexusEndpoint,
-		NexusPeers:          nexusPeers,
-		TemporalTaskQueues:  agentOSTemporalTaskQueues(&fwCfg.Temporal.TaskQueues),
-		PostgresURL:         cfg.PG.URL,
-		PostgresPoolMax:     cfg.PG.PoolMax,
+		BackboneConfig: agentostemporal.BackboneConfig{
+			TemporalAddress:   fwCfg.Temporal.Address,
+			TemporalNamespace: fwCfg.Temporal.Namespace,
+			// The plan caller must address the endpoint this deployment actually
+			// registered; leaving it empty silently falls back to the framework
+			// default and breaks every plan node when the endpoint differs.
+			NexusEndpoint:      fwCfg.Temporal.NexusEndpoint,
+			NexusPeers:         nexusPeers,
+			TemporalTaskQueues: agentOSTemporalTaskQueues(&fwCfg.Temporal.TaskQueues),
+			PostgresURL:        cfg.PG.URL,
+			PostgresPoolMax:    cfg.PG.PoolMax,
+			ArtifactStore:      appAgentOSArtifactStoreConfig(&planRuntimeCfg),
+		},
 		PlanEventPublisher:  planInfra.planEventStream,
 		PlanEventSubscriber: planInfra.planEventStream,
-		ArtifactStore:       appAgentOSArtifactStoreConfig(&planRuntimeCfg),
 	}
 }
 
@@ -357,17 +359,21 @@ func newAgentOSControlRuntime(deps *controlRuntimeDeps) agentos.Runtime {
 
 	agentOSRuntime, err := agentostemporal.NewRuntimeWithClient(
 		context.Background(), &agentostemporal.RuntimeConfig{
-			TemporalAddress:          fwCfg.Temporal.Address,
-			TemporalNamespace:        fwCfg.Temporal.Namespace,
-			TemporalTaskQueues:       agentOSTemporalTaskQueues(&fwCfg.Temporal.TaskQueues),
-			Subscriber:               dataPlane.Subscriber,
-			Publisher:                dataPlane.Publisher,
-			Facts:                    dataPlane.Facts,
-			Logger:                   l,
-			TemporalExternalBackends: temporalExternalBackends(l, cfg),
-			HTTPBackends:             httpBackends(l, cfg),
-			GRPCBackends:             grpcBackends(l, cfg),
-			DSHBackends:              dshBackends(l, cfg),
+			BackboneConfig: agentostemporal.BackboneConfig{
+				TemporalAddress:    fwCfg.Temporal.Address,
+				TemporalNamespace:  fwCfg.Temporal.Namespace,
+				TemporalTaskQueues: agentOSTemporalTaskQueues(&fwCfg.Temporal.TaskQueues),
+			},
+			ExternalBackendsConfig: agentostemporal.ExternalBackendsConfig{
+				TemporalExternalBackends: temporalExternalBackends(l, cfg),
+				HTTPBackends:             httpBackends(l, cfg),
+				GRPCBackends:             grpcBackends(l, cfg),
+				DSHBackends:              dshBackends(l, cfg),
+			},
+			Subscriber: dataPlane.Subscriber,
+			Publisher:  dataPlane.Publisher,
+			Facts:      dataPlane.Facts,
+			Logger:     l,
 		}, deps.runtime.Client,
 		agentostemporal.WithRunBackendIndex(deps.runBackendIndex),
 		agentostemporal.WithRunAttempts(temporalrepo.NewRunAttemptRepo(deps.pg)),

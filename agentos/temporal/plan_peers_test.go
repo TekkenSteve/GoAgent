@@ -95,7 +95,7 @@ func TestTemporalConfigCarriesNexusPeers(t *testing.T) {
 
 	peers := map[string]string{"townb": "agentos-townb"}
 
-	config := temporalConfig(&RuntimeConfig{
+	config := temporalConfig(&BackboneConfig{
 		TemporalAddress:    "temporal:7233",
 		TemporalTaskQueues: testAgentFWTaskQueues(),
 		NexusEndpoint:      "agentos-local",
@@ -107,6 +107,6 @@ func TestTemporalConfigCarriesNexusPeers(t *testing.T) {
 
 	// A deployment with no peers keeps the framework's nil map, so nothing
 	// downstream has to distinguish "empty" from "absent".
-	empty := temporalConfig(&RuntimeConfig{TemporalAddress: "temporal:7233"})
+	empty := temporalConfig(&BackboneConfig{TemporalAddress: "temporal:7233"})
 	require.Empty(t, empty.NexusPeers)
 }

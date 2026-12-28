@@ -78,15 +78,24 @@ func withPlatformQueryScope[T any, PT interface {
 }](r *V1, ctx *fiber.Ctx, scopeName string, action agentoscore.Action, objectKind string, fn func(T, agentoscore.TenantScope) (any, error)) error {
 	var req T
 
-	return withRuntimeQueryScope[T, PT](r, ctx, scopeName, action, objectKind, r.platformRuntime != nil,
-		"agentos platform runtime is not configured", PT(&req), fn)
+	tenant, ok := parsePlatformScopedQuery(r, ctx, scopeName, action, objectKind, PT(&req))
+	if !ok {
+		return nil
+	}
+
+	result, err := fn(req, tenant)
+	if err != nil {
+		return agentOSError(ctx, err)
+	}
+
+	return ctx.Status(http.StatusOK).JSON(result)
 }
 
 func withPlatformListScope[T processPlatformScopeRequest, PT interface {
 	*T
 	projectScopedQuery
 }](r *V1, ctx *fiber.Ctx, scopeName string, action agentoscore.Action, objectKind string, req *T, fn func(*processPlatformSelector) (any, error)) error {
-	tenant, ok := parseRuntimeScopedQuery(r, ctx, scopeName, action, objectKind, r.platformRuntime != nil, "agentos platform runtime is not configured", PT(req))
+	tenant, ok := parsePlatformScopedQuery(r, ctx, scopeName, action, objectKind, PT(req))
 	if !ok {
 		return nil
 	}
@@ -124,7 +133,7 @@ func withPlatformRef[T any, PT interface {
 	*T
 	projectScopedQuery
 }](r *V1, ctx *fiber.Ctx, scopeName string, action agentoscore.Action, objectKind string, req *T, fn func(agentoscore.TenantScope) error) error {
-	tenant, ok := parseRuntimeScopedQuery(r, ctx, scopeName, action, objectKind, r.platformRuntime != nil, "agentos platform runtime is not configured", PT(req))
+	tenant, ok := parsePlatformScopedQuery(r, ctx, scopeName, action, objectKind, PT(req))
 	if !ok {
 		return nil
 	}
@@ -136,46 +145,38 @@ func withPlatformRef[T any, PT interface {
 	return nil
 }
 
-func withRuntimeQueryScope[T any, PT interface {
-	*T
-	projectScopedQuery
-}](r *V1, ctx *fiber.Ctx, scopeName string, action agentoscore.Action, objectKind string, runtimeConfigured bool, runtimeMessage string, req PT, fn func(T, agentoscore.TenantScope) (any, error)) error {
-	tenant, ok := parseRuntimeScopedQuery(r, ctx, scopeName, action, objectKind, runtimeConfigured, runtimeMessage, req)
-	if !ok {
-		return nil
+func parsePlatformScopedQuery(
+	r *V1,
+	ctx *fiber.Ctx,
+	scopeName string,
+	action agentoscore.Action,
+	objectKind string,
+	req projectScopedQuery,
+) (agentoscore.TenantScope, bool) {
+	if r.platformRuntime == nil {
+		writeError(ctx, http.StatusNotFound, "agentos platform runtime is not configured")
+
+		return agentoscore.TenantScope{}, false
 	}
 
-	result, err := fn(*req, tenant)
-	if err != nil {
-		return agentOSError(ctx, err)
-	}
-
-	return ctx.Status(http.StatusOK).JSON(result)
+	return parseScopedQuery(r, ctx, scopeName, action, objectKind, req)
 }
 
-// parseRuntimeScopedQuery parses a runtime-scoped query and authorizes the
+// parseScopedQuery parses a project-scoped query and authorizes the
 // (authenticated account, requested project) pair it names.
 //
 // It reports ok=false when it has already written the response. That signal is
 // a bool rather than an error because writing a response yields a nil error, so
 // an error-returning check would let a handler carry on into the runtime with a
 // half-built scope.
-func parseRuntimeScopedQuery(
+func parseScopedQuery(
 	r *V1,
 	ctx *fiber.Ctx,
 	scopeName string,
 	action agentoscore.Action,
 	objectKind string,
-	runtimeConfigured bool,
-	runtimeMessage string,
 	req projectScopedQuery,
 ) (agentoscore.TenantScope, bool) {
-	if !runtimeConfigured {
-		writeError(ctx, http.StatusNotFound, runtimeMessage)
-
-		return agentoscore.TenantScope{}, false
-	}
-
 	if err := ctx.QueryParser(req); err != nil {
 		writeError(ctx, http.StatusBadRequest, "invalid "+scopeName)
 

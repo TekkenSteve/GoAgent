@@ -314,7 +314,12 @@ func (b *Backend) handleNotification(ctx context.Context, state *runState, notif
 
 	collectToolNames(envelope.Event, names)
 
-	events, done := mapEvent(envelope.Event, state.cancel.Load())
+	cancelState := turnActive
+	if state.cancel.Load() {
+		cancelState = turnCanceled
+	}
+
+	events, done := mapEvent(envelope.Event, cancelState)
 	stampToolNames(events, names)
 
 	for _, event := range events {

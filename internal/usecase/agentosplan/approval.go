@@ -73,7 +73,24 @@ func planNodeGatedByApproval(lifecycleState string) bool {
 // rejected rather than silently applied. A blocked plan persisted before the
 // auditable-approval feature has no gate snapshot; the decision is derived
 // against the live topology so in-flight plans keep working.
-func PlanApprovalDecisionFromSignal(spec *agentos.RunPlanSpec, status *agentos.RunPlanStatus, signal *agentoscore.Signal, approved bool, now time.Time) (agentos.PlanApprovalDecision, error) {
+func PlanApprovalDecisionFromSignal(spec *agentos.RunPlanSpec, status *agentos.RunPlanStatus, signal *agentoscore.Signal, now time.Time) (agentos.PlanApprovalDecision, error) {
+	var approved bool
+
+	switch signal.Type {
+	case agentoscore.SignalPlanApprove:
+		approved = true
+	case agentoscore.SignalPlanReject:
+		approved = false
+	case agentoscore.SignalControlPause, agentoscore.SignalControlResume, agentoscore.SignalControlCancel,
+		agentoscore.SignalPlanNodeRetry,
+		agentoscore.SignalUserMessage, agentoscore.SignalUserApproval, agentoscore.SignalUserReject,
+		agentoscore.SignalToolResult, agentoscore.SignalHumanFeedback, agentoscore.SignalConfigPatch,
+		agentoscore.SignalStepModify, agentoscore.SignalExternalEvent, agentoscore.SignalMemoryPatch:
+		return agentos.PlanApprovalDecision{}, fmt.Errorf("%w: unsupported approval signal type %q", agentoscore.ErrInvalidSignal, signal.Type)
+	default:
+		return agentos.PlanApprovalDecision{}, fmt.Errorf("%w: unsupported approval signal type %q", agentoscore.ErrInvalidSignal, signal.Type)
+	}
+
 	liveVersion, err := PlanApprovalPolicyVersion(spec, status)
 	if err != nil {
 		return agentos.PlanApprovalDecision{}, err

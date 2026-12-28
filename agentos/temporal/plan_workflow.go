@@ -126,7 +126,7 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 
 	// Executions started before the Nexus change keep polling; new executions
 	// start nodes through the Nexus run operation (durable completion promise).
-	nexusNodeRuns := workflow.GetVersion(ctx, planNexusNodeRunsVersionMarker, workflow.DefaultVersion, 1) == 1
+	dispatchMode := planWorkflowDispatchMode(ctx)
 
 	if err := registerPlanStatusQuery(ctx, &setup.State); err != nil {
 		return setup.State.Status, err
@@ -155,13 +155,12 @@ func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPl
 
 	expansionCount := input.ExpansionCount
 	iterationCount := input.IterationCount
-	paused := setup.State.Status.LifecycleState == agentos.PlanLifecycleBlocked
-	runtime := newPlanWorkflowRuntime(activityCtx, ctx, controlCh, signalCh, setup.Spec, input, compiler, nexusNodeRuns)
+	runtime := newPlanWorkflowRuntime(activityCtx, ctx, controlCh, signalCh, setup.Spec, input, compiler, dispatchMode)
+	runtime.Paused = setup.State.Status.LifecycleState == agentos.PlanLifecycleBlocked
 
 	for {
 		iterationCount++
-		result, err := runPlanWorkflowIteration(&runtime, input, setup.Spec, &setup.State, &validation, &expansionCount, iterationCount, paused)
-		paused = result.Paused
+		result, err := runPlanWorkflowIteration(&runtime, input, setup.Spec, &setup.State, &validation, &expansionCount, iterationCount)
 
 		// Sync on every lifecycle transition so a blocked/failed plan is
 		// immediately queryable; change-detection avoids per-iteration no-op
@@ -235,6 +234,21 @@ func newPlanWorkflowActivityContext(ctx workflow.Context, taskQueue string) work
 	return workflow.WithTaskQueue(activityCtx, taskQueue)
 }
 
+type planNodeDispatchMode uint8
+
+const (
+	planNodeDispatchActivity planNodeDispatchMode = iota
+	planNodeDispatchNexus
+)
+
+func planWorkflowDispatchMode(ctx workflow.Context) planNodeDispatchMode {
+	if workflow.GetVersion(ctx, planNexusNodeRunsVersionMarker, workflow.DefaultVersion, 1) == 1 {
+		return planNodeDispatchNexus
+	}
+
+	return planNodeDispatchActivity
+}
+
 type planWorkflowRuntime struct {
 	ActivityCtx       workflow.Context
 	WorkflowCtx       workflow.Context
@@ -242,6 +256,7 @@ type planWorkflowRuntime struct {
 	SignalCh          workflow.ReceiveChannel
 	Scheduler         agentosplan.Scheduler
 	MaxParallel       int
+	Paused            bool
 	ProcessedControls map[string]bool
 	ProcessedSignals  map[string]bool
 	// NexusPeers resolves a node's peer to the endpoint that reaches that town.
@@ -259,8 +274,8 @@ type planWorkflowRuntime struct {
 }
 
 type planWorkflowIterationResult struct {
-	Done   bool
-	Paused bool
+	Done       bool
+	Progressed bool
 }
 
 type planWorkflowPreScheduleResult struct {
@@ -268,7 +283,9 @@ type planWorkflowPreScheduleResult struct {
 	SkipSchedule bool
 }
 
-func newPlanWorkflowRuntime(activityCtx, workflowCtx workflow.Context, controlCh, signalCh workflow.ReceiveChannel, spec *agentos.RunPlanSpec, input *planWorkflowInput, compiler agentosplan.ExpressionCompiler, nexusNodeRuns bool) planWorkflowRuntime {
+func newPlanWorkflowRuntime(activityCtx, workflowCtx workflow.Context, controlCh, signalCh workflow.ReceiveChannel, spec *agentos.RunPlanSpec, input *planWorkflowInput, compiler agentosplan.ExpressionCompiler, dispatchMode planNodeDispatchMode) planWorkflowRuntime {
+	nexusNodeRuns := dispatchMode == planNodeDispatchNexus
+
 	maxParallel := normalizePlanParallelism(spec.Policy.MaxParallelNodes)
 	if nexusNodeRuns {
 		maxParallel = nexusPlanParallelism(spec.Policy.MaxParallelNodes)
@@ -298,9 +315,8 @@ func runPlanWorkflowIteration(
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
 	iterationCount int32,
-	paused bool,
 ) (planWorkflowIterationResult, error) {
-	result := planWorkflowIterationResult{Paused: paused}
+	var result planWorkflowIterationResult
 
 	if err := applyPlanIterationGuard(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, iterationCount); err != nil {
 		return result, err
@@ -324,13 +340,13 @@ func runPlanWorkflowIteration(
 		return result, err
 	}
 
-	signalProgressed = signalProgressed || settled
+	result.Progressed = signalProgressed || settled
 
 	if stop, err := applyPlanWorkflowPreSchedule(runtime, input, spec, state, validation, expansionCount, iterationCount, &result); stop {
 		return result, err
 	}
 
-	progressed, err := applyPlanWorkflowSchedule(runtime, spec, state, validation, expansionCount, signalProgressed, &result)
+	err = applyPlanWorkflowSchedule(runtime, spec, state, validation, expansionCount, &result)
 	if workflowIterationDone(&result, err) {
 		return result, err
 	}
@@ -346,7 +362,7 @@ func runPlanWorkflowIteration(
 		return result, nil
 	}
 
-	return finishPlanWorkflowIteration(runtime, input, spec, state, expansionCount, iterationCount, progressed, &result)
+	return finishPlanWorkflowIteration(runtime, input, spec, state, expansionCount, iterationCount, &result)
 }
 
 func workflowIterationDone(result *planWorkflowIterationResult, err error) bool {
@@ -360,9 +376,7 @@ func applyPlanWorkflowControls(
 	validation *ValidatePlanOutput,
 	result *planWorkflowIterationResult,
 ) (bool, error) {
-	canceled, paused, err := drainPlanControl(runtime.ActivityCtx, runtime.WorkflowCtx, spec, runtime.ControlCh, state, result.Paused, validation.ControlsByNode, runtime.ProcessedControls)
-	result.Paused = paused
-
+	canceled, err := drainPlanControl(runtime, spec, state, validation.ControlsByNode)
 	if err != nil {
 		return true, failPlanWorkflowIteration(runtime, spec, state, err)
 	}
@@ -379,9 +393,7 @@ func applyPlanWorkflowSignals(
 	validation *ValidatePlanOutput,
 	result *planWorkflowIterationResult,
 ) (bool, error) {
-	rejected, paused, signalProgressed, err := drainPlanSignals(runtime.ActivityCtx, runtime.WorkflowCtx, spec, runtime.SignalCh, state, result.Paused, validation.Plan.NodeByID, validation.ControlsByNode, runtime.ProcessedSignals)
-	result.Paused = paused
-
+	rejected, signalProgressed, err := drainPlanSignals(runtime, spec, state, validation.Plan.NodeByID, validation.ControlsByNode)
 	if err != nil {
 		return false, failPlanWorkflowIteration(runtime, spec, state, err)
 	}
@@ -401,7 +413,7 @@ func applyPlanWorkflowPreSchedule(
 	iterationCount int32,
 	result *planWorkflowIterationResult,
 ) (bool, error) {
-	guard, err := applyPlanWorkflowPreScheduleGuards(runtime, input, spec, state, validation, expansionCount, iterationCount, result.Paused)
+	guard, err := applyPlanWorkflowPreScheduleGuards(runtime, input, spec, state, validation, expansionCount, iterationCount)
 	result.Done = guard.Done
 
 	return err != nil || guard.Done || guard.SkipSchedule, err
@@ -413,13 +425,13 @@ func applyPlanWorkflowSchedule(
 	state *agentosplan.State,
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
-	progressed bool,
 	result *planWorkflowIterationResult,
-) (bool, error) {
-	progressed, done, err := schedulePlanWorkflowNodes(runtime, spec, state, validation, expansionCount, progressed)
+) error {
+	progressed, done, err := schedulePlanWorkflowNodes(runtime, spec, state, validation, expansionCount)
+	result.Progressed = result.Progressed || progressed
 	result.Done = done
 
-	return progressed, err
+	return err
 }
 
 func failPlanWorkflowIteration(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, cause error) error {
@@ -437,7 +449,6 @@ func applyPlanWorkflowPreScheduleGuards(
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
 	iterationCount int32,
-	paused bool,
 ) (planWorkflowPreScheduleResult, error) {
 	timedOut, err := applyPlanDeadlineGuard(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, validation.ControlsByNode, planDeadlineGuardParams{
 		expired:        agentosplan.PlanTimedOut,
@@ -455,7 +466,7 @@ func applyPlanWorkflowPreScheduleGuards(
 		return planWorkflowPreScheduleResult{Done: true}, applyTerminalPlanState(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state)
 	}
 
-	if !paused {
+	if !runtime.Paused {
 		return planWorkflowPreScheduleResult{}, nil
 	}
 
@@ -485,23 +496,23 @@ func schedulePlanWorkflowNodes(
 	state *agentosplan.State,
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
-	progressed bool,
-) (progressedOut, done bool, err error) {
+) (progressed, done bool, err error) {
 	decision, err := runtime.Scheduler.Decide(context.Background(), &validation.Plan, &state.Status, agentosplan.Variables(spec, &state.Status))
 	if err != nil {
-		return progressed, false, failPlanWorkflowIteration(runtime, spec, state, err)
+		return false, false, failPlanWorkflowIteration(runtime, spec, state, err)
 	}
 
-	if err := applyPlanSchedulerDecision(runtime, spec, state, validation, expansionCount, decision, &progressed); err != nil {
-		return progressed, false, err
+	decisionProgressed, err := applyPlanSchedulerDecision(runtime, spec, state, validation, expansionCount, decision)
+	if err != nil {
+		return decisionProgressed, false, err
 	}
 
 	pollProgressed, err := pollRunningPlanNodes(runtime, spec, state, validation, expansionCount)
 	if err != nil {
-		return progressed || pollProgressed, false, failPlanWorkflowIteration(runtime, spec, state, err)
+		return decisionProgressed || pollProgressed, false, failPlanWorkflowIteration(runtime, spec, state, err)
 	}
 
-	progressed = progressed || pollProgressed
+	progressed = decisionProgressed || pollProgressed
 
 	budgetExceeded, err := applyPlanBudgetGuard(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, validation.ControlsByNode)
 	if err != nil || budgetExceeded {
@@ -522,23 +533,27 @@ func applyPlanSchedulerDecision(
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
 	decision agentosplan.SchedulerDecision,
-	progressed *bool,
-) error {
+) (bool, error) {
 	if traces := conditionTracesForDecision(decision); len(traces) > 0 {
 		evt5 := agentosplan.StateEvent{Kind: agentosplan.EventConditionsEvaluated, ConditionTraces: traces}
 		if err := applyPlanStateEvent(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, &evt5); err != nil {
-			return err
+			return false, err
 		}
 	}
 
-	if err := applySkippedPlanNodes(runtime, spec, state, decision, progressed); err != nil {
-		return err
+	skippedProgressed, err := applySkippedPlanNodes(runtime, spec, state, decision)
+	if err != nil {
+		return skippedProgressed, err
 	}
 
-	return startReadyPlanNodes(runtime, spec, state, validation, expansionCount, decision, progressed)
+	startedProgressed, err := startReadyPlanNodes(runtime, spec, state, validation, expansionCount, decision)
+
+	return skippedProgressed || startedProgressed, err
 }
 
-func applySkippedPlanNodes(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, decision agentosplan.SchedulerDecision, progressed *bool) error {
+func applySkippedPlanNodes(runtime *planWorkflowRuntime, spec *agentos.RunPlanSpec, state *agentosplan.State, decision agentosplan.SchedulerDecision) (bool, error) {
+	progressed := false
+
 	for _, skipped := range decision.Skipped {
 		if !nodeSchedulable(state, skipped.NodeID) {
 			continue
@@ -550,13 +565,13 @@ func applySkippedPlanNodes(runtime *planWorkflowRuntime, spec *agentos.RunPlanSp
 			Reason: skipped.Reason,
 		}
 		if err := applyPlanStateEvent(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, &evt6); err != nil {
-			return err
+			return progressed, err
 		}
 
-		*progressed = true
+		progressed = true
 	}
 
-	return nil
+	return progressed, nil
 }
 
 func startReadyPlanNodes(
@@ -566,12 +581,13 @@ func startReadyPlanNodes(
 	validation *ValidatePlanOutput,
 	expansionCount *int32,
 	decision agentosplan.SchedulerDecision,
-	progressed *bool,
-) error {
+) (bool, error) {
+	progressed := false
 	capacity := runtime.MaxParallel - runningNodeCount(&state.Status)
+
 	for i := range decision.Ready {
 		if capacity <= 0 {
-			return nil
+			return progressed, nil
 		}
 
 		if !nodeSchedulable(state, decision.Ready[i].NodeID) {
@@ -581,20 +597,20 @@ func startReadyPlanNodes(
 		if err := startPlanNode(runtime, spec, state, validation, expansionCount, &decision.Ready[i], validation.Plan.EdgesByTo[decision.Ready[i].NodeID]); err != nil {
 			evt7 := agentosplan.StateEvent{Kind: agentosplan.EventNodeFailed, NodeID: decision.Ready[i].NodeID, Reason: err.Error()}
 			if persistErr := applyPlanStateEvent(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, &evt7); persistErr != nil {
-				return errors.Join(err, persistErr)
+				return progressed, errors.Join(err, persistErr)
 			}
 		}
 
 		capacity--
-		*progressed = true
+		progressed = true
 
 		budgetExceeded, err := applyPlanBudgetGuard(runtime.ActivityCtx, runtime.WorkflowCtx, spec, state, validation.ControlsByNode)
 		if err != nil || budgetExceeded {
-			return err
+			return progressed, err
 		}
 	}
 
-	return nil
+	return progressed, nil
 }
 
 func finishPlanWorkflowIteration(
@@ -604,10 +620,9 @@ func finishPlanWorkflowIteration(
 	state *agentosplan.State,
 	expansionCount *int32,
 	iterationCount int32,
-	progressed bool,
 	result *planWorkflowIterationResult,
 ) (planWorkflowIterationResult, error) {
-	if !progressed && runningNodeCount(&state.Status) == 0 {
+	if !result.Progressed && runningNodeCount(&state.Status) == 0 {
 		reason := "plan has pending nodes but no runnable or active nodes"
 		evt8 := agentosplan.StateEvent{Kind: agentosplan.EventPlanFailed, Reason: reason}
 
@@ -622,7 +637,7 @@ func finishPlanWorkflowIteration(
 		return *result, err
 	}
 
-	if progressed {
+	if result.Progressed {
 		return *result, nil
 	}
 

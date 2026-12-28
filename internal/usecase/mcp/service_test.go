@@ -40,16 +40,16 @@ func (m *memMCPStore) GetMCPProfile(_ context.Context, accountID, projectID, pro
 	return p, nil
 }
 
-func (m *memMCPStore) ListMCPProfiles(_ context.Context, accountID, projectID string, onlyEnabled bool) ([]entity.MCPProfile, error) {
+func (m *memMCPStore) ListMCPProfiles(_ context.Context, filter entity.MCPProfileListFilter) ([]entity.MCPProfile, error) {
 	var out []entity.MCPProfile
 
 	for k := range m.profiles {
 		p := m.profiles[k]
-		if p.AccountID != accountID || p.ProjectID != projectID {
+		if p.AccountID != filter.AccountID || p.ProjectID != filter.ProjectID {
 			continue
 		}
 
-		if onlyEnabled && !p.Enabled {
+		if filter.OnlyEnabled && !p.Enabled {
 			continue
 		}
 

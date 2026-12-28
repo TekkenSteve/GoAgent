@@ -244,9 +244,7 @@ func refreshRunningPlanNode(runtime *planWorkflowRuntime, spec *agentos.RunPlanS
 	nodeRef := planNodeRunRef(spec, node.RunID)
 
 	if err := workflow.ExecuteActivity(activityCtx, StatusPlanNodeActivityName, statusPlanNodeInput{
-		RunID:     nodeRef.RunID,
-		AccountID: nodeRef.AccountID,
-		ProjectID: nodeRef.ProjectID,
+		planNodeRunTarget: planNodeRunTargetFromRef(nodeRef),
 	}).Get(activityCtx, &current); err != nil {
 		evt15 := agentosplan.StateEvent{Kind: agentosplan.EventNodeFailed, NodeID: node.NodeID, Reason: err.Error()}
 		if persistErr := applyPlanStateEvent(activityCtx, workflowCtx, spec, state, &evt15); persistErr != nil {
@@ -438,10 +436,8 @@ func cancelTimedOutNode(activityCtx workflow.Context, spec *agentos.RunPlanSpec,
 	nodeRef := planNodeRunRef(spec, node.RunID)
 
 	if err := workflow.ExecuteActivity(activityCtx, ControlPlanNodeActivityName, controlPlanNodeInput{
-		RunID:     nodeRef.RunID,
-		AccountID: nodeRef.AccountID,
-		ProjectID: nodeRef.ProjectID,
-		Control:   control,
+		planNodeRunTarget: planNodeRunTargetFromRef(nodeRef),
+		Control:           control,
 	}).Get(activityCtx, nil); err != nil {
 		return err
 	}

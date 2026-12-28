@@ -10,6 +10,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 )
 
 // MemoryStore is an explicit in-process ledger store for unit tests and
@@ -18,20 +19,14 @@ type MemoryStore struct {
 	mu        sync.RWMutex
 	entries   []agentos.LedgerEntry
 	entryByID map[string]agentos.LedgerEntry
-	keys      map[ledgerIdempotencyKey]agentos.LedgerEntry
-}
-
-type ledgerIdempotencyKey struct {
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
+	keys      map[entity.TenantIdempotencyKey]agentos.LedgerEntry
 }
 
 // NewMemoryStore creates an empty in-memory ledger store.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		entryByID: make(map[string]agentos.LedgerEntry),
-		keys:      make(map[ledgerIdempotencyKey]agentos.LedgerEntry),
+		keys:      make(map[entity.TenantIdempotencyKey]agentos.LedgerEntry),
 	}
 }
 
@@ -102,12 +97,8 @@ func (s *MemoryStore) ListLedgerEntries(_ context.Context, scope *agentos.Ledger
 	return filtered, nil
 }
 
-func ledgerKeyFromSpec(spec *agentos.LedgerEntrySpec) ledgerIdempotencyKey {
-	return ledgerIdempotencyKey{
-		AccountID:      spec.AccountID,
-		ProjectID:      spec.ProjectID,
-		IdempotencyKey: spec.IdempotencyKey,
-	}
+func ledgerKeyFromSpec(spec *agentos.LedgerEntrySpec) entity.TenantIdempotencyKey {
+	return entity.NewTenantIdempotencyKey(spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
 }
 
 func prepareLedgerEntry(spec *agentos.LedgerEntrySpec, sequence int64, createdAt time.Time) agentos.LedgerEntry {

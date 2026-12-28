@@ -28,8 +28,10 @@ func TestNewWorkerKitRequiresArtifactStoreBackend(t *testing.T) {
 	t.Parallel()
 
 	cfg := WorkerConfig{
-		PostgresURL:        "postgres://localhost:5432/testdb",
-		TemporalTaskQueues: DefaultTaskQueues(),
+		BackboneConfig: BackboneConfig{
+			PostgresURL:        "postgres://localhost:5432/testdb",
+			TemporalTaskQueues: DefaultTaskQueues(),
+		},
 	}
 
 	_, err := NewWorkerKit(context.Background(), &cfg)
@@ -42,10 +44,12 @@ func TestNewWorkerKitRequiresLocalArtifactStoreRoot(t *testing.T) {
 	t.Parallel()
 
 	cfg := WorkerConfig{
-		PostgresURL:        "postgres://localhost:5432/testdb",
-		TemporalTaskQueues: DefaultTaskQueues(),
-		ArtifactStore: ArtifactStoreConfig{
-			Backend: ArtifactStoreBackendLocal,
+		BackboneConfig: BackboneConfig{
+			PostgresURL:        "postgres://localhost:5432/testdb",
+			TemporalTaskQueues: DefaultTaskQueues(),
+			ArtifactStore: ArtifactStoreConfig{
+				Backend: ArtifactStoreBackendLocal,
+			},
 		},
 	}
 
@@ -59,10 +63,12 @@ func TestNewWorkerKitRequiresS3ArtifactStoreBucket(t *testing.T) {
 	t.Parallel()
 
 	cfg := WorkerConfig{
-		PostgresURL:        "postgres://localhost:5432/testdb",
-		TemporalTaskQueues: DefaultTaskQueues(),
-		ArtifactStore: ArtifactStoreConfig{
-			Backend: ArtifactStoreBackendS3,
+		BackboneConfig: BackboneConfig{
+			PostgresURL:        "postgres://localhost:5432/testdb",
+			TemporalTaskQueues: DefaultTaskQueues(),
+			ArtifactStore: ArtifactStoreConfig{
+				Backend: ArtifactStoreBackendS3,
+			},
 		},
 	}
 

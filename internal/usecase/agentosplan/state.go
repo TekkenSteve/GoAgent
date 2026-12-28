@@ -317,10 +317,8 @@ func (s *State) applyApprovalGateEvent(event *StateEvent, lifecycle string, at t
 			LifecycleState: agentos.PlanApprovalPending,
 			Gate:           event.Approval.Gate,
 		}
-	case event.Kind == EventPlanApproved:
-		s.recordPlanApprovalDecision(true, event, at)
-	case event.Kind == EventPlanRejected:
-		s.recordPlanApprovalDecision(false, event, at)
+	case event.Kind == EventPlanApproved, event.Kind == EventPlanRejected:
+		s.recordPlanApprovalDecision(event, at)
 	case lifecycle != agentos.PlanLifecycleBlocked && s.Status.Approval != nil && s.Status.Approval.LifecycleState == agentos.PlanApprovalPending:
 		// Leaving the blocked lifecycle without approve/reject closes a pending
 		// gate (resume or terminal without a decision). A decided gate is kept
@@ -335,7 +333,9 @@ func (s *State) applyApprovalGateEvent(event *StateEvent, lifecycle string, at t
 // When no gate exists (a plan decided before the auditable-approval feature, or
 // an operator abort of a running plan), the event carries a gate snapshot so
 // the decision is still auditable.
-func (s *State) recordPlanApprovalDecision(approved bool, event *StateEvent, at time.Time) {
+func (s *State) recordPlanApprovalDecision(event *StateEvent, at time.Time) {
+	approved := event.Kind == EventPlanApproved
+
 	if s.Status.Approval == nil {
 		if event.Approval == nil || event.Approval.Gate.PolicyVersion == "" {
 			return

@@ -106,14 +106,14 @@ func NewPlanRuntime(ctx context.Context, cfg *RuntimeConfig) (agentos.PlanRuntim
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
 	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal plan runtime client: %w", err)
 	}
 
-	rt, err := newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), true)
+	rt, err := newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
 	if err != nil {
 		c.Close()
 
@@ -133,18 +133,25 @@ func NewPlanRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c client.
 		return nil, errPlanRuntimeNilTemporalClient
 	}
 
-	return newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), false)
+	return newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
 }
 
-func newPlanRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c planTemporalClient, closeTemporal bool) (*planRuntime, error) {
+type temporalClientOwnership uint8
+
+const (
+	temporalClientShared temporalClientOwnership = iota
+	temporalClientOwned
+)
+
+func newPlanRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c planTemporalClient, ownership temporalClientOwnership) (*planRuntime, error) {
 	if err := validatePlanRuntimeConfig(cfg); err != nil {
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 	rt := &planRuntime{
 		temporalClient: c,
-		closeTemporal:  closeTemporal,
+		closeTemporal:  ownership == temporalClientOwned,
 		taskQueue:      fwTemporal.TaskQueues.PlanControl,
 		taskQueues:     &cfg.TemporalTaskQueues,
 		nexusEndpoint:  fwTemporal.NexusEndpoint,

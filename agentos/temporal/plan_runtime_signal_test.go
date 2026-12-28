@@ -41,12 +41,14 @@ func TestPlanRuntimeRequiresExplicitTaskQueues(t *testing.T) {
 	t.Parallel()
 
 	_, err := newPlanRuntimeWithClient(t.Context(), &RuntimeConfig{
-		PostgresURL: testPostgresURL,
-		ArtifactStore: ArtifactStoreConfig{
-			Backend: ArtifactStoreBackendLocal,
-			Local:   LocalArtifactStoreConfig{Root: t.TempDir()},
+		BackboneConfig: BackboneConfig{
+			PostgresURL: testPostgresURL,
+			ArtifactStore: ArtifactStoreConfig{
+				Backend: ArtifactStoreBackendLocal,
+				Local:   LocalArtifactStoreConfig{Root: t.TempDir()},
+			},
 		},
-	}, &fakePlanTemporalClient{}, false)
+	}, &fakePlanTemporalClient{}, temporalClientShared)
 	if !errors.Is(err, ErrTemporalTaskQueuesInvalid) {
 		t.Fatalf("newPlanRuntimeWithClient missing queues error = %v, want %v", err, ErrTemporalTaskQueuesInvalid)
 	}
@@ -174,31 +176,35 @@ func TestPlanRuntimeStartPlanRequiresTenantScope(t *testing.T) {
 func TestPlanRuntimeRequiresDurableStoresAtConstruction(t *testing.T) {
 	t.Parallel()
 
-	_, err := NewPlanRuntime(t.Context(), &RuntimeConfig{TemporalTaskQueues: DefaultTaskQueues()})
+	_, err := NewPlanRuntime(t.Context(), &RuntimeConfig{BackboneConfig: BackboneConfig{TemporalTaskQueues: DefaultTaskQueues()}})
 	if !errors.Is(err, ErrPlanRuntimePostgresURLRequired) {
 		t.Fatalf("NewPlanRuntime missing postgres error = %v, want %v", err, ErrPlanRuntimePostgresURLRequired)
 	}
 
-	_, err = newPlanRuntimeWithClient(t.Context(), &RuntimeConfig{TemporalTaskQueues: DefaultTaskQueues()}, &fakePlanTemporalClient{}, false)
+	_, err = newPlanRuntimeWithClient(t.Context(), &RuntimeConfig{BackboneConfig: BackboneConfig{TemporalTaskQueues: DefaultTaskQueues()}}, &fakePlanTemporalClient{}, temporalClientShared)
 	if !errors.Is(err, ErrPlanRuntimePostgresURLRequired) {
 		t.Fatalf("newPlanRuntimeWithClient missing postgres error = %v, want %v", err, ErrPlanRuntimePostgresURLRequired)
 	}
 
 	_, err = newPlanRuntimeWithClient(t.Context(), &RuntimeConfig{
-		TemporalTaskQueues: DefaultTaskQueues(),
-		PostgresURL:        testPostgresURL,
-	}, &fakePlanTemporalClient{}, false)
+		BackboneConfig: BackboneConfig{
+			TemporalTaskQueues: DefaultTaskQueues(),
+			PostgresURL:        testPostgresURL,
+		},
+	}, &fakePlanTemporalClient{}, temporalClientShared)
 	if !errors.Is(err, ErrPlanRuntimeArtifactStoreBackendRequired) {
 		t.Fatalf("newPlanRuntimeWithClient missing artifact backend error = %v, want %v", err, ErrPlanRuntimeArtifactStoreBackendRequired)
 	}
 
 	_, err = newPlanRuntimeWithClient(t.Context(), &RuntimeConfig{
-		TemporalTaskQueues: DefaultTaskQueues(),
-		PostgresURL:        testPostgresURL,
-		ArtifactStore: ArtifactStoreConfig{
-			Backend: ArtifactStoreBackendLocal,
+		BackboneConfig: BackboneConfig{
+			TemporalTaskQueues: DefaultTaskQueues(),
+			PostgresURL:        testPostgresURL,
+			ArtifactStore: ArtifactStoreConfig{
+				Backend: ArtifactStoreBackendLocal,
+			},
 		},
-	}, &fakePlanTemporalClient{}, false)
+	}, &fakePlanTemporalClient{}, temporalClientShared)
 	if !errors.Is(err, ErrPlanRuntimeArtifactStoreLocalRootRequired) {
 		t.Fatalf("newPlanRuntimeWithClient missing local root error = %v, want %v", err, ErrPlanRuntimeArtifactStoreLocalRootRequired)
 	}
@@ -224,7 +230,7 @@ func TestPlanRuntimeNilDurableStoresFailMethods(t *testing.T) {
 		t.Fatalf("SubscribePlan error = %v, want missing durable plan event store", err)
 	}
 
-	_, err = rt.ListPlanEvents(t.Context(), &agentos.PlanEventScope{PlanID: "plan-1", AccountID: "acct-1", ProjectID: "proj-1"})
+	_, err = rt.ListPlanEvents(t.Context(), &agentos.PlanEventScope{PlanStreamScope: agentos.PlanStreamScope{PlanID: "plan-1", AccountID: "acct-1", ProjectID: "proj-1"}})
 	if !errors.Is(err, errPlanRuntimePlanEventStoreRequired) {
 		t.Fatalf("ListPlanEvents error = %v, want missing durable plan event store", err)
 	}
@@ -569,19 +575,21 @@ func TestPlanRuntimeListPlanEventsEnforcesTenantScopeAndFilters(t *testing.T) {
 
 	rt := &planRuntime{planIndex: store, planEvents: store}
 
-	_, err := rt.ListPlanEvents(t.Context(), &agentos.PlanEventScope{PlanID: ref.PlanID, AccountID: "acct-other", ProjectID: ref.ProjectID})
+	_, err := rt.ListPlanEvents(t.Context(), &agentos.PlanEventScope{PlanStreamScope: agentos.PlanStreamScope{PlanID: ref.PlanID, AccountID: "acct-other", ProjectID: ref.ProjectID}})
 	if !errors.Is(err, agentoscore.ErrPlanRouteNotFound) {
 		t.Fatalf("ListPlanEvents mismatch error = %v, want ErrPlanRouteNotFound", err)
 	}
 
 	got, err := rt.ListPlanEvents(t.Context(), &agentos.PlanEventScope{
-		PlanID:        ref.PlanID,
-		AccountID:     ref.AccountID,
-		ProjectID:     ref.ProjectID,
-		NodeID:        "research",
-		RunID:         runResearch,
-		AfterSequence: 1,
-		Limit:         1,
+		PlanStreamScope: agentos.PlanStreamScope{
+			PlanID:        ref.PlanID,
+			AccountID:     ref.AccountID,
+			ProjectID:     ref.ProjectID,
+			NodeID:        "research",
+			RunID:         runResearch,
+			AfterSequence: 1,
+		},
+		Limit: 1,
 	})
 	if err != nil {
 		t.Fatalf("ListPlanEvents scoped: %v", err)
@@ -599,12 +607,22 @@ func TestPlanRuntimeListPlanDebugTracesProjectsDurableEvents(t *testing.T) {
 	appendDebugTraceEvents(t, store, ref)
 	rt := &planRuntime{planIndex: store, planEvents: store}
 
-	_, err := rt.ListPlanDebugTraces(t.Context(), &agentos.PlanDebugTraceScope{PlanID: ref.PlanID, AccountID: "acct-other", ProjectID: ref.ProjectID})
+	_, err := rt.ListPlanDebugTraces(t.Context(), &agentos.PlanDebugTraceScope{PlanStreamScope: agentos.PlanStreamScope{PlanID: ref.PlanID, AccountID: "acct-other", ProjectID: ref.ProjectID}})
 	if !errors.Is(err, agentoscore.ErrPlanRouteNotFound) {
 		t.Fatalf("ListPlanDebugTraces mismatch error = %v, want ErrPlanRouteNotFound", err)
 	}
 
-	traces, err := rt.ListPlanDebugTraces(t.Context(), &agentos.PlanDebugTraceScope{PlanID: ref.PlanID, AccountID: ref.AccountID, ProjectID: ref.ProjectID, NodeID: "research", RunID: runResearch, AfterSequence: 1, Limit: 1})
+	traces, err := rt.ListPlanDebugTraces(t.Context(), &agentos.PlanDebugTraceScope{
+		PlanStreamScope: agentos.PlanStreamScope{
+			PlanID:        ref.PlanID,
+			AccountID:     ref.AccountID,
+			ProjectID:     ref.ProjectID,
+			NodeID:        "research",
+			RunID:         runResearch,
+			AfterSequence: 1,
+		},
+		Limit: 1,
+	})
 	if err != nil {
 		t.Fatalf("ListPlanDebugTraces: %v", err)
 	}
@@ -873,7 +891,7 @@ type failingAuditStore struct {
 	err error
 }
 
-func (s failingAuditStore) RecordAudit(context.Context, *agentosplan.AuditRecord) (agentosplan.AuditRecord, bool, error) {
+func (s failingAuditStore) RecordAudit(context.Context, *agentosplan.AuditRecord) (stored agentosplan.AuditRecord, created bool, err error) {
 	return agentosplan.AuditRecord{}, false, s.err
 }
 

@@ -186,12 +186,12 @@ func (s *MemoryPlanStore) SavePlanMetricCheckpoint(_ context.Context, checkpoint
 }
 
 // RecordAudit stores an idempotent audit record for a plan, validating the actor against plan nodes.
-func (s *MemoryPlanStore) RecordAudit(_ context.Context, record *AuditRecord) (AuditRecord, bool, error) {
+func (s *MemoryPlanStore) RecordAudit(_ context.Context, record *AuditRecord) (stored AuditRecord, created bool, err error) {
 	if err := validateMemoryAuditRecord(record); err != nil {
 		return AuditRecord{}, false, err
 	}
 
-	stored := cloneAuditRecord(record)
+	stored = cloneAuditRecord(record)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

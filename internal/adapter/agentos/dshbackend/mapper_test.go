@@ -136,7 +136,7 @@ func TestMapEventToolCall(t *testing.T) {
 
 	ev := sessionEventFor(t, eventToolCall, toolCallData{Turn: 1, Step: 1, CallID: testCallID, Name: testToolName, Arguments: `{}`})
 
-	got, done := mapEvent(ev, false)
+	got, done := mapEvent(ev, turnActive)
 	require.False(t, done)
 	require.Equal(t, []entity.StreamEvent{&entity.ToolCallStartEvent{
 		BaseEvent:  wantBase(entity.SourceLLM, entity.PhaseStart, entity.ContentToolCall),
@@ -150,7 +150,7 @@ func TestMapEventToolCallDropsEmptyID(t *testing.T) {
 
 	ev := sessionEventFor(t, eventToolCall, toolCallData{Name: testToolName})
 
-	got, done := mapEvent(ev, false)
+	got, done := mapEvent(ev, turnActive)
 	require.Nil(t, got)
 	require.False(t, done)
 }
@@ -160,7 +160,7 @@ func TestMapEventToolResult(t *testing.T) {
 
 	ev := sessionEventFor(t, eventToolResult, toolResultData{Turn: 1, Step: 1, Message: resultMessage(t, testCallID, false, testToolOutput)})
 
-	got, done := mapEvent(ev, false)
+	got, done := mapEvent(ev, turnActive)
 	require.False(t, done)
 
 	require.Equal(t, []entity.StreamEvent{
@@ -175,7 +175,7 @@ func TestMapEventToolResultBlockError(t *testing.T) {
 
 	ev := sessionEventFor(t, eventToolResult, toolResultData{Turn: 1, Step: 1, Message: resultMessage(t, testCallID, true, testToolErrorText)})
 
-	got, _ := mapEvent(ev, false)
+	got, _ := mapEvent(ev, turnActive)
 	finish, ok := got[len(got)-1].(*entity.ToolExecFinishEvent)
 	require.True(t, ok)
 	require.Equal(t, testToolErrorText, finish.Output)
@@ -193,7 +193,7 @@ func TestMapEventToolResultTopLevelError(t *testing.T) {
 		Error:   json.RawMessage(`{"code":1,"message":"boom"}`),
 	})
 
-	got, _ := mapEvent(ev, false)
+	got, _ := mapEvent(ev, turnActive)
 	finish, ok := got[len(got)-1].(*entity.ToolExecFinishEvent)
 	require.True(t, ok)
 	require.True(t, finish.IsError)
@@ -204,7 +204,7 @@ func TestMapEventToolResultDropsEmptyID(t *testing.T) {
 
 	ev := sessionEventFor(t, eventToolResult, toolResultData{Turn: 1, Step: 1, Message: resultMessage(t, "", false, "x")})
 
-	got, done := mapEvent(ev, false)
+	got, done := mapEvent(ev, turnActive)
 	require.Nil(t, got)
 	require.False(t, done)
 }
@@ -213,10 +213,10 @@ func TestMapEventTurnEnd(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name     string
-		reason   string
-		canceled bool
-		want     entity.StreamEvent
+		name        string
+		reason      string
+		cancelState turnCancelState
+		want        entity.StreamEvent
 	}{
 		{
 			name:   "completed",
@@ -249,10 +249,10 @@ func TestMapEventTurnEnd(t *testing.T) {
 			want:   &entity.AgentRunCanceledEvent{BaseEvent: wantBase(entity.SourceSystem, entity.PhaseInterrupt, entity.ContentStatus)},
 		},
 		{
-			name:     "cancel flag wins",
-			reason:   turnReasonCompleted,
-			canceled: true,
-			want:     &entity.AgentRunCanceledEvent{BaseEvent: wantBase(entity.SourceSystem, entity.PhaseInterrupt, entity.ContentStatus)},
+			name:        "cancel flag wins",
+			reason:      turnReasonCompleted,
+			cancelState: turnCanceled,
+			want:        &entity.AgentRunCanceledEvent{BaseEvent: wantBase(entity.SourceSystem, entity.PhaseInterrupt, entity.ContentStatus)},
 		},
 	}
 
@@ -262,7 +262,7 @@ func TestMapEventTurnEnd(t *testing.T) {
 
 			ev := sessionEventFor(t, eventTurnEnd, turnEndData{Turn: 1, Reason: tc.reason})
 
-			got, done := mapEvent(ev, tc.canceled)
+			got, done := mapEvent(ev, tc.cancelState)
 			require.True(t, done)
 			require.Equal(t, []entity.StreamEvent{tc.want}, got)
 		})
@@ -282,7 +282,7 @@ func TestMapEventSkipsNonMapped(t *testing.T) {
 		eventRequestContext,
 		eventSessionEndSeed,
 	} {
-		got, done := mapEvent(sessionEventFor(t, typ, map[string]any{}), false)
+		got, done := mapEvent(sessionEventFor(t, typ, map[string]any{}), turnActive)
 		require.Nil(t, got, "event type %s", typ)
 		require.False(t, done, "event type %s", typ)
 	}

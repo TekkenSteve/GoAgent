@@ -12,17 +12,7 @@ import (
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 )
 
-type agentOSPlanConsoleView struct {
-	PlanID              string
-	ProjectID           string
-	Status              agentOSPlanConsoleStatusView
-	Nodes               []agentOSPlanConsoleNodeView
-	GraphEdges          []agentOSPlanConsoleEdgeView
-	ActiveRunIDs        []string
-	Artifacts           []agentOSPlanConsoleArtifactView
-	Events              []agentOSPlanConsoleEventView
-	DebugTraces         []agentOSPlanConsoleDebugTraceView
-	Audits              []agentOSPlanConsoleAuditView
+type agentOSPlanConsoleEndpoints struct {
 	ControlEndpoint     string
 	SignalEndpoint      string
 	AuthorEndpoint      string
@@ -31,11 +21,29 @@ type agentOSPlanConsoleView struct {
 	EventsEndpoint      string
 	DebugEndpoint       string
 	ArtifactsEndpoint   string
-	RetrySignalType     agentoscore.SignalType
-	PayloadNodeIDKey    string
-	PayloadReasonKey    string
-	Controls            []agentOSPlanConsoleControlAction
-	PlanSignals         []agentOSPlanConsoleSignalAction
+}
+
+type agentOSPlanConsoleSignalContract struct {
+	RetrySignalType  agentoscore.SignalType
+	PayloadNodeIDKey string
+	PayloadReasonKey string
+}
+
+type agentOSPlanConsoleView struct {
+	PlanID       string
+	ProjectID    string
+	Status       agentOSPlanConsoleStatusView
+	Nodes        []agentOSPlanConsoleNodeView
+	GraphEdges   []agentOSPlanConsoleEdgeView
+	ActiveRunIDs []string
+	Artifacts    []agentOSPlanConsoleArtifactView
+	Events       []agentOSPlanConsoleEventView
+	DebugTraces  []agentOSPlanConsoleDebugTraceView
+	Audits       []agentOSPlanConsoleAuditView
+	agentOSPlanConsoleEndpoints
+	agentOSPlanConsoleSignalContract
+	Controls    []agentOSPlanConsoleControlAction
+	PlanSignals []agentOSPlanConsoleSignalAction
 }
 
 type agentOSPlanConsoleStatusView struct {
@@ -143,27 +151,31 @@ func newAgentOSPlanConsoleView(ref *agentos.PlanRef, description *agentos.RunPla
 	status := description.Status
 
 	return agentOSPlanConsoleView{
-		PlanID:              ref.PlanID,
-		ProjectID:           ref.ProjectID,
-		Status:              newAgentOSPlanConsoleStatusView(&status),
-		Nodes:               newAgentOSPlanConsoleNodeViews(description.Topology.Nodes),
-		GraphEdges:          newAgentOSPlanConsoleEdgeViews(description.Topology.Edges),
-		ActiveRunIDs:        append([]string(nil), status.ActiveRunIDs...),
-		Artifacts:           newAgentOSPlanConsoleArtifactViews(ref, artifacts),
-		Events:              newAgentOSPlanConsoleEventViews(events),
-		DebugTraces:         newAgentOSPlanConsoleDebugTraceViews(debugTraces),
-		Audits:              newAgentOSPlanConsoleAuditViews(audits),
-		ControlEndpoint:     "control",
-		SignalEndpoint:      "signals",
-		AuthorEndpoint:      "/v1/agentos/plans/author",
-		DescriptionEndpoint: "description?" + scopeQuery,
-		StatusEndpoint:      "status?" + scopeQuery,
-		EventsEndpoint:      "events/history?" + scopeQuery,
-		DebugEndpoint:       "debug/traces?" + scopeQuery,
-		ArtifactsEndpoint:   "artifacts?" + scopeQuery,
-		RetrySignalType:     agentoscore.SignalPlanNodeRetry,
-		PayloadNodeIDKey:    agentoscore.SignalPayloadNodeID,
-		PayloadReasonKey:    agentoscore.SignalPayloadReason,
+		PlanID:       ref.PlanID,
+		ProjectID:    ref.ProjectID,
+		Status:       newAgentOSPlanConsoleStatusView(&status),
+		Nodes:        newAgentOSPlanConsoleNodeViews(description.Topology.Nodes),
+		GraphEdges:   newAgentOSPlanConsoleEdgeViews(description.Topology.Edges),
+		ActiveRunIDs: append([]string(nil), status.ActiveRunIDs...),
+		Artifacts:    newAgentOSPlanConsoleArtifactViews(ref, artifacts),
+		Events:       newAgentOSPlanConsoleEventViews(events),
+		DebugTraces:  newAgentOSPlanConsoleDebugTraceViews(debugTraces),
+		Audits:       newAgentOSPlanConsoleAuditViews(audits),
+		agentOSPlanConsoleEndpoints: agentOSPlanConsoleEndpoints{
+			ControlEndpoint:     "control",
+			SignalEndpoint:      "signals",
+			AuthorEndpoint:      "/v1/agentos/plans/author",
+			DescriptionEndpoint: "description?" + scopeQuery,
+			StatusEndpoint:      "status?" + scopeQuery,
+			EventsEndpoint:      "events/history?" + scopeQuery,
+			DebugEndpoint:       "debug/traces?" + scopeQuery,
+			ArtifactsEndpoint:   "artifacts?" + scopeQuery,
+		},
+		agentOSPlanConsoleSignalContract: agentOSPlanConsoleSignalContract{
+			RetrySignalType:  agentoscore.SignalPlanNodeRetry,
+			PayloadNodeIDKey: agentoscore.SignalPayloadNodeID,
+			PayloadReasonKey: agentoscore.SignalPayloadReason,
+		},
 		Controls: []agentOSPlanConsoleControlAction{
 			{Label: "Pause", Title: "Pause plan", Operation: agentoscore.ControlPause, Class: NEUTRAL},
 			{Label: "Resume", Title: "Resume plan", Operation: agentoscore.ControlResume, Class: "primary"},

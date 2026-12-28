@@ -15,7 +15,7 @@ import (
 )
 
 // RecordAudit persists an audit record for a plan, returning the stored record and whether it was newly created.
-func (r *AgentOSPlanRepo) RecordAudit(ctx context.Context, record *agentosplan.AuditRecord) (agentosplan.AuditRecord, bool, error) {
+func (r *AgentOSPlanRepo) RecordAudit(ctx context.Context, record *agentosplan.AuditRecord) (stored agentosplan.AuditRecord, created bool, err error) {
 	ref, scope, err := r.prepareAuditRecord(ctx, record)
 	if err != nil {
 		return agentosplan.AuditRecord{}, false, err
@@ -32,7 +32,7 @@ func (r *AgentOSPlanRepo) RecordAudit(ctx context.Context, record *agentosplan.A
 
 	setAuditRecordDefaults(record, ref)
 
-	stored, err := r.insertAuditRecord(ctx, record, ref)
+	stored, err = r.insertAuditRecord(ctx, record, ref)
 	if err != nil {
 		return agentosplan.AuditRecord{}, false, err
 	}
@@ -68,8 +68,8 @@ func (r *AgentOSPlanRepo) prepareAuditRecord(ctx context.Context, record *agento
 	return agentosplan.AuditRefFromRecord(record), scope, nil
 }
 
-func (r *AgentOSPlanRepo) existingAuditRecord(ctx context.Context, ref agentosplan.AuditRef, record *agentosplan.AuditRecord) (agentosplan.AuditRecord, bool, error) {
-	existing, exists, err := r.GetAuditRecord(ctx, ref)
+func (r *AgentOSPlanRepo) existingAuditRecord(ctx context.Context, ref agentosplan.AuditRef, record *agentosplan.AuditRecord) (existing agentosplan.AuditRecord, exists bool, err error) {
+	existing, exists, err = r.GetAuditRecord(ctx, ref)
 	if err != nil || !exists {
 		return agentosplan.AuditRecord{}, false, err
 	}
@@ -157,7 +157,7 @@ func resolveUniqueInsertConflict[T any](err error, operation string, lookup func
 }
 
 // GetAuditRecord loads the audit record identified by the given reference.
-func (r *AgentOSPlanRepo) GetAuditRecord(ctx context.Context, ref agentosplan.AuditRef) (agentosplan.AuditRecord, bool, error) {
+func (r *AgentOSPlanRepo) GetAuditRecord(ctx context.Context, ref agentosplan.AuditRef) (record agentosplan.AuditRecord, found bool, err error) {
 	if err := agentosplan.ValidateAuditRef(ref); err != nil {
 		return agentosplan.AuditRecord{}, false, err
 	}
@@ -229,28 +229,11 @@ func planAuditRecordFromGetRow(row *sqlcgen.GetAuditRecordRow) (agentosplan.Audi
 }
 
 func planAuditRecordFromListRow(row *sqlcgen.ListAuditRecordsRow) (agentos.PlanAuditRecord, error) {
-	record, err := planAuditRecordFromFields("scanPlanAuditRecord", &planAuditRecordFields{
+	return planAuditRecordFromFields("scanPlanAuditRecord", &planAuditRecordFields{
 		AuditID: row.AuditID, PlanID: row.PlanID, AccountID: row.AccountID, ProjectID: row.ProjectID,
 		RunID: row.RunID, NodeID: row.NodeID, ActorID: row.ActorID, Action: row.Action,
 		IdempotencyKey: row.IdempotencyKey, Payload: row.PayloadJson, CreatedAt: row.CreatedAt,
 	})
-	if err != nil {
-		return agentos.PlanAuditRecord{}, err
-	}
-
-	return agentos.PlanAuditRecord{
-		AuditID:        record.AuditID,
-		PlanID:         record.PlanID,
-		AccountID:      record.AccountID,
-		ProjectID:      record.ProjectID,
-		RunID:          record.RunID,
-		NodeID:         record.NodeID,
-		ActorID:        record.ActorID,
-		Action:         agentos.PlanAuditAction(record.Action),
-		IdempotencyKey: record.IdempotencyKey,
-		Payload:        record.Payload,
-		CreatedAt:      record.CreatedAt,
-	}, nil
 }
 
 func planAuditRecordFromFields(name string, fields *planAuditRecordFields) (agentosplan.AuditRecord, error) {

@@ -72,19 +72,10 @@ func auditPlanNodeRunID(spec *agentos.RunPlanSpec, status *agentos.RunPlanStatus
 }
 
 // PlanAuditRecordFromAuditRecord projects an internal audit record into the
-// public AgentOS audit DTO.
+// public AgentOS audit DTO with a normalized payload map.
 func PlanAuditRecordFromAuditRecord(record *AuditRecord) agentos.PlanAuditRecord {
-	return agentos.PlanAuditRecord{
-		AuditID:        record.AuditID,
-		PlanID:         record.PlanID,
-		AccountID:      record.AccountID,
-		ProjectID:      record.ProjectID,
-		RunID:          record.RunID,
-		NodeID:         record.NodeID,
-		ActorID:        record.ActorID,
-		Action:         agentos.PlanAuditAction(record.Action),
-		IdempotencyKey: record.IdempotencyKey,
-		Payload:        normalizeAuditPayload(record.Payload),
-		CreatedAt:      record.CreatedAt,
-	}
+	out := *record
+	out.Payload = normalizeAuditPayload(record.Payload)
+
+	return out
 }

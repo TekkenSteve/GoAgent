@@ -32,19 +32,19 @@ func NewAgentOSRunIndex() *AgentOSRunIndex {
 func (i *AgentOSRunIndex) Bind(_ context.Context, spec *agentos.RunSpec, status *agentos.RunStatus) error {
 	record := agentosruntime.RunBackendIndexRecordFromRunSpec(spec, status)
 
-	return i.bind(&record, true)
+	return i.bind(&record)
 }
 
 // BindPlanNode stores the backend reference for a plan-owned child run.
 func (i *AgentOSRunIndex) BindPlanNode(_ context.Context, planID, nodeID string, spec *agentos.RunSpec, status *agentos.RunStatus) error {
 	record := agentosruntime.RunBackendIndexRecordFromPlanNode(planID, nodeID, spec, status)
 
-	return i.bind(&record, true)
+	return i.bind(&record)
 }
 
-func (i *AgentOSRunIndex) bind(record *entity.RunBackendIndexRecord, requireIdempotencyKey bool) error {
+func (i *AgentOSRunIndex) bind(record *entity.RunBackendIndexRecord) error {
 	normalized := agentosruntime.NormalizeRunBackendIndexRecord(record)
-	if err := agentosruntime.ValidateRunBackendIndexRecord(&normalized, requireIdempotencyKey); err != nil {
+	if err := agentosruntime.ValidateRunBackendIndexRecord(&normalized); err != nil {
 		return err
 	}
 

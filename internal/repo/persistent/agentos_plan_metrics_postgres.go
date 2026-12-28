@@ -119,7 +119,11 @@ func (r *AgentOSPlanRepo) RecordPlanMetric(ctx context.Context, sample *agentosp
 		return err
 	}
 
-	if err := validatePlanMetricScope(sample, scope, exists); err != nil {
+	if !exists {
+		return fmt.Errorf("%w: %s", agentoscore.ErrPlanRouteNotFound, sample.PlanID)
+	}
+
+	if err := validatePlanMetricScope(sample, scope); err != nil {
 		return err
 	}
 
@@ -153,11 +157,7 @@ func (r *AgentOSPlanRepo) RecordPlanMetric(ctx context.Context, sample *agentosp
 	return r.validateMetricSampleConflict(ctx, sample)
 }
 
-func validatePlanMetricScope(sample *agentosplan.PlanMetricSample, scope planTenantScope, exists bool) error {
-	if !exists {
-		return fmt.Errorf("%w: %s", agentoscore.ErrPlanRouteNotFound, sample.PlanID)
-	}
-
+func validatePlanMetricScope(sample *agentosplan.PlanMetricSample, scope planTenantScope) error {
 	if scope.AccountID != sample.AccountID || scope.ProjectID != sample.ProjectID {
 		return fmt.Errorf("%w: %s", agentoscore.ErrPlanRouteNotFound, sample.PlanID)
 	}

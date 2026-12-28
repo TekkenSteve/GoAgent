@@ -61,6 +61,13 @@ and is not a contract. Versioned releases start at **v0.1.0**.
   applications, standalone SDKs, or external `BackendRef` runtimes) composed over
   GoAgent's existing control-plane primitives rather than being embedded into
   the kernel.
+- Composed shared struct definitions by value (zero extra allocation and
+  unchanged JSON wire format): extracted `agentos/temporal.BackboneConfig` and
+  `ExternalBackendsConfig` embedded into `RuntimeConfig` and `WorkerConfig`;
+  embedded `PlanStreamScope` inside `agentos/control.PlanEventScope` and aliased
+  `PlanDebugTraceScope = PlanEventScope`; deduplicated internal `AuditRecord` /
+  `AuditAction` / `PlanIdempotencyRef`, Nexus/plan activity inputs, memory-store
+  tenant idempotency keys, `ChannelBinding`, and plan console view structs.
 - Completed full-table PostgreSQL RLS coverage (`migrations/{control,conversation,rls}/20261227000001_*`):
   denormalized `account_id` onto all 7 active tenant child/outbox tables (zero
   parent-table `EXISTS` joins), upgraded all policies to InitPlan-cached

@@ -11,6 +11,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 )
 
 // MemoryStore is an explicit in-process action store for unit tests and
@@ -19,14 +20,8 @@ type MemoryStore struct {
 	mu         sync.RWMutex
 	specs      map[string]agentos.GovernedActionSpec
 	statuses   map[string]agentos.GovernedActionStatus
-	startKeys  map[actionStartKey]string
+	startKeys  map[entity.TenantIdempotencyKey]string
 	statusKeys map[actionStatusKey]agentos.GovernedActionStatus
-}
-
-type actionStartKey struct {
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
 }
 
 type actionStatusKey struct {
@@ -39,7 +34,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		specs:      make(map[string]agentos.GovernedActionSpec),
 		statuses:   make(map[string]agentos.GovernedActionStatus),
-		startKeys:  make(map[actionStartKey]string),
+		startKeys:  make(map[entity.TenantIdempotencyKey]string),
 		statusKeys: make(map[actionStatusKey]agentos.GovernedActionStatus),
 	}
 }
@@ -311,7 +306,7 @@ func validateUpdateActionStatusInput(status *agentos.GovernedActionStatus, idemp
 }
 
 func (s *MemoryStore) lookupExistingActionStartLocked(
-	key actionStartKey,
+	key entity.TenantIdempotencyKey,
 	spec *agentos.GovernedActionSpec,
 ) (agentos.GovernedActionStatus, bool, error) {
 	existingActionID, exists := s.startKeys[key]
@@ -344,12 +339,8 @@ func (s *MemoryStore) lookupExistingActionIDLocked(spec *agentos.GovernedActionS
 	return cloneActionStatus(&status), true, nil
 }
 
-func actionStartKeyFromSpec(spec *agentos.GovernedActionSpec) actionStartKey {
-	return actionStartKey{
-		AccountID:      spec.AccountID,
-		ProjectID:      spec.ProjectID,
-		IdempotencyKey: spec.IdempotencyKey,
-	}
+func actionStartKeyFromSpec(spec *agentos.GovernedActionSpec) entity.TenantIdempotencyKey {
+	return entity.NewTenantIdempotencyKey(spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
 }
 
 func validateActionTenantAccess(ref agentos.ActionRef, spec *agentos.GovernedActionSpec) error {

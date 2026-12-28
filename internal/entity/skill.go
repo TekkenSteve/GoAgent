@@ -58,6 +58,15 @@ var (
 	ErrSkillRollbackUnavailable = errors.New("skill binding has no previous version to roll back to")
 )
 
+// SkillPackageListFilter scopes visible skill package listing queries.
+type SkillPackageListFilter struct {
+	AccountID   string
+	ProjectID   string
+	OwnerUserID string
+	ScopeFilter string
+	OnlyEnabled bool
+}
+
 // Precedence returns the numeric layer precedence (global < account < project < user).
 func (s SkillScope) Precedence() int {
 	switch s {

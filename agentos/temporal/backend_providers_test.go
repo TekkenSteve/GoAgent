@@ -40,8 +40,10 @@ func TestBackendProvidersRegistersConfiguredHTTPBackend(t *testing.T) {
 
 	deps := &backendProviderDeps{
 		cfg: &RuntimeConfig{
-			HTTPBackends: []HTTPBackendConfig{
-				{Name: "python-soc", Endpoint: "http://127.0.0.1:18090"},
+			ExternalBackendsConfig: ExternalBackendsConfig{
+				HTTPBackends: []HTTPBackendConfig{
+					{Name: "python-soc", Endpoint: "http://127.0.0.1:18090"},
+				},
 			},
 		},
 		backends: supervisedRegistrar{raw: raw, supervised: supervised},

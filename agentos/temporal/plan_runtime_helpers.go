@@ -182,28 +182,6 @@ func planCommandFromAuditRecord(record *agentosplan.AuditRecord) agentosplan.Pla
 	}
 }
 
-func planEventStreamScope(scope *agentos.PlanEventScope) agentos.PlanStreamScope {
-	return agentos.PlanStreamScope{
-		PlanID:        scope.PlanID,
-		AccountID:     scope.AccountID,
-		ProjectID:     scope.ProjectID,
-		NodeID:        scope.NodeID,
-		RunID:         scope.RunID,
-		AfterSequence: scope.AfterSequence,
-	}
-}
-
-func planDebugTraceStreamScope(scope *agentos.PlanDebugTraceScope) agentos.PlanStreamScope {
-	return agentos.PlanStreamScope{
-		PlanID:        scope.PlanID,
-		AccountID:     scope.AccountID,
-		ProjectID:     scope.ProjectID,
-		NodeID:        scope.NodeID,
-		RunID:         scope.RunID,
-		AfterSequence: scope.AfterSequence,
-	}
-}
-
 func validatePlanRuntimeConfig(cfg *RuntimeConfig) error {
 	if cfg == nil {
 		return errPlanRuntimeConfigRequired

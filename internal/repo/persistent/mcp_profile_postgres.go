@@ -92,11 +92,11 @@ func (r *MCPProfileRepo) GetMCPProfile(ctx context.Context, accountID, projectID
 }
 
 // ListMCPProfiles returns every MCP profile matching tenant, project, and enabled filter.
-func (r *MCPProfileRepo) ListMCPProfiles(ctx context.Context, accountID, projectID string, onlyEnabled bool) ([]entity.MCPProfile, error) {
+func (r *MCPProfileRepo) ListMCPProfiles(ctx context.Context, filter entity.MCPProfileListFilter) ([]entity.MCPProfile, error) {
 	rows, err := r.queries.ListMCPProfiles(ctx, sqlcgen.ListMCPProfilesParams{
-		AccountID:   accountID,
-		ProjectID:   projectID,
-		OnlyEnabled: onlyEnabled,
+		AccountID:   filter.AccountID,
+		ProjectID:   filter.ProjectID,
+		OnlyEnabled: filter.OnlyEnabled,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list mcp profiles: %w", err)

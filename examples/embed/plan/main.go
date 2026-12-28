@@ -31,11 +31,13 @@ func main() {
 func run() error {
 	ctx := context.Background()
 	cfg := agentostemporal.RuntimeConfig{
-		TemporalAddress:    env("AGENTFW_TEMPORAL_ADDRESS", "127.0.0.1:7233"),
-		TemporalNamespace:  env("AGENTFW_TEMPORAL_NAMESPACE", "default"),
-		TemporalTaskQueues: agentostemporal.DefaultTaskQueues(),
-		PostgresURL:        os.Getenv("PG_URL"),
-		ArtifactStore:      agentostemporal.ArtifactStoreConfig{Backend: agentostemporal.ArtifactStoreBackend(env("AGENTOS_ARTIFACT_STORE_BACKEND", "local")), Local: agentostemporal.LocalArtifactStoreConfig{Root: env("AGENTOS_ARTIFACT_STORE_LOCAL_ROOT", ".data/agentos-artifacts")}},
+		BackboneConfig: agentostemporal.BackboneConfig{
+			TemporalAddress:    env("AGENTFW_TEMPORAL_ADDRESS", "127.0.0.1:7233"),
+			TemporalNamespace:  env("AGENTFW_TEMPORAL_NAMESPACE", "default"),
+			TemporalTaskQueues: agentostemporal.DefaultTaskQueues(),
+			PostgresURL:        os.Getenv("PG_URL"),
+			ArtifactStore:      agentostemporal.ArtifactStoreConfig{Backend: agentostemporal.ArtifactStoreBackend(env("AGENTOS_ARTIFACT_STORE_BACKEND", "local")), Local: agentostemporal.LocalArtifactStoreConfig{Root: env("AGENTOS_ARTIFACT_STORE_LOCAL_ROOT", ".data/agentos-artifacts")}},
+		},
 	}
 
 	rt, err := agentostemporal.NewPlanRuntime(ctx, &cfg)

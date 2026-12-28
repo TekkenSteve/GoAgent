@@ -666,9 +666,7 @@ func (r *planNexusRuntime) Start(_ context.Context, spec *agentos.RunSpec) (agen
 
 func (r *planNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agentos.RunStatus, error) {
 	out, err := r.mocks.status(context.Background(), &statusPlanNodeInput{
-		RunID:     ref.RunID,
-		AccountID: ref.AccountID,
-		ProjectID: ref.ProjectID,
+		planNodeRunTarget: planNodeRunTargetFromRef(ref),
 	})
 	if err != nil {
 		return agentos.RunStatus{}, err
@@ -678,7 +676,7 @@ func (r *planNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agento
 }
 
 func (r *planNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
-	input := &controlPlanNodeInput{RunID: ref.RunID, AccountID: ref.AccountID, ProjectID: ref.ProjectID}
+	input := &controlPlanNodeInput{planNodeRunTarget: planNodeRunTargetFromRef(ref)}
 	if control != nil {
 		input.Control = *control
 	}

@@ -135,11 +135,7 @@ func openWorkerResources(cfg *WorkerConfig) (*workerResources, error) {
 		return nil, fmt.Errorf("agentos temporal worker - postgres: %w", err)
 	}
 
-	fwTemporal := temporalConfig(&RuntimeConfig{
-		TemporalAddress:    cfg.TemporalAddress,
-		TemporalNamespace:  cfg.TemporalNamespace,
-		TemporalTaskQueues: cfg.TemporalTaskQueues,
-	})
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
 	temporalClient, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
@@ -221,21 +217,18 @@ func initWorkerPlanRuntime(ctx context.Context, cfg *WorkerConfig, pg *postgres.
 	planEventStream := planstream.New(dataPlane.Publisher, dataPlane.Subscriber)
 	processStore := temporalrepo.NewAgentOSProcessRepo(pg)
 
+	backbone := cfg.BackboneConfig
+	backbone.PostgresURL = ""
+
 	planRuntime, err := NewRuntimeWithClient(ctx, &RuntimeConfig{
-		TemporalAddress:          cfg.TemporalAddress,
-		TemporalNamespace:        cfg.TemporalNamespace,
-		TemporalTaskQueues:       cfg.TemporalTaskQueues,
-		TemporalExternalBackends: cfg.TemporalExternalBackends,
-		HTTPBackends:             cfg.HTTPBackends,
-		GRPCBackends:             cfg.GRPCBackends,
-		DSHBackends:              cfg.DSHBackends,
-		ArtifactStore:            cfg.ArtifactStore,
-		Subscriber:               dataPlane.Subscriber,
-		Publisher:                dataPlane.Publisher,
-		Facts:                    dataPlane.Facts,
-		Logger:                   l,
-		PlanEventPublisher:       planEventStream,
-		PlanEventSubscriber:      planEventStream,
+		BackboneConfig:         backbone,
+		ExternalBackendsConfig: cfg.ExternalBackendsConfig,
+		Subscriber:             dataPlane.Subscriber,
+		Publisher:              dataPlane.Publisher,
+		Facts:                  dataPlane.Facts,
+		Logger:                 l,
+		PlanEventPublisher:     planEventStream,
+		PlanEventSubscriber:    planEventStream,
 	}, temporalClient, WithRunBackendIndex(runBackendIndex), WithRunAttempts(temporalrepo.NewRunAttemptRepo(pg)), WithRunCommands(temporalrepo.NewRunCommandRepo(pg)), WithRunDispatches(temporalrepo.NewRunDispatchOutboxRepo(pg)))
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal worker - plan runtime: %w", err)

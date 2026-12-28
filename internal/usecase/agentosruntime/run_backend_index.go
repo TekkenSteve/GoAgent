@@ -151,7 +151,7 @@ func NormalizeRunBackendIndexRecord(record *entity.RunBackendIndexRecord) entity
 
 // ValidateRunBackendIndexRecord checks the ownership record before a route
 // index persists it.
-func ValidateRunBackendIndexRecord(record *entity.RunBackendIndexRecord, requireIdempotencyKey bool) error {
+func ValidateRunBackendIndexRecord(record *entity.RunBackendIndexRecord) error {
 	if record == nil {
 		return fmt.Errorf("%w: run backend index record is required", agentoscore.ErrInvalidRunSpec)
 	}
@@ -172,7 +172,7 @@ func ValidateRunBackendIndexRecord(record *entity.RunBackendIndexRecord, require
 		return fmt.Errorf("%w: kind and name are required", agentoscore.ErrInvalidBackendRef)
 	}
 
-	if requireIdempotencyKey && record.IdempotencyKey == "" {
+	if record.IdempotencyKey == "" {
 		return fmt.Errorf("%w: run backend idempotency key is required", agentoscore.ErrInvalidRunSpec)
 	}
 

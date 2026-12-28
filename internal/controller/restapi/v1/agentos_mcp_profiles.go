@@ -19,7 +19,7 @@ import (
 type MCPProfileService interface {
 	Upsert(ctx context.Context, profile *entity.MCPProfile) (entity.MCPProfile, error)
 	Get(ctx context.Context, accountID, projectID, profileID string) (entity.MCPProfile, error)
-	List(ctx context.Context, accountID, projectID string, onlyEnabled bool) ([]entity.MCPProfile, error)
+	List(ctx context.Context, filter entity.MCPProfileListFilter) ([]entity.MCPProfile, error)
 	Delete(ctx context.Context, accountID, projectID, profileID string) error
 	ResolveForRun(ctx context.Context, principal agentoscore.Principal, scope agentoscore.TenantScope, profileID, backendName string) (entity.MCPProfile, error)
 	EvaluateToolCall(ctx context.Context, principal agentoscore.Principal, scope agentoscore.TenantScope, req *mcppkg.ToolEvaluationRequest) (mcppkg.ToolEvaluationDecision, error)
@@ -113,7 +113,11 @@ func (r *V1) listAgentOSMCPProfiles(ctx *fiber.Ctx) error {
 
 	onlyEnabled := strings.EqualFold(strings.TrimSpace(ctx.Query("only_enabled")), "true")
 
-	profiles, err := r.mcpProfiles.List(ctx.UserContext(), scope.AccountID, scope.ProjectID, onlyEnabled)
+	profiles, err := r.mcpProfiles.List(ctx.UserContext(), entity.MCPProfileListFilter{
+		AccountID:   scope.AccountID,
+		ProjectID:   scope.ProjectID,
+		OnlyEnabled: onlyEnabled,
+	})
 	if err != nil {
 		return mcpProfileError(ctx, err)
 	}

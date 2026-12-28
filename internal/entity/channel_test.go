@@ -22,18 +22,22 @@ func TestChannelBindingTriggerAndAllowlistRules(t *testing.T) {
 	t.Parallel()
 
 	b := ChannelBinding{
-		BindingID:         "b-1",
-		AccountID:         "acct-1",
-		ProjectID:         "soc",
-		InstanceID:        "feishu-bot-1",
-		ChatScope:         ChannelChatScopeGroup,
-		ExternalChatID:    "oc_secops",
-		TriggerMode:       ChannelTriggerPrefix,
-		TriggerPrefix:     "/soc",
-		AllowedUserIDs:    []string{"ou_alice"},
-		TargetBackendKind: "http",
-		TargetBackendName: "python-soc",
-		Enabled:           true,
+		BindingID:      "b-1",
+		AccountID:      "acct-1",
+		ProjectID:      "soc",
+		InstanceID:     "feishu-bot-1",
+		ChatScope:      ChannelChatScopeGroup,
+		ExternalChatID: "oc_secops",
+		ChannelTriggerPolicy: ChannelTriggerPolicy{
+			TriggerMode:    ChannelTriggerPrefix,
+			TriggerPrefix:  "/soc",
+			AllowedUserIDs: []string{"ou_alice"},
+		},
+		ChannelRouteTarget: ChannelRouteTarget{
+			TargetBackendKind: "http",
+			TargetBackendName: "python-soc",
+		},
+		Enabled: true,
 	}
 
 	if err := b.Validate(); err != nil {

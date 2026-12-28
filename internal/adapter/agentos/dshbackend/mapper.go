@@ -46,11 +46,18 @@ const (
 	turnReasonAborted     = "aborted"
 )
 
+type turnCancelState uint8
+
+const (
+	turnActive turnCancelState = iota
+	turnCanceled
+)
+
 // mapEvent translates one dsh SessionEvent into the entity stream events that
 // publish onto the run's data-plane channel. It is a pure function: done
-// reports whether the event closes the run (a turn/end), and canceled selects
+// reports whether the event closes the run (a turn/end), and cancelState selects
 // the RUN_CANCELED terminal when the adapter-level cancel flag is set.
-func mapEvent(ev sessionEvent, canceled bool) ([]entity.StreamEvent, bool) {
+func mapEvent(ev sessionEvent, cancelState turnCancelState) ([]entity.StreamEvent, bool) {
 	switch ev.Type {
 	case eventAssistantChunk:
 		return mapChunk(ev), false
@@ -59,7 +66,7 @@ func mapEvent(ev sessionEvent, canceled bool) ([]entity.StreamEvent, bool) {
 	case eventToolResult:
 		return mapToolResult(ev), false
 	case eventTurnEnd:
-		return mapTurnEnd(ev, canceled), true
+		return mapTurnEnd(ev, cancelState), true
 	default:
 		// turn/start, step/start, step/end, user/message, assistant/message,
 		// request/*, session/end-seed — no AG-UI counterpart on the run timeline.
@@ -153,11 +160,16 @@ func mapToolResult(ev sessionEvent) []entity.StreamEvent {
 		ToolCallID: callID,
 	}
 
+	exitCode := 0
+	if isErr {
+		exitCode = 1
+	}
+
 	execFinish := &entity.ToolExecFinishEvent{
 		BaseEvent:  streamBase(ev, entity.SourceTool, entity.PhaseFinish, entity.ContentToolResult),
 		ToolCallID: callID,
 		Output:     output,
-		ExitCode:   exitCodeFor(isErr),
+		ExitCode:   exitCode,
 		IsError:    isErr,
 	}
 
@@ -224,11 +236,11 @@ func joinResultText(msg toolResultMessage) string {
 	return strings.Join(text, "\n")
 }
 
-// mapTurnEnd maps a turn/end event to the run's terminal milestone. canceled
+// mapTurnEnd maps a turn/end event to the run's terminal milestone. turnCanceled
 // forces RUN_CANCELED at the next turn boundary (the adapter-level cancel
 // semantics: dsh has no SDK cancel, so the flag is honored here).
-func mapTurnEnd(ev sessionEvent, canceled bool) []entity.StreamEvent {
-	if canceled {
+func mapTurnEnd(ev sessionEvent, cancelState turnCancelState) []entity.StreamEvent {
+	if cancelState == turnCanceled {
 		return []entity.StreamEvent{&entity.AgentRunCanceledEvent{
 			BaseEvent: streamBase(ev, entity.SourceSystem, entity.PhaseInterrupt, entity.ContentStatus),
 		}}
@@ -271,15 +283,6 @@ func finishReasonFor(reason string) string {
 	default:
 		return reason
 	}
-}
-
-// exitCodeFor surfaces a failed tool result as a non-zero exit.
-func exitCodeFor(isErr bool) int {
-	if isErr {
-		return 1
-	}
-
-	return 0
 }
 
 // streamBase builds the shared BaseEvent metadata for a mapped event. The

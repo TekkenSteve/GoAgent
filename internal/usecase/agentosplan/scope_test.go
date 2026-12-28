@@ -88,7 +88,10 @@ func TestValidatePlanAuditScopeRejectsNegativeLimit(t *testing.T) {
 func TestValidatePlanDebugTraceScopeRejectsNegativeLimit(t *testing.T) {
 	t.Parallel()
 
-	err := ValidatePlanDebugTraceScope(&agentos.PlanDebugTraceScope{PlanID: "plan-1", AccountID: "acct-1", ProjectID: "proj-1", Limit: -1})
+	err := ValidatePlanDebugTraceScope(&agentos.PlanDebugTraceScope{
+		PlanStreamScope: agentos.PlanStreamScope{PlanID: "plan-1", AccountID: "acct-1", ProjectID: "proj-1"},
+		Limit:           -1,
+	})
 	if !errors.Is(err, agentoscore.ErrInvalidPlanScope) {
 		t.Fatalf("error = %v, want ErrInvalidPlanScope", err)
 	}

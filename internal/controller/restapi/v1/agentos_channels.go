@@ -166,23 +166,27 @@ func (r *V1) upsertAgentOSChannelBinding(ctx *fiber.Ctx) error {
 	}
 
 	binding := entity.ChannelBinding{
-		BindingID:         req.BindingID,
-		AccountID:         scope.AccountID,
-		ProjectID:         scope.ProjectID,
-		InstanceID:        req.InstanceID,
-		ChatScope:         req.ChatScope,
-		ExternalChatID:    req.ExternalChatID,
-		TriggerMode:       req.TriggerMode,
-		TriggerPrefix:     req.TriggerPrefix,
-		AllowedUserIDs:    req.AllowedUserIDs,
-		TargetBackendKind: req.TargetBackendKind,
-		TargetBackendName: req.TargetBackendName,
-		AgentID:           req.AgentID,
-		ModelRef:          req.ModelRef,
-		MCPProfileID:      req.MCPProfileID,
-		SystemPrompt:      req.SystemPrompt,
-		Enabled:           enabled,
-		Metadata:          req.Metadata,
+		BindingID:      req.BindingID,
+		AccountID:      scope.AccountID,
+		ProjectID:      scope.ProjectID,
+		InstanceID:     req.InstanceID,
+		ChatScope:      req.ChatScope,
+		ExternalChatID: req.ExternalChatID,
+		ChannelTriggerPolicy: entity.ChannelTriggerPolicy{
+			TriggerMode:    req.TriggerMode,
+			TriggerPrefix:  req.TriggerPrefix,
+			AllowedUserIDs: req.AllowedUserIDs,
+		},
+		ChannelRouteTarget: entity.ChannelRouteTarget{
+			TargetBackendKind: req.TargetBackendKind,
+			TargetBackendName: req.TargetBackendName,
+			AgentID:           req.AgentID,
+			ModelRef:          req.ModelRef,
+			MCPProfileID:      req.MCPProfileID,
+			SystemPrompt:      req.SystemPrompt,
+		},
+		Enabled:  enabled,
+		Metadata: req.Metadata,
 	}
 
 	saved, err := r.channels.UpsertBinding(ctx.UserContext(), &binding)
