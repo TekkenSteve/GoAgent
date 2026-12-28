@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -23,10 +22,9 @@ const (
 	// Attempts connection.
 	requestTimeout = 5 * time.Second
 
-	// testAccountID is the tenant the suite acts as: the funded account
-	// seedTestAccount upserts, and the subject of every token it mints. The
-	// account a request runs in comes from the credential, never from the body
-	// (see internal/controller/restapi/v1/tenant.go), so these must agree.
+	// testAccountID is the tenant the suite acts as: the subject of every token
+	// it mints. The account a request runs in comes from the credential, never
+	// from the body (see internal/controller/restapi/v1/tenant.go).
 	testAccountID = "e2e-test-account"
 )
 
@@ -120,8 +118,6 @@ func getPGURL() string {
 	return os.Getenv("PG_URL")
 }
 
-var errPGURLNotSet = errors.New("PG_URL not set")
-
 func doWebRequestWithTimeout(ctx context.Context, method, url string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
@@ -180,54 +176,6 @@ func healthCheck(attempts int) error {
 	return errHealthCheck()
 }
 
-// seedTestAccount ensures the test account has a non-zero credit balance.
-// Called before tests run so that the billing prep-check passes.
-func seedTestAccount() error {
-	pgURL := getPGURL()
-	if pgURL == "" {
-		return errPGURLNotSet
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, pgURL)
-	if err != nil {
-		return fmt.Errorf("pgxpool.New: %w", err)
-	}
-	defer pool.Close()
-
-	// Wait for the credit_accounts table to exist (migrations may still be running)
-	for range 30 {
-		var exists bool
-
-		err := pool.QueryRow(
-			ctx,
-			"SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'credit_accounts')",
-		).Scan(&exists)
-		if err == nil && exists {
-			break
-		}
-
-		time.Sleep(time.Second)
-	}
-
-	// Upsert the test account with a $100 balance
-	_, err = pool.Exec(ctx, `
-		INSERT INTO credit_accounts (account_id, balance, currency)
-		VALUES ($1, 100, 'USD')
-		ON CONFLICT (account_id)
-		DO UPDATE SET balance = 100, version = credit_accounts.version + 1, updated_at = NOW()
-	`, testAccountID)
-	if err != nil {
-		return fmt.Errorf("seed credit_account: %w", err)
-	}
-
-	log.Printf("Integration tests: seeded %s with $100", testAccountID)
-
-	return nil
-}
-
 func TestMain(m *testing.M) {
 	if _, err := authToken(); err != nil {
 		log.Fatalf("Integration tests: %v", err)
@@ -239,10 +187,6 @@ func TestMain(m *testing.M) {
 	}
 
 	log.Printf("Integration tests: httpURL %s is available", httpURL())
-
-	if err := seedTestAccount(); err != nil {
-		log.Fatalf("Integration tests: seed account: %v", err)
-	}
 
 	code := m.Run()
 	os.Exit(code)

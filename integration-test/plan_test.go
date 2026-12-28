@@ -18,7 +18,7 @@ import (
 const (
 	agentOSPlanAccountID = "e2e-test-account"
 	agentOSPlanProjectID = "e2e-test-project"
-	agentOSPlanNodeID    = "native"
+	agentOSPlanNodeID    = "external-temporal"
 )
 
 type planStatus struct {
@@ -82,12 +82,12 @@ type planAuditRecord struct {
 	Action  agentos.PlanAuditAction `json:"action"`
 }
 
-func TestHTTPAgentOSRunPlanNativeCancelV1(t *testing.T) {
+func TestHTTPAgentOSRunPlanExternalCancelV1(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UnixNano()
 	planID := fmt.Sprintf("e2e-plan-%d", now)
-	runID := fmt.Sprintf("e2e-plan-run-%d", now)
+	runID := fmt.Sprintf("e2e-plan-hold-%d", now)
 
 	started := startAgentOSPlan(t, planID, runID)
 	requireStartedPlan(t, &started, planID)
@@ -95,10 +95,10 @@ func TestHTTPAgentOSRunPlanNativeCancelV1(t *testing.T) {
 	running := waitForPlanNodeState(t, planID, agentOSPlanNodeID, agentos.PlanNodeRunning)
 
 	node := requirePlanNode(t, &running, agentOSPlanNodeID)
-	requireNativeRunningNode(t, &node, runID)
+	requireExternalTemporalRunningNode(t, &node, runID)
 
 	description := getAgentOSPlanDescription(t, planID)
-	requireNativePlanDescription(t, &description, planID)
+	requireExternalPlanDescription(t, &description, planID)
 
 	events := listAgentOSPlanEvents(t, planID)
 	requirePlanEvent(t, events, agentoscore.EventPlanStarted)
@@ -106,7 +106,7 @@ func TestHTTPAgentOSRunPlanNativeCancelV1(t *testing.T) {
 	requirePlanEvent(t, events, agentoscore.EventPlanNodeStarted)
 
 	traces := listAgentOSPlanDebugTraces(t, planID)
-	requireCapabilityTrace(t, traces)
+	requireCapabilityTraceForBackend(t, traces, agentos.BackendRef{Kind: agentos.BackendKindTemporalExternal, Name: "mock-temporal"})
 
 	audits := listAgentOSPlanAudits(t, planID)
 	requirePlanAudit(t, audits, agentos.PlanAuditActionStart)
@@ -134,17 +134,17 @@ func requireStartedPlan(t *testing.T, started *planStatus, planID string) {
 	}
 }
 
-func requireNativeRunningNode(t *testing.T, node *planNodeStatus, runID string) {
+func requireExternalTemporalRunningNode(t *testing.T, node *planNodeStatus, runID string) {
 	t.Helper()
 
 	if node.RunID != runID ||
-		node.Backend.Kind != agentos.BackendKindNative ||
-		node.Backend.Name != agentos.BackendNameGoAgentNative {
+		node.Backend.Kind != agentos.BackendKindTemporalExternal ||
+		node.Backend.Name != "mock-temporal" {
 		t.Fatalf("running node = %#v", node)
 	}
 }
 
-func requireNativePlanDescription(t *testing.T, description *planDescription, planID string) {
+func requireExternalPlanDescription(t *testing.T, description *planDescription, planID string) {
 	t.Helper()
 
 	if description.PlanID != planID || len(description.Topology.Nodes) != 1 {
@@ -161,9 +161,8 @@ func TestHTTPAgentOSRunPlanMixedBackendsV1(t *testing.T) {
 
 	now := time.Now().UnixNano()
 	planID := fmt.Sprintf("e2e-mixed-plan-%d", now)
-	nativeRunID, temporalRunID := fmt.Sprintf("e2e-mixed-native-%d", now), fmt.Sprintf("e2e-mixed-temporal-%d", now)
+	holdRunID, temporalRunID := fmt.Sprintf("e2e-mixed-hold-%d", now), fmt.Sprintf("e2e-mixed-temporal-%d", now)
 	httpRunID, grpcRunID := fmt.Sprintf("e2e-mixed-http-%d", now), fmt.Sprintf("e2e-mixed-grpc-%d", now)
-	nativeBackend := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
 	temporalBackend := agentos.BackendRef{Kind: agentos.BackendKindTemporalExternal, Name: "mock-temporal"}
 	httpBackend := agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: "mock-http"}
 	grpcBackend := agentos.BackendRef{Kind: agentos.BackendKindGRPC, Name: "mock-grpc"}
@@ -171,7 +170,7 @@ func TestHTTPAgentOSRunPlanMixedBackendsV1(t *testing.T) {
 	started := startAgentOSPlanSpec(t, &agentos.RunPlanSpec{
 		PlanID: planID, ThreadID: planID + "-thread", AccountID: agentOSPlanAccountID, ProjectID: agentOSPlanProjectID, IdempotencyKey: planID + "-start", RequestedAt: time.Now().UTC(), Policy: agentos.PlanPolicy{MaxParallelNodes: 4},
 		Nodes: []agentos.PlanNodeSpec{
-			mixedPlanNode("native", nativeRunID, nativeBackend, "Start a native AgentOS plan integration test and wait for follow-up input."),
+			mixedPlanNode("hold", holdRunID, temporalBackend, "Hold an external Temporal child run until plan cancel."),
 			mixedPlanNode("temporal", temporalRunID, temporalBackend, "temporal external child run"),
 			mixedPlanNode("http", httpRunID, httpBackend, "http child run"),
 			mixedPlanNode("grpc", grpcRunID, grpcBackend, "grpc child run"),
@@ -181,8 +180,8 @@ func TestHTTPAgentOSRunPlanMixedBackendsV1(t *testing.T) {
 		t.Fatalf("start status = %#v", started)
 	}
 
-	running := waitForPlanNodeStates(t, planID, map[string]string{"native": agentos.PlanNodeRunning, "temporal": agentos.PlanNodeSucceeded, "http": agentos.PlanNodeSucceeded, "grpc": agentos.PlanNodeSucceeded})
-	requirePlanNodeBackend(t, &running, "native", nativeRunID, nativeBackend)
+	running := waitForPlanNodeStates(t, planID, map[string]string{"hold": agentos.PlanNodeRunning, "temporal": agentos.PlanNodeSucceeded, "http": agentos.PlanNodeSucceeded, "grpc": agentos.PlanNodeSucceeded})
+	requirePlanNodeBackend(t, &running, "hold", holdRunID, temporalBackend)
 	requirePlanNodeBackend(t, &running, "temporal", temporalRunID, temporalBackend)
 	requirePlanNodeBackend(t, &running, "http", httpRunID, httpBackend)
 	requirePlanNodeBackend(t, &running, "grpc", grpcRunID, grpcBackend)
@@ -197,16 +196,15 @@ func TestHTTPAgentOSRunPlanMixedBackendsV1(t *testing.T) {
 	requirePlanEvent(t, events, agentoscore.EventPlanNodeSucceeded)
 	requirePlanEvent(t, events, agentoscore.EventUsageReported)
 	traces := listAgentOSPlanDebugTraces(t, planID)
-	requireCapabilityTraceForBackend(t, traces, nativeBackend)
 	requireCapabilityTraceForBackend(t, traces, temporalBackend)
 	requireCapabilityTraceForBackend(t, traces, httpBackend)
 	requireCapabilityTraceForBackend(t, traces, grpcBackend)
 	controlAgentOSPlan(t, planID, agentoscore.ControlCancel, fmt.Sprintf("%s-cancel", planID))
 	canceled := waitForPlanLifecycle(t, planID, agentos.PlanLifecycleCanceled)
 
-	canceledNative := requirePlanNode(t, &canceled, "native")
-	if canceledNative.LifecycleState != agentos.PlanNodeCanceled {
-		t.Fatalf("native node after plan cancel = %#v", canceledNative)
+	canceledHold := requirePlanNode(t, &canceled, "hold")
+	if canceledHold.LifecycleState != agentos.PlanNodeCanceled {
+		t.Fatalf("hold node after plan cancel = %#v", canceledHold)
 	}
 
 	audits := listAgentOSPlanAudits(t, planID)
@@ -249,11 +247,11 @@ func startAgentOSPlan(t *testing.T, planID, runID string) planStatus {
 					ThreadID:       planID + "-thread",
 					AccountID:      agentOSPlanAccountID,
 					ProjectID:      agentOSPlanProjectID,
-					UserMessage:    "Start a native AgentOS plan integration test and wait for follow-up input.",
+					UserMessage:    "Hold an external Temporal AgentOS plan integration test until canceled.",
 					IdempotencyKey: runID + "-start",
 					Backend: agentos.BackendRef{
-						Kind: agentos.BackendKindNative,
-						Name: agentos.BackendNameGoAgentNative,
+						Kind: agentos.BackendKindTemporalExternal,
+						Name: "mock-temporal",
 					},
 				},
 			},
@@ -531,24 +529,6 @@ func requirePlanEvent(t *testing.T, events []planEvent, eventType agentoscore.Ev
 	}
 
 	t.Fatalf("missing plan event %s in %#v", eventType, events)
-}
-
-func requireCapabilityTrace(t *testing.T, traces []planDebugTrace) {
-	t.Helper()
-
-	for _, trace := range traces {
-		if trace.Capability == nil {
-			continue
-		}
-
-		if trace.Capability.Backend.Kind == agentos.BackendKindNative &&
-			trace.Capability.Backend.Name == agentos.BackendNameGoAgentNative &&
-			trace.Capability.Capability == agentos.CapabilityRun {
-			return
-		}
-	}
-
-	t.Fatalf("missing native capability trace in %#v", traces)
 }
 
 func requireCapabilityTraceForBackend(t *testing.T, traces []planDebugTrace, backend agentos.BackendRef) {

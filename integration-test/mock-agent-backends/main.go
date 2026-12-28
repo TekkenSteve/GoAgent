@@ -394,9 +394,14 @@ type temporalStartInput struct {
 }
 
 func mockTemporalWorkflow(ctx workflow.Context, input temporalStartInput) (agentos.RunStatus, error) {
+	initialState := "completed"
+	if strings.Contains(input.RunID, "-hold-") {
+		initialState = "running"
+	}
+
 	status := agentos.RunStatus{
 		RunID:          input.RunID,
-		LifecycleState: "completed",
+		LifecycleState: initialState,
 		BudgetUsage:    agentos.PlanBudgetUsage{SpentCents: 1},
 		UpdatedAt:      workflow.Now(ctx),
 	}

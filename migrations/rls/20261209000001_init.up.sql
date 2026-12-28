@@ -11,12 +11,15 @@
 --
 -- Both GUCs unset => every predicate evaluates to NULL => fail closed.
 
-SELECT pg_advisory_xact_lock(hashtext('goagent:tenant_rls:goagent_app'));
+-- pg_authid (roles) is cluster-scoped while pg_advisory_xact_lock is
+-- database-scoped; catch duplicate_object / unique_violation so parallel
+-- migrations across databases on a fresh cluster remain idempotent.
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goagent_app') THEN
-        CREATE ROLE goagent_app LOGIN;
-    END IF;
+    CREATE ROLE goagent_app LOGIN;
+EXCEPTION
+    WHEN duplicate_object OR unique_violation THEN
+        NULL;
 END
 $$;
 
