@@ -37,12 +37,15 @@ func main() {
 	accountID := env("ACCOUNT_ID", "demo-account")
 	projectID := env("PROJECT_ID", "demo-project")
 	planID := fmt.Sprintf("http-runplan-%d", time.Now().UnixMilli())
-	native := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
+	backend := agentos.BackendRef{
+		Kind: agentos.BackendKind(env("BACKEND_KIND", string(agentos.BackendKindHTTP))),
+		Name: env("BACKEND_NAME", "python-soc-agent"),
+	}
 	spec := agentos.RunPlanSpec{
 		PlanID: planID, ThreadID: planID, AccountID: accountID, ProjectID: projectID, IdempotencyKey: planID + ":start", RequestedAt: time.Now().UTC(),
 		Nodes: []agentos.PlanNodeSpec{
-			{NodeID: "research", Capability: agentos.CapabilityRun, Run: agentos.RunSpec{RunID: planID + "-research", ThreadID: planID, AccountID: accountID, ProjectID: projectID, UserMessage: "Summarize why AgentOS RunPlan nodes are backend-owned child runs.", Backend: native, IdempotencyKey: planID + ":research", RequestedAt: time.Now().UTC()}},
-			{NodeID: "review", Capability: agentos.CapabilityRun, Run: agentos.RunSpec{RunID: planID + "-review", ThreadID: planID, AccountID: accountID, ProjectID: projectID, UserMessage: "Review the previous AgentOS RunPlan summary for operational gaps.", Backend: native, IdempotencyKey: planID + ":review", RequestedAt: time.Now().UTC()}},
+			{NodeID: "research", Capability: agentos.CapabilityRun, Run: agentos.RunSpec{RunID: planID + "-research", ThreadID: planID, AccountID: accountID, ProjectID: projectID, UserMessage: "Summarize why AgentOS RunPlan nodes are backend-owned child runs.", Backend: backend, IdempotencyKey: planID + ":research", RequestedAt: time.Now().UTC()}},
+			{NodeID: "review", Capability: agentos.CapabilityRun, Run: agentos.RunSpec{RunID: planID + "-review", ThreadID: planID, AccountID: accountID, ProjectID: projectID, UserMessage: "Review the previous AgentOS RunPlan summary for operational gaps.", Backend: backend, IdempotencyKey: planID + ":review", RequestedAt: time.Now().UTC()}},
 		},
 		Edges:  []agentos.PlanEdgeSpec{{EdgeID: "research-review", From: "research", To: "review", On: agentos.EdgeOnSuccess}},
 		Policy: agentos.PlanPolicy{MaxParallelNodes: 1, ContinueAsNewEvents: exampleContinueAsNewEvents, MaxHistoryEvents: exampleMaxHistoryEvents},
@@ -56,7 +59,7 @@ func main() {
 
 	writeStdoutf("plan started: id=%s state=%s\n", status.PlanID, status.LifecycleState)
 
-	if err := c.Do(ctx, "GET", endpoint.planStatusPath(planID, accountID, projectID), nil, &status); err != nil {
+	if err := c.Do(ctx, "GET", endpoint.planStatusPath(planID, projectID), nil, &status); err != nil {
 		exitf("status plan: %v", err)
 	}
 
@@ -106,9 +109,8 @@ func (endpoint *controlPlaneEndpoint) baseURL() string {
 	return base.String()
 }
 
-func (endpoint *controlPlaneEndpoint) planStatusPath(planID, accountID, projectID string) string {
+func (endpoint *controlPlaneEndpoint) planStatusPath(planID, projectID string) string {
 	values := url.Values{}
-	values.Set("account_id", accountID)
 	values.Set("project_id", projectID)
 
 	return "/v1/agentos/plans/" + url.PathEscape(planID) + "/status?" + values.Encode()

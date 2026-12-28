@@ -38,6 +38,11 @@ func run() error {
 			PostgresURL:        os.Getenv("PG_URL"),
 			ArtifactStore:      agentostemporal.ArtifactStoreConfig{Backend: agentostemporal.ArtifactStoreBackend(env("AGENTOS_ARTIFACT_STORE_BACKEND", "local")), Local: agentostemporal.LocalArtifactStoreConfig{Root: env("AGENTOS_ARTIFACT_STORE_LOCAL_ROOT", ".data/agentos-artifacts")}},
 		},
+		ExternalBackendsConfig: agentostemporal.ExternalBackendsConfig{
+			HTTPBackends: []agentostemporal.HTTPBackendConfig{
+				{Name: env("BACKEND_NAME", "python-soc-agent"), Endpoint: env("AGENT_ENDPOINT", "http://127.0.0.1:18090")},
+			},
+		},
 	}
 
 	rt, err := agentostemporal.NewPlanRuntime(ctx, &cfg)
@@ -49,13 +54,13 @@ func run() error {
 	planID := fmt.Sprintf("embed-plan-%d", time.Now().UnixMilli())
 	accountID := "demo-account"
 	projectID := "demo-project"
-	native := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
+	backend := agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: env("BACKEND_NAME", "python-soc-agent")}
 	spec := agentos.RunPlanSpec{
 		PlanID: planID, ThreadID: planID, AccountID: accountID, ProjectID: projectID, IdempotencyKey: planID + ":start", RequestedAt: time.Now().UTC(),
 		Inputs: map[string]any{"topic": "durable cross-backend agent orchestration"},
 		Nodes: []agentos.PlanNodeSpec{
-			{NodeID: "research", Run: agentos.RunSpec{RunID: planID + "-research", ThreadID: planID, AccountID: accountID, ProjectID: projectID, ModelRef: "gpt-4.1-mini", UserMessage: "Summarize the core idea of durable agent orchestration.", RequestedAt: time.Now().UTC(), Backend: native, IdempotencyKey: planID + ":research"}},
-			{NodeID: "verify", Run: agentos.RunSpec{RunID: planID + "-verify", ThreadID: planID, AccountID: accountID, ProjectID: projectID, ModelRef: "gpt-4.1-mini", UserMessage: "Check the previous result for missing operational constraints.", RequestedAt: time.Now().UTC(), Backend: native, IdempotencyKey: planID + ":verify"}},
+			{NodeID: "research", Run: agentos.RunSpec{RunID: planID + "-research", ThreadID: planID, AccountID: accountID, ProjectID: projectID, ModelRef: "gpt-4.1-mini", UserMessage: "Summarize the core idea of durable agent orchestration.", RequestedAt: time.Now().UTC(), Backend: backend, IdempotencyKey: planID + ":research"}},
+			{NodeID: "verify", Run: agentos.RunSpec{RunID: planID + "-verify", ThreadID: planID, AccountID: accountID, ProjectID: projectID, ModelRef: "gpt-4.1-mini", UserMessage: "Check the previous result for missing operational constraints.", RequestedAt: time.Now().UTC(), Backend: backend, IdempotencyKey: planID + ":verify"}},
 		},
 		Edges:  []agentos.PlanEdgeSpec{{EdgeID: "research-verify", From: "research", To: "verify", On: agentos.EdgeOnSuccess}},
 		Policy: agentos.PlanPolicy{MaxParallelNodes: exampleMaxParallelNodes, ContinueAsNewEvents: exampleContinueAsNewEvents, MaxHistoryEvents: exampleMaxHistoryEvents},

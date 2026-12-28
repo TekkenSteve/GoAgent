@@ -31,17 +31,19 @@ GoAgent is designed to run both standalone and embedded inside host products (sh
 
 1. **Zero database foreign keys (`REFERENCES`).**
    - Foreign keys cause parent-row `FOR KEY SHARE` lock contention under high-concurrency writes, couple independent domain modules, and block archival or selective table rebuilds.
-   - Enforce referential and tenant invariants in repository transactions, `CHECK` constraints, append-only triggers, and fail-closed RLS. When a delete spans related tables (for example, `AgentRepo.Delete` removing `agent_versions` + `agents`), delete both explicitly inside one transaction.
+   - Enforce referential and tenant invariants in repository transactions, `CHECK` constraints, append-only triggers, and fail-closed RLS. When a write or delete spans related tables, execute both explicitly inside one transaction.
    - Enforced by `assertNoPostgresForeignKeys` in `make postgres-integration-test`.
 2. **Zero hardcoded `public.` schema prefixes.**
    - All DDL, functions, triggers, indexes, and RLS scripts must resolve against `current_schema()` so host apps can install GoAgent tables into any schema via `search_path`.
 3. **Per-module independent embedded migrations (`migrations/<module>/`).**
-   - Migrations are organized into five independent modules embedded via `migrations/embed.go`:
+   - Migrations are organized into seven independent modules embedded via `migrations/embed.go`:
      - `control` — runs, attempts, commands, plans, events, artifacts, audits
      - `governance` — processes, ledger, governed actions, worksets, tool idempotency
-     - `conversation` — threads, conversation runs, messages, outbox, agents, templates
-     - `metering` — immutable `usage_facts` and optional legacy billing tables
-     - `rls` — dynamic fail-closed RLS policies applied only to whichever tenant tables exist in `current_schema()`
+     - `conversation` — threads, conversation runs, messages, outbox
+     - `metering` — immutable `usage_facts`
+     - `catalog` — MCP Hub profiles (`mcp_profiles`) and 4-tier Skill Hub (`skill_packages`, `skill_versions`, `skill_bindings`)
+     - `channel` — IM Center instances, group/DM bindings, thread links, immutable `channel_audit_events`
+     - `rls` — dynamic fail-closed InitPlan RLS policies applied only to whichever tenant tables exist in `current_schema()`
    - Each module tracks its own version table (`schema_migrations_<module>`). Create new pairs with `MIGRATE_MODULE=<module> make migrate-create <name>`.
    - Adding a migration to a module requires:
      - a lossless `.down.sql` that passes `make migration-drill`,

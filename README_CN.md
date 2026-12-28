@@ -27,7 +27,7 @@
 
 ### 1. 运行 5 分钟崩溃恢复与审批演示（仅需 Postgres + Temporal）
 
-无需 LLM API Key、无需 Redis / Centrifugo / NATS。一条命令在隔离端口拉起最小栈（Postgres + Temporal + mock LLM），启动 GoAgent，提交耐久 Run 和高危 Governed Action，**在运行中途直接 `kill -9` 杀掉 GoAgent 进程**，重启全新进程，验证同一个 `run_id` 与待审批门禁完整存活，审批放行并恢复跑完：
+无需 LLM API Key、无需 Redis / Centrifugo / NATS。一条命令在隔离端口拉起最小栈（Postgres + Temporal + 外部 Python 演示 Agent），启动 GoAgent，提交耐久 Run 和高危 Governed Action，**在运行中途直接 `kill -9` 杀掉 GoAgent 进程**，重启全新进程，验证同一个 `run_id` 与待审批门禁完整存活，审批放行并恢复跑完：
 
 ```sh
 make quickstart-demo
@@ -130,9 +130,9 @@ graph TB
     end
 
     subgraph BACKENDS["Agent 后端"]
-        NA["原生 GoAgent ReAct<br/>+ MCP 工具"]
-        LG["LangGraph · OpenCode 式<br/>运行时"]
-        EXT["HTTP · gRPC ·<br/>外部 Temporal"]
+        LG["LangGraph · ADK · OpenAI<br/>Agent 运行时"]
+        DSH["DeepSeek Harness（DSH）<br/>编码 Agent harness"]
+        EXT["任意 HTTP · gRPC ·<br/>外部 Temporal 服务"]
     end
 
     PRODUCTS -->|"引擎中立契约<br/>agentos/core · control · process"| AGENTOS
@@ -144,14 +144,14 @@ graph TB
 三个决定撑起整个设计：
 
 - **你的名词归你。** 领域工作以泛型 `ResourceRef` 进入——对 AgentOS 来说，一个卡包和一个安全事件是同一种原语。它永远不学你的领域模型，你的产品也永远不碰它的内部：公共契约（`agentos/core`、`agentos/control`、`agentos/process`）不 import 任何执行引擎，由 `make check-import-boundary` 锁死。
-- **控制平面管编排，后端管执行。** GoAgent 启动、发信号、控制和观察*后端持有*的 run，并把它们编排成跨后端的耐久 plan。后端可以是原生 ReAct 循环、一个 LangGraph 服务、一个 OpenCode 式运行时，或任何 HTTP/gRPC/Temporal 服务——它内部的图、步骤、工具都留在它那里。
+- **控制平面管编排，后端管执行。** GoAgent 启动、发信号、控制和观察*后端持有*的 run，并把它们编排成跨后端的耐久 plan。后端可以是 LangGraph / ADK 服务、DeepSeek Harness（DSH）运行时，或任何 HTTP/gRPC/Temporal 服务——它内部的图、步骤、工具都留在它那里。
 - **大载荷永不进入工作流历史。** prompt、工具 I/O、证据存在外部存储，以 claim-check 引用进入；工作流只保留状态、命令和引用。已提交的事实从事务性 outbox 流向 JetStream，供给投影、镜像和分析；REST、MCP、控制台读的是 Postgres 读模型，从不打高频 workflow query。
 
 ## 一个事件的一生
 
 数据平面是事实的单向流动。跟着一条已提交的事实走完全程：
 
-1. **一个 run 在执行。** 后端——原生、LangGraph、任何 HTTP/gRPC 服务——做认知工作。大载荷（prompt、工具 I/O、证据）按 claim-check 存进外部存储；工作流历史只保留状态、命令和引用。
+1. **一个 run 在执行。** 外部后端——LangGraph、DSH 或任何 HTTP/gRPC/Temporal 服务——做认知工作。大载荷（prompt、工具 I/O、证据）按 claim-check 存进外部存储；工作流历史只保留状态、命令和引用。
 2. **事实与状态同事务提交。** 领域把事件和它所描述的状态写进*同一个* Postgres 事务的 outbox。提交与发布之间崩溃也什么都不丢：事实已经耐久。
 3. **唯一的 drainer 发布它。** 每个部署一个发布者，把 outbox 记录变成 JetStream 记录——带版本号的 envelope、稳定的 event id（重投递按它去重）、entity ref（排序分片）和租户归属。
 4. **投影把它消费回来。** 一个 durable consumer 把日志重放进 Postgres 读模型。run 时间线可以只凭日志重建；重建的表靠重放愈合，而不是重新发布。
@@ -170,10 +170,10 @@ graph TB
 平台评审者真正会逐条核对的东西：
 
 - **耐久** —— run 和 plan 扛得住宕机、发版和跨天等待；Nexus 上的 `run.status` 是有界陈旧度快照（≈5s），从不阻塞调用后端。
-- **后端无关** —— 原生、LangGraph、OpenCode 式、HTTP、gRPC、外部 Temporal 的 run 在同一契约后面；批量条目由 capability 上界约束，不会爆成几千个 plan 节点。
+- **后端无关** —— LangGraph、ADK、DeepSeek Harness（DSH）、HTTP、gRPC、外部 Temporal 的 run 在同一契约后面；批量条目由 capability 上界约束，不会爆成几千个 plan 节点。
 - **受治理** —— 高危工作走 dry-run、风险评估、审批、执行、取消、补偿（`GovernedActionRuntime`），绑定不可变调用内容并做原子状态转换；外部副作用幂等性仍取决于目标系统支持。
 - **可审计** —— 决策、证据引用、执行者、理由进入账本；审计日志哈希链化、防篡改。
-- **可计量与计费** —— 原生 run 始终记录不可变用量事实；预充值余额拦截按需开启（`AGENTFW_BILLING_ENABLED=true`），自带 LLM Key 的团队开箱即用。
+- **可计量与计费** —— 通过 `/v1/agentos/usage-facts` 记录不可变 `usage_facts`，多厂商模型路由、价目表与计费引擎委托给 [Bifrost](docs/architecture/bifrost-llm-hub.md) 或宿主财务系统。
 - **多租户** —— account/project 维度端到端强制，包括 schema 里的行级租户键。
 - **引擎中立** —— 公共契约零 Temporal import；Temporal 只存在于 `agentos/temporal` 适配器里，可以整体更换而不动任何消费者。
 - **互操作边缘** —— `cmd/agentos-plan` 校验 plan、产出 JSON Schema 创作契约，并以 [Serverless Workflow](https://serverlessworkflow.io/) 作为交换格式导入导出。
@@ -244,16 +244,20 @@ REST 按 `/v1` 版本化；完整参考见 [`/swagger`](http://127.0.0.1:8080/sw
 import (
     agentos "github.com/TekkenSteve/GoAgent/agentos/control"
     agentostemporal "github.com/TekkenSteve/GoAgent/agentos/temporal"
+    "github.com/TekkenSteve/GoAgent/migrations"
 )
 
-rt, _ := agentostemporal.NewRuntime(ctx, agentostemporal.RuntimeConfig{
-    TemporalAddress:    "127.0.0.1:7233",
-    TemporalNamespace:  "default",
-    TemporalTaskQueues: agentostemporal.DefaultTaskQueues(),
-    PostgresURL:        "postgres://goagent:goagent@127.0.0.1:5432/goagent?sslmode=disable",
-    RedisURL:           "redis://127.0.0.1:6379/0",
-})
-status, _ := rt.Start(ctx, agentos.RunSpec{ /* … */ })
+host, _ := agentostemporal.OpenEmbeddedHost(ctx, pgURL,
+    agentostemporal.WithEmbedModules(migrations.ModuleControl, migrations.ModuleGovernance, migrations.ModuleRLS),
+    agentostemporal.WithEmbedAutoMigrate(true),
+    agentostemporal.WithEmbedTemporal("127.0.0.1:7233", "default"),
+    agentostemporal.WithEmbedHTTPBackend(agentostemporal.HTTPBackendConfig{
+        Name: "python-soc-agent", Endpoint: "http://127.0.0.1:18090",
+    }),
+)
+defer host.Close()
+
+status, _ := host.Runs.Start(ctx, &agentos.RunSpec{ /* … */ })
 ```
 
 3. **只用公共类型** —— import `agentos/core` 和 `agentos/control` 获取共享契约。
@@ -280,7 +284,7 @@ make check-workflow-determinism   # Temporal workflow 确定性
 - **内核只是细节。** 公共契约从不提及执行引擎；Temporal 活在一个适配器里。换一个耐久内核，不用动任何消费者。
 - **承诺取代轮询。** Nexus 面向耐久跨服务操作生长：通过显式幂等与对账在崩溃中保持数秒或数天，而不是各自造状态轮询。
 - **事实单向流动。** 事务性 outbox → JetStream 骨干成为唯一正道的事实源：投影、镜像、分析、重放都来订阅；UI 增量单独走 Centrifugo，永不进入 stream。
-- **MCP 作为工具通用语。** 原生后端已说 MCP；capability 与 artifact-schema 目录是版本化的 JSON Schema——这是 Agent 市场在拥有 Agent 之前先需要的地基。
+- **MCP 作为工具通用语。** 外部 MCP 网关（[Bifrost / ContextForge](docs/architecture/mcp-hub.md)）配合 GoAgent 的租户级 MCP Profile 与审批门禁；capability 与 artifact-schema 目录是版本化的 JSON Schema——这是 Agent 市场在拥有 Agent 之前先需要的地基。
 - **Agent 即公用事业。** 终局是像用电一样使用 Agent 工作：账本计量、审计链防篡改、governed action 圈定边界——以基础设施应有的方式无聊。
 
 ## 参考

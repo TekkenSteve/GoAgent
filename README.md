@@ -27,7 +27,7 @@ Requires Go 1.26+, Docker, and Docker Compose.
 
 ### 1. Run the 5-minute crash-recovery & approval demo (Postgres + Temporal only)
 
-No API key, Redis, Centrifugo, or NATS required. One command boots a minimal Postgres + Temporal + mock-LLM stack on isolated ports, starts GoAgent, submits a durable Run and a high-risk Governed Action, **`kill -9`s GoAgent mid-run**, restarts a fresh process, proves the exact same `run_id` and pending approval survive, approves the action, and resumes to completion:
+No API key, Redis, Centrifugo, or NATS required. One command boots a minimal Postgres + Temporal + external Python demo agent stack on isolated ports, starts GoAgent, submits a durable Run and a high-risk Governed Action, **`kill -9`s GoAgent mid-run**, restarts a fresh process, proves the exact same `run_id` and pending approval survive, approves the action, and resumes to completion:
 
 ```sh
 make quickstart-demo
@@ -131,9 +131,9 @@ graph TB
     end
 
     subgraph BACKENDS["Agent backends"]
-        NA["native GoAgent ReAct<br/>+ MCP tools"]
-        LG["LangGraph · OpenCode-style<br/>runtimes"]
-        EXT["HTTP · gRPC ·<br/>external Temporal"]
+        LG["LangGraph · ADK · OpenAI<br/>agent runtimes"]
+        DSH["DeepSeek Harness (DSH)<br/>coding agent harnesses"]
+        EXT["Any HTTP · gRPC ·<br/>external Temporal service"]
     end
 
     PRODUCTS -->|"engine-neutral contracts<br/>agentos/core · control · process"| AGENTOS
@@ -145,14 +145,14 @@ graph TB
 Three decisions carry the design:
 
 - **Your nouns stay yours.** Domain work arrives as generic `ResourceRef`s — a card pack and a security case are the same primitive to AgentOS. It never learns your domain model, and your product never learns its internals: the public contracts (`agentos/core`, `agentos/control`, `agentos/process`) import no execution engine at all, locked by `make check-import-boundary`.
-- **The control plane owns orchestration; backends own execution.** GoAgent starts, signals, controls, and observes *backend-owned* runs and composes them into durable cross-backend plans. A backend is the native ReAct loop, a LangGraph service, an OpenCode-style runtime, or any HTTP/gRPC/Temporal service — the graph, steps, and tools inside it stay there.
+- **The control plane owns orchestration; backends own execution.** GoAgent starts, signals, controls, and observes *backend-owned* runs and composes them into durable cross-backend plans. A backend is a LangGraph or ADK service, a DeepSeek Harness (DSH) runtime, or any HTTP/gRPC/Temporal service — the graph, steps, and tools inside it stay there.
 - **Big payloads never enter workflow history.** Prompts, tool I/O, and evidence live in external stores and are referenced by claim-check; the workflow keeps state, commands, and references. Committed facts flow from a transactional outbox onto JetStream to projections, mirrors, and analytics; REST, MCP, and consoles read Postgres read-models, never high-frequency workflow queries.
 
 ## An event's life
 
 The data plane is facts flowing one way. Follow a single committed fact through the system:
 
-1. **A run executes.** A backend — native, LangGraph, any HTTP/gRPC service — does the cognitive work. Big payloads (prompts, tool I/O, evidence) go to external stores by claim-check; workflow history keeps state, commands, and references.
+1. **A run executes.** An external backend — LangGraph, DSH, or any HTTP/gRPC/Temporal service — does the cognitive work. Big payloads (prompts, tool I/O, evidence) go to external stores by claim-check; workflow history keeps state, commands, and references.
 2. **The fact commits with its state.** The domain writes the event and the state it describes in *one* Postgres transaction, into a transactional outbox. A crash between commit and publish loses nothing: the fact is already durable.
 3. **One drainer publishes it.** A single publisher per deployment turns outbox records into JetStream records — a versioned envelope with a stable event id (redeliveries deduplicate on it), an entity ref (the ordering shard), and tenant scoping.
 4. **Projections consume it back.** A durable consumer replays the log into Postgres read-models. The run timeline is reconstructible from the log alone; a rebuilt table heals by replay, not by re-publishing.
@@ -171,10 +171,10 @@ The backbone is opt-in per deployment — an empty URL runs the service without 
 The audit checklist a platform reviewer actually runs down:
 
 - **Durable** — runs and plans survive crashes, deployments, and multi-day waits; `run.status` over Nexus is a bounded-staleness snapshot (≈5s), never a blocking backend call.
-- **Backend-agnostic** — native, LangGraph, OpenCode-style, HTTP, gRPC, and external Temporal runs sit behind one contract; batch items stay bounded by capability limits instead of exploding into plan nodes.
+- **Backend-agnostic** — LangGraph, ADK, DeepSeek Harness (DSH), HTTP, gRPC, and external Temporal runs sit behind one contract; batch items stay bounded by capability limits instead of exploding into plan nodes.
 - **Governed** — risky work passes through dry-run, risk evaluation, approval, execution, cancellation, and compensation (`GovernedActionRuntime`), with immutable call-content binding and atomic state transitions. Remote side-effect idempotency still depends on the target system.
 - **Auditable** — decisions, evidence refs, actors, and rationale land in a ledger; the audit log is hash-chained and tamper-evident.
-- **Metered & billable** — immutable usage facts are recorded for native runs; prepaid credit-balance gating is opt-in (`AGENTFW_BILLING_ENABLED=true`) so teams bringing their own LLM keys can run immediately.
+- **Metered & billable** — immutable `usage_facts` are recorded via `/v1/agentos/usage-facts`, while multi-provider LLM routing, pricing tables, and billing engines are delegated to [Bifrost](docs/architecture/bifrost-llm-hub.md) or host finance systems.
 - **Multi-tenant** — account/project scoping enforced end to end, including row-level tenant keys in the schema.
 - **Engine-neutral** — the public contracts have zero Temporal imports; Temporal lives entirely in the `agentos/temporal` adapter and could be exchanged without touching a consumer.
 - **Interop edge** — `cmd/agentos-plan` validates plans, emits JSON Schema authoring contracts, and imports/exports [Serverless Workflow](https://serverlessworkflow.io/) as an exchange format.
@@ -245,16 +245,20 @@ Two rules keep the boundary honest: `agentos/control` never imports `agentos/pro
 import (
     agentos "github.com/TekkenSteve/GoAgent/agentos/control"
     agentostemporal "github.com/TekkenSteve/GoAgent/agentos/temporal"
+    "github.com/TekkenSteve/GoAgent/migrations"
 )
 
-rt, _ := agentostemporal.NewRuntime(ctx, agentostemporal.RuntimeConfig{
-    TemporalAddress:    "127.0.0.1:7233",
-    TemporalNamespace:  "default",
-    TemporalTaskQueues: agentostemporal.DefaultTaskQueues(),
-    PostgresURL:        "postgres://goagent:goagent@127.0.0.1:5432/goagent?sslmode=disable",
-    RedisURL:           "redis://127.0.0.1:6379/0",
-})
-status, _ := rt.Start(ctx, agentos.RunSpec{ /* … */ })
+host, _ := agentostemporal.OpenEmbeddedHost(ctx, pgURL,
+    agentostemporal.WithEmbedModules(migrations.ModuleControl, migrations.ModuleGovernance, migrations.ModuleRLS),
+    agentostemporal.WithEmbedAutoMigrate(true),
+    agentostemporal.WithEmbedTemporal("127.0.0.1:7233", "default"),
+    agentostemporal.WithEmbedHTTPBackend(agentostemporal.HTTPBackendConfig{
+        Name: "python-soc-agent", Endpoint: "http://127.0.0.1:18090",
+    }),
+)
+defer host.Close()
+
+status, _ := host.Runs.Start(ctx, &agentos.RunSpec{ /* … */ })
 ```
 
 3. **Public types only** — import `agentos/core` and `agentos/control` for shared contracts.
@@ -281,7 +285,7 @@ Configuration is 12-factor, environment-only — see [config/config.go](config/c
 - **The kernel is a detail.** Public contracts never mention the execution engine; Temporal lives in one adapter. A different durable kernel could replace it without touching a single consumer.
 - **Promises over polling.** The Nexus surface grows toward durable cross-service operations that hold across crashes for seconds or days with explicit idempotency and reconciliation, instead of ad-hoc status polling.
 - **Facts flow one way.** The transactional-outbox → JetStream backbone becomes the canonical fact feed: projections, mirrors, analytics, and replay subscribe; UI deltas stream separately over Centrifugo and never enter the streams.
-- **MCP as the tool lingua franca.** The native backend already speaks MCP; capability and artifact-schema catalogs are versioned JSON Schema — the substrate an agent marketplace needs before it needs agents.
+- **MCP as the tool lingua franca.** External MCP gateways ([Bifrost / ContextForge](docs/architecture/mcp-hub.md)) pair with GoAgent's per-tenant MCP profiles and approval gates; capability and artifact-schema catalogs are versioned JSON Schema — the substrate an agent marketplace needs before it needs agents.
 - **Agents as utilities.** The endgame is agent work you can run like electricity: metered by the ledger, tamper-evident by the audit chain, fenced by governed actions — boring in exactly the way infrastructure should be.
 
 ## References

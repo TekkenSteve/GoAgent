@@ -186,13 +186,6 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("API error %d: %s", e.Code, e.Body)
 }
 
-// WaitForOrchestrationCompletion polls a run started by
-// ExecuteOrchestration until it reaches a terminal state. It is the control
-// plane's run wait: the step queue is a run like any other.
-func (c *Client) WaitForOrchestrationCompletion(ctx context.Context, runID string, interval, timeout time.Duration) (*RunStatus, error) {
-	return c.WaitForCompletion(ctx, runID, interval, timeout)
-}
-
 // WaitForCompletion polls GET /v1/agentos/runs/{runID}/status until the run reaches
 // a stable state: completed, failed, canceled, or waiting_input.
 func (c *Client) WaitForCompletion(ctx context.Context, runID string, interval, timeout time.Duration) (*RunStatus, error) {
