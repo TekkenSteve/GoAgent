@@ -273,10 +273,14 @@ func TestStateBudgetReportedAccumulatesPlanAndNodeUsage(t *testing.T) {
 		Kind:        EventBudgetReported,
 		NodeID:      "node-1",
 		RunID:       "run-1",
-		BudgetDelta: agentos.PlanBudgetUsage{SpentCents: 25},
+		BudgetDelta: agentos.PlanBudgetUsage{SpentTokens: 400, SpentCents: 25},
 		At:          now,
 	}); err != nil {
 		t.Fatalf("Apply budget: %v", err)
+	}
+
+	if state.Status.BudgetUsage.SpentTokens != 400 {
+		t.Fatalf("plan spent tokens = %d, want 400", state.Status.BudgetUsage.SpentTokens)
 	}
 
 	if state.Status.BudgetUsage.SpentCents != 25 {
@@ -284,6 +288,10 @@ func TestStateBudgetReportedAccumulatesPlanAndNodeUsage(t *testing.T) {
 	}
 
 	node, _ := state.NodeStatus("node-1")
+	if node.BudgetUsage.SpentTokens != 400 {
+		t.Fatalf("node spent tokens = %d, want 400", node.BudgetUsage.SpentTokens)
+	}
+
 	if node.BudgetUsage.SpentCents != 25 {
 		t.Fatalf("node spent = %d, want 25", node.BudgetUsage.SpentCents)
 	}

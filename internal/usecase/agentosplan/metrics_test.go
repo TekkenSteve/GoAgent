@@ -104,8 +104,8 @@ func TestBuildPlanMetricSamplesProjectsArtifactsBudgetExpansionAndRetries(t *tes
 			},
 		}),
 		metricEvent(2, agentoscore.EventUsageReported, spec.PlanID, "writer", "run-writer", now.Add(time.Second), map[string]any{
-			planEventPayloadBudgetDelta: agentos.PlanBudgetUsage{SpentCents: 25},
-			planEventPayloadBudgetUsage: agentos.PlanBudgetUsage{SpentCents: 75},
+			planEventPayloadBudgetDelta: agentos.PlanBudgetUsage{SpentTokens: 400, SpentCents: 25},
+			planEventPayloadBudgetUsage: agentos.PlanBudgetUsage{SpentTokens: 1200, SpentCents: 75},
 		}),
 		metricEvent(3, agentoscore.EventPlanExpanded, spec.PlanID, "", "", now.Add(2*time.Second), nil),
 		metricEvent(4, agentoscore.EventPlanNodeRetryScheduled, spec.PlanID, "writer", "run-writer", now.Add(3*time.Second), nil),
@@ -121,7 +121,9 @@ func TestBuildPlanMetricSamplesProjectsArtifactsBudgetExpansionAndRetries(t *tes
 		t.Fatalf("artifact labels = %#v", artifact.Labels)
 	}
 
+	requireMetric(t, samples, PlanMetricBudgetDeltaTokens, "writer", 400)
 	requireMetric(t, samples, PlanMetricBudgetDeltaCents, "writer", 25)
+	requireMetric(t, samples, PlanMetricBudgetSpentTokens, "writer", 1200)
 	requireMetric(t, samples, PlanMetricBudgetSpentCents, "writer", 75)
 	requireMetric(t, samples, PlanMetricDynamicExpansionsTotal, "", 1)
 

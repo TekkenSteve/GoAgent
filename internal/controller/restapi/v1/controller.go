@@ -6,7 +6,7 @@ import (
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosplatform "github.com/TekkenSteve/GoAgent/agentos/platform"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/eventing"
+	"github.com/TekkenSteve/GoAgent/internal/usecase/eventing"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/go-playground/validator/v10"
 )
@@ -31,6 +31,10 @@ type V1 struct {
 	planRuntime     agentos.PlanRuntime
 	platformRuntime agentosplatform.Runtime
 	runEventReader  RunEventReader
+	usageFacts      UsageFactService
+	mcpProfiles     MCPProfileService
+	skillHub        SkillHubService
+	channels        ChannelService
 	// authorizer decides whether the authenticated principal may act on the
 	// object a request addresses. Never nil in an assembled router.
 	authorizer agentoscore.Authorizer

@@ -27,7 +27,7 @@ WHERE o.run_id = ready.run_id AND o.sequence = ready.sequence
   AND e.run_id = ready.run_id AND e.sequence = ready.sequence
 RETURNING o.attempts, e.event_id, e.event_type, e.run_id, e.thread_id, e.process_id,
           e.source, e.sequence, e.occurred_at, e.payload,
-          COALESCE(b.account_id, '') AS account_id,
+          COALESCE(NULLIF(e.account_id, ''), b.account_id, '') AS account_id,
           COALESCE(b.project_id, '') AS project_id
 `
 
@@ -105,14 +105,23 @@ func (q *Queries) ClaimRunOutboxFacts(ctx context.Context, arg ClaimRunOutboxFac
 }
 
 const enqueueRunEventOutbox = `-- name: EnqueueRunEventOutbox :exec
-INSERT INTO agentos_run_event_outbox (run_id, sequence)
-VALUES ($1, $2)
+INSERT INTO agentos_run_event_outbox (run_id, sequence, account_id)
+VALUES (
+    $1,
+    $2,
+    COALESCE(
+        NULLIF($3::text, ''),
+        (SELECT b.account_id FROM run_backend_index b WHERE b.run_id = $1),
+        ''
+    )
+)
 ON CONFLICT (run_id, sequence) DO NOTHING
 `
 
 type EnqueueRunEventOutboxParams struct {
-	RunID    string
-	Sequence int64
+	RunID     string
+	Sequence  int64
+	AccountID string
 }
 
 // EnqueueRunEventOutbox records a stored event's publication intent. The
@@ -120,7 +129,7 @@ type EnqueueRunEventOutboxParams struct {
 // the conflict clause keeps a replayed append from queueing a fact that is
 // already queued or already published.
 func (q *Queries) EnqueueRunEventOutbox(ctx context.Context, arg EnqueueRunEventOutboxParams) error {
-	_, err := q.db.Exec(ctx, enqueueRunEventOutbox, arg.RunID, arg.Sequence)
+	_, err := q.db.Exec(ctx, enqueueRunEventOutbox, arg.RunID, arg.Sequence, arg.AccountID)
 	return err
 }
 
@@ -129,6 +138,7 @@ const insertRunEvent = `-- name: InsertRunEvent :execrows
 INSERT INTO agentos_run_events (
     run_id,
     sequence,
+    account_id,
     event_id,
     event_type,
     thread_id,
@@ -139,13 +149,18 @@ INSERT INTO agentos_run_events (
 ) VALUES (
     $1,
     $2,
-    $3,
+    COALESCE(
+        NULLIF($3::text, ''),
+        (SELECT b.account_id FROM run_backend_index b WHERE b.run_id = $1),
+        ''
+    ),
     $4,
     $5,
     $6,
     $7,
     $8,
-    $9
+    $9,
+    $10
 )
 ON CONFLICT (run_id, sequence) DO NOTHING
 `
@@ -153,6 +168,7 @@ ON CONFLICT (run_id, sequence) DO NOTHING
 type InsertRunEventParams struct {
 	RunID      string
 	Sequence   int64
+	AccountID  string
 	EventID    string
 	EventType  string
 	ThreadID   string
@@ -172,6 +188,7 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 	result, err := q.db.Exec(ctx, insertRunEvent,
 		arg.RunID,
 		arg.Sequence,
+		arg.AccountID,
 		arg.EventID,
 		arg.EventType,
 		arg.ThreadID,

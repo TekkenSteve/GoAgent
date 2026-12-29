@@ -4,25 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
-	agenttool "github.com/TekkenSteve/GoAgent/internal/agentfw/tool"
-	"github.com/TekkenSteve/GoAgent/internal/authz"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/planstream"
+	artifactrepo "github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/planstream"
-	artifactrepo "github.com/TekkenSteve/GoAgent/internal/repo/artifact"
-	"github.com/TekkenSteve/GoAgent/internal/repo/cached"
-	"github.com/TekkenSteve/GoAgent/internal/repo/compressor"
-	"github.com/TekkenSteve/GoAgent/internal/repo/framework"
-	mcpRepo "github.com/TekkenSteve/GoAgent/internal/repo/mcp"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
-	"github.com/TekkenSteve/GoAgent/internal/repo/toolkit"
-	"github.com/TekkenSteve/GoAgent/internal/repo/webapi"
-	"github.com/TekkenSteve/GoAgent/internal/usecase/agent"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
-	billingpkg "github.com/TekkenSteve/GoAgent/internal/usecase/billing"
-	templatepkg "github.com/TekkenSteve/GoAgent/internal/usecase/template"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"go.temporal.io/sdk/client"
 )
@@ -61,7 +48,7 @@ func newWorkerKit(ctx context.Context, cfg *WorkerConfig) (*WorkerKit, error) {
 		return nil, err
 	}
 
-	kit, err := buildWorkerKit(ctx, resources.dependencies(), dataPlane)
+	infra, err := initWorkerPlanRuntime(ctx, cfg, resources.postgres, resources.temporalClient, dataPlane, resources.logger)
 	if err != nil {
 		dataPlane.Close()
 		resources.close()
@@ -69,12 +56,9 @@ func newWorkerKit(ctx context.Context, cfg *WorkerConfig) (*WorkerKit, error) {
 		return nil, err
 	}
 
-	infra, err := initWorkerPlanRuntime(ctx, cfg, resources.postgres, resources.temporalClient, dataPlane, resources.logger)
-	if err != nil {
-		dataPlane.Close()
-		resources.close()
-
-		return nil, err
+	kit := &WorkerKit{
+		runBackendResolver: cfg.RunBackendResolver,
+		closeFns:           []func() error{dataPlane.Close},
 	}
 
 	configureWorkerPlanRuntime(kit, cfg, resources, infra)
@@ -151,16 +135,9 @@ func openWorkerResources(cfg *WorkerConfig) (*workerResources, error) {
 		return nil, fmt.Errorf("agentos temporal worker - postgres: %w", err)
 	}
 
-	fwTemporal := temporalConfig(&RuntimeConfig{
-		TemporalAddress:    cfg.TemporalAddress,
-		TemporalNamespace:  cfg.TemporalNamespace,
-		TemporalTaskQueues: cfg.TemporalTaskQueues,
-	})
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
-	temporalClient, err := client.Dial(client.Options{
-		HostPort:  fwTemporal.Address,
-		Namespace: fwTemporal.Namespace,
-	})
+	temporalClient, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		pg.Close()
 
@@ -177,23 +154,9 @@ func openWorkerResources(cfg *WorkerConfig) (*workerResources, error) {
 
 // newWorkerDataPlane assembles the shared data-plane bus (Centrifugo by
 // default, degrading to the in-process memstream bus when no base URL is
-// configured) plus the milestone recorder. The single instance feeds the run
-// activities' publisher and fact recorder and the plan runtime's
-// subscriber/plan bus, so in-process subscribers see the activities'
-// publishes.
+// configured) plus the milestone recorder.
 func newWorkerDataPlane(cfg *WorkerConfig, resources *workerResources) (*StreamingDataPlane, error) {
-	// The whole config travels: EventOutbox decides whether the recorder's
-	// milestones are queued for the fact log alongside being persisted.
 	return NewStreamingDataPlane(cfg.StreamCentrifugo, resources.postgres, resources.logger)
-}
-
-func (r *workerResources) dependencies() *workerDependencies {
-	return &workerDependencies{
-		cfg:            r.cfg,
-		logger:         r.logger,
-		postgres:       r.postgres,
-		temporalClient: r.temporalClient,
-	}
 }
 
 func (r *workerResources) close() {
@@ -251,28 +214,22 @@ func initWorkerPlanRuntime(ctx context.Context, cfg *WorkerConfig, pg *postgres.
 		return nil, fmt.Errorf("agentos temporal worker - register artifact schemas: %w", err)
 	}
 
-	// The live plan event tail rides the shared data plane (planbus): the
-	// publisher carries plan activities' fan-out and the subscriber feeds the
-	// runtime's SubscribePlan live tail.
 	planEventStream := planstream.New(dataPlane.Publisher, dataPlane.Subscriber)
 	processStore := temporalrepo.NewAgentOSProcessRepo(pg)
 
+	backbone := cfg.BackboneConfig
+	backbone.PostgresURL = ""
+
 	planRuntime, err := NewRuntimeWithClient(ctx, &RuntimeConfig{
-		TemporalAddress:          cfg.TemporalAddress,
-		TemporalNamespace:        cfg.TemporalNamespace,
-		TemporalTaskQueues:       cfg.TemporalTaskQueues,
-		TemporalExternalBackends: cfg.TemporalExternalBackends,
-		HTTPBackends:             cfg.HTTPBackends,
-		GRPCBackends:             cfg.GRPCBackends,
-		DSHBackends:              cfg.DSHBackends,
-		ArtifactStore:            cfg.ArtifactStore,
-		Subscriber:               dataPlane.Subscriber,
-		Publisher:                dataPlane.Publisher,
-		Facts:                    dataPlane.Facts,
-		Logger:                   l,
-		PlanEventPublisher:       planEventStream,
-		PlanEventSubscriber:      planEventStream,
-	}, temporalClient, WithRunBackendIndex(runBackendIndex))
+		BackboneConfig:         backbone,
+		ExternalBackendsConfig: cfg.ExternalBackendsConfig,
+		Subscriber:             dataPlane.Subscriber,
+		Publisher:              dataPlane.Publisher,
+		Facts:                  dataPlane.Facts,
+		Logger:                 l,
+		PlanEventPublisher:     planEventStream,
+		PlanEventSubscriber:    planEventStream,
+	}, temporalClient, WithRunBackendIndex(runBackendIndex), WithRunAttempts(temporalrepo.NewRunAttemptRepo(pg)), WithRunCommands(temporalrepo.NewRunCommandRepo(pg)), WithRunDispatches(temporalrepo.NewRunDispatchOutboxRepo(pg)))
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal worker - plan runtime: %w", err)
 	}
@@ -331,175 +288,4 @@ func newPostgres(cfg *WorkerConfig) (*postgres.Postgres, error) {
 	}
 
 	return postgres.New(cfg.PostgresURL)
-}
-
-type workerDependencies struct {
-	cfg            *WorkerConfig
-	logger         *logger.Logger
-	postgres       *postgres.Postgres
-	temporalClient client.Client
-}
-
-func buildWorkerKit(ctx context.Context, deps *workerDependencies, dataPlane *StreamingDataPlane) (*WorkerKit, error) {
-	persistentAgentRepo := temporalrepo.NewAgentRepo(deps.postgres)
-	agentRepo := cached.NewAgentRepo(persistentAgentRepo)
-	templateRepo := temporalrepo.NewWorkflowTemplateRepo(deps.postgres)
-	templateUC := templatepkg.New(templateRepo)
-
-	llmResult, err := webapi.LoadLLMProviders(deps.cfg.LLMConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("agentos temporal worker - load llm providers: %w", err)
-	}
-
-	llmProvider, err := newBifrostProvider(deps.cfg.LLMConfigPath, llmResult, deps.logger)
-	if err != nil {
-		return nil, err
-	}
-
-	billingRepo := temporalrepo.NewBillingRepo(deps.postgres)
-	billingUC := billingpkg.New(billingRepo, nil, billingRepo)
-
-	toolRegistry := toolkit.NewRegistry()
-	if deps.cfg.RegisterEnvTools {
-		registerEnvTools(deps.logger, toolRegistry)
-	}
-
-	// Every protective stage is present, or the worker refuses to start.
-	toolPipe, err := agenttool.NewPipeline(&agenttool.PipelineConfig{
-		Authorizer: &agenttool.TenantAuthorizer{
-			Authorizer: authz.TenantAuthorizer{},
-			Audit:      agenttool.NewLoggerAuditSink(deps.logger),
-		},
-		Executor:    toolRegistry,
-		Redactor:    agenttool.NewRedactor(nil),
-		Policies:    &agenttool.DefaultPolicyProvider{},
-		Idempotency: temporalrepo.NewToolIdempotencyStore(deps.postgres),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("agentfw worker - tool pipeline: %w", err)
-	}
-
-	toolExecutor := framework.NewToolPipeline(toolPipe)
-	agentCompressor := compressor.New(compressor.Config{LLM: llmProvider})
-	agentUC := agent.New(llmProvider, toolExecutor, agentCompressor, toolRegistry, agentRepo)
-	agentUC.SetLogger(deps.logger)
-
-	// Nil policy here is fail-closed: an embedder that declares no MCP
-	// allowlist gets a manager that launches nothing.
-	mcpManager := mcpRepo.NewManager(deps.cfg.MCPTransportPolicy)
-	mcpManager.SetRegistry(toolRegistry)
-
-	activities := orchestration.NewAgentActivities(agentUC, deps.logger).
-		WithMCPManager(mcpManager).
-		WithBilling(billingUC)
-
-	kit := &WorkerKit{activities: activities, runBackendResolver: deps.cfg.RunBackendResolver}
-
-	configureStreamingProjection(activities, dataPlane)
-
-	registerToolsOnRegistry(deps.logger, toolRegistry)
-
-	if deps.cfg.EnsureDefaultTemplate {
-		if err := templateUC.EnsureDefault(ctx); err != nil && deps.logger != nil {
-			deps.logger.Warn("agentos temporal worker - ensure default template: %v", err)
-		}
-	}
-
-	return kit, nil
-}
-
-// configureStreamingProjection wires the shared data plane onto the run
-// activities: the publisher mirrors the AG-UI timeline and the milestone
-// recorder makes each fact durable before its publish. The data plane is
-// assembled once by the kit entry points (Centrifugo by default, degrading to
-// the in-process memstream bus when no base URL is configured), so a worker
-// always has a live transport.
-func configureStreamingProjection(activities *orchestration.AgentActivities, dataPlane *StreamingDataPlane) {
-	if dataPlane == nil {
-		return
-	}
-
-	activities.WithStreamPublisher(dataPlane.Publisher)
-	activities.WithMilestoneRecorder(dataPlane.Facts)
-}
-
-func registerToolsOnRegistry(l *logger.Logger, toolRegistry *toolkit.ToolRegistry) {
-	registerAgentCreationTool(l, toolRegistry)
-}
-
-func registerAgentCreationTool(l *logger.Logger, toolRegistry *toolkit.ToolRegistry) {
-	agentCreator := func(_ context.Context, _, _, _, _ string, _ []string) error {
-		return nil
-	}
-	if err := toolRegistry.Register(toolkit.NewAgentCreationTool(agentCreator)); err != nil && l != nil {
-		l.Warn("agentos temporal worker - register agent_creation_tool: %v", err)
-	}
-}
-
-func registerEnvTools(l *logger.Logger, toolRegistry *toolkit.ToolRegistry) {
-	if apiKey := os.Getenv("TAVILY_API_KEY"); apiKey != "" {
-		if err := toolRegistry.Register(toolkit.NewWebSearch(toolkit.WebSearchConfig{
-			Provider: "tavily",
-			APIKey:   apiKey,
-		})); err != nil && l != nil {
-			l.Warn("agentos temporal worker - register web_search: %v", err)
-		}
-	}
-
-	if apiKey := os.Getenv("FIRECRAWL_API_KEY"); apiKey != "" {
-		if err := toolRegistry.Register(toolkit.NewScrapeWebpage(toolkit.ScrapeWebpageConfig{
-			APIKey: apiKey,
-		})); err != nil && l != nil {
-			l.Warn("agentos temporal worker - register scrape_webpage: %v", err)
-		}
-	}
-
-	if endpoint := os.Getenv("CODE_INTERPRETER_ENDPOINT"); endpoint != "" {
-		if err := toolRegistry.Register(toolkit.NewCodeInterpreter(toolkit.CodeInterpreterConfig{
-			Endpoint: endpoint,
-			APIKey:   os.Getenv("CODE_INTERPRETER_API_KEY"),
-		})); err != nil && l != nil {
-			l.Warn("agentos temporal worker - register code_interpreter: %v", err)
-		}
-	}
-}
-
-func newBifrostProvider(llmConfigPath string, llmResult *webapi.LLMProvidersResult, l *logger.Logger) (*webapi.BifrostProvider, error) {
-	llmProvider, err := webapi.NewBifrost(&webapi.BifrostConfig{
-		Providers:       llmResult.Providers,
-		Scenarios:       llmResult.Scenarios,
-		DefaultScenario: llmResult.DefaultScenario,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("agentos temporal worker - new bifrost: %w", err)
-	}
-
-	startLLMConfigWatcher(llmConfigPath, llmProvider, l)
-
-	return llmProvider, nil
-}
-
-func startLLMConfigWatcher(llmConfigPath string, llmProvider *webapi.BifrostProvider, l *logger.Logger) {
-	if llmConfigPath == "" {
-		return
-	}
-
-	err := webapi.WatchLLMConfig(llmConfigPath, func(updated *webapi.LLMConfigFile) {
-		llmProvider.ReloadConfig(updated)
-
-		if l != nil {
-			l.Info("agentos temporal worker - LLM config reloaded from %s", llmConfigPath)
-		}
-	})
-	if err != nil {
-		if l != nil {
-			l.Warn("agentos temporal worker - LLM config watcher: %v", err)
-		}
-
-		return
-	}
-
-	if l != nil {
-		l.Info("agentos temporal worker - LLM config watcher started for %s", llmConfigPath)
-	}
 }

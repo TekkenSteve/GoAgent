@@ -9,6 +9,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 )
 
 // MemoryStore is an explicit in-process workset store for unit tests and
@@ -17,15 +18,9 @@ type MemoryStore struct {
 	mu         sync.RWMutex
 	specs      map[string]agentos.WorksetSpec
 	statuses   map[string]agentos.WorksetStatus
-	startKeys  map[worksetStartKey]string
+	startKeys  map[entity.TenantIdempotencyKey]string
 	statusKeys map[worksetStatusKey]agentos.WorksetStatus
 	chunkKeys  map[worksetChunkKey]agentos.WorksetStatus
-}
-
-type worksetStartKey struct {
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
 }
 
 type worksetStatusKey struct {
@@ -44,7 +39,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		specs:      make(map[string]agentos.WorksetSpec),
 		statuses:   make(map[string]agentos.WorksetStatus),
-		startKeys:  make(map[worksetStartKey]string),
+		startKeys:  make(map[entity.TenantIdempotencyKey]string),
 		statusKeys: make(map[worksetStatusKey]agentos.WorksetStatus),
 		chunkKeys:  make(map[worksetChunkKey]agentos.WorksetStatus),
 	}
@@ -247,7 +242,7 @@ func validateUpdateWorksetStatusInput(status *agentos.WorksetStatus, idempotency
 }
 
 func (s *MemoryStore) lookupExistingWorksetStartLocked(
-	key worksetStartKey,
+	key entity.TenantIdempotencyKey,
 	spec *agentos.WorksetSpec,
 ) (agentos.WorksetStatus, bool, error) {
 	existingWorksetID, exists := s.startKeys[key]
@@ -280,12 +275,8 @@ func (s *MemoryStore) lookupExistingWorksetIDLocked(spec *agentos.WorksetSpec) (
 	return cloneWorksetStatus(&status), true, nil
 }
 
-func worksetStartKeyFromSpec(spec *agentos.WorksetSpec) worksetStartKey {
-	return worksetStartKey{
-		AccountID:      spec.AccountID,
-		ProjectID:      spec.ProjectID,
-		IdempotencyKey: spec.IdempotencyKey,
-	}
+func worksetStartKeyFromSpec(spec *agentos.WorksetSpec) entity.TenantIdempotencyKey {
+	return entity.NewTenantIdempotencyKey(spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
 }
 
 func validateWorksetTenantAccess(ref agentos.WorksetRef, spec *agentos.WorksetSpec) error {

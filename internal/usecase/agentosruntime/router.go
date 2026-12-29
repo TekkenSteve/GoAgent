@@ -3,8 +3,7 @@ package agentosruntime
 import (
 	"context"
 	"fmt"
-	"maps"
-	"strings"
+	"time"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
@@ -23,15 +22,48 @@ type BackendSelector interface {
 	Select(ctx context.Context, spec *agentos.RunSpec) (agentos.BackendRef, error)
 }
 
+// attemptDispatchLease bounds how long a stored dispatch intent may still be
+// in flight: the first dispatcher's remote call must finish (or die) inside
+// it. A probe may re-arm a not-found attempt only once the lease has expired;
+// before that, the negative proves nothing — the original call may not have
+// left the building yet, and re-dispatching could duplicate it. The lease
+// exceeds every backend Start path's deadline: external starts run inside
+// Temporal activities capped at a minute, native starts are workflow starts.
+const attemptDispatchLease = 2 * time.Minute
+
+// The lifecycle readings whose meaning is settled enough to observe a
+// command's effect on: a run reading canceled is what a delivered cancel
+// asked for; a run reading paused is what a delivered pause asked for.
+const (
+	lifecycleCanceled = "canceled"
+	lifecyclePaused   = "paused"
+)
+
 // Router directs AgentOS operations to the backend that owns the run.
 type Router struct {
 	registry        *Registry
 	index           RunBackendIndex
+	attempts        RunAttemptStore
+	commands        RunCommandStore
+	dispatches      RunDispatchOutbox
 	backendSelector BackendSelector
 }
 
-// NewRouter creates a backend router.
-func NewRouter(registry *Registry, index RunBackendIndex) (*Router, error) {
+// NewRouter creates a backend router. The attempt store is required: every
+// dispatch this router performs is recorded before the remote call is made,
+// so a lost receipt is reconciled instead of blindly re-dispatched. The
+// command store is required the same way: every control intent is recorded
+// before anything is handed to the run's owner, so the operation outlives
+// the request that stated it. The dispatch outbox is the acceptance's
+// durable half: an accepted run that never reached its dispatch is
+// re-driven by the relay instead of stranded.
+func NewRouter(
+	registry *Registry,
+	index RunBackendIndex,
+	attempts RunAttemptStore,
+	commands RunCommandStore,
+	dispatches RunDispatchOutbox,
+) (*Router, error) {
 	if registry == nil {
 		return nil, fmt.Errorf("%w: nil registry", agentoscore.ErrBackendNotFound)
 	}
@@ -40,7 +72,25 @@ func NewRouter(registry *Registry, index RunBackendIndex) (*Router, error) {
 		return nil, fmt.Errorf("%w: nil run backend index", agentoscore.ErrRunRouteNotFound)
 	}
 
-	return &Router{registry: registry, index: index}, nil
+	if attempts == nil {
+		return nil, fmt.Errorf("%w: nil run attempt store", agentoscore.ErrInvalidRunSpec)
+	}
+
+	if commands == nil {
+		return nil, fmt.Errorf("%w: nil run command store", agentoscore.ErrInvalidRunSpec)
+	}
+
+	if dispatches == nil {
+		return nil, fmt.Errorf("%w: nil run dispatch outbox", agentoscore.ErrInvalidRunSpec)
+	}
+
+	return &Router{
+		registry:   registry,
+		index:      index,
+		attempts:   attempts,
+		commands:   commands,
+		dispatches: dispatches,
+	}, nil
 }
 
 // WithBackendSelector installs an optional backend policy resolver.
@@ -57,13 +107,20 @@ func (r *Router) Start(ctx context.Context, spec *agentos.RunSpec) (agentos.RunS
 		return agentos.RunStatus{}, err
 	}
 
+	// The acceptance is made durable before the dispatch is attempted: a
+	// crash after this point leaves an outbox row, and the relay finishes
+	// what the process could not.
+	if err := r.dispatches.Enqueue(ctx, &prepared); err != nil {
+		return agentos.RunStatus{}, err
+	}
+
 	status, claimed, err := r.claimRunStart(ctx, backend, &prepared)
 	if err != nil {
 		return agentos.RunStatus{}, err
 	}
 
 	if !claimed {
-		return status, nil
+		return r.settleDispatch(ctx, &status)
 	}
 
 	return r.startClaimedRun(ctx, backend, &prepared, nil)
@@ -83,13 +140,17 @@ func (r *Router) StartPlanNode(ctx context.Context, planID, nodeID string, spec 
 
 	planNode := planNodeRoute{planID: planID, nodeID: nodeID}
 
+	if err := r.dispatches.Enqueue(ctx, &prepared); err != nil {
+		return agentos.RunStatus{}, err
+	}
+
 	status, claimed, err := r.claimPlanNodeStart(ctx, backend, planNode, &prepared)
 	if err != nil {
 		return agentos.RunStatus{}, err
 	}
 
 	if !claimed {
-		return status, nil
+		return r.settleDispatch(ctx, &status)
 	}
 
 	return r.startClaimedRun(ctx, backend, &prepared, &planNode)
@@ -129,6 +190,15 @@ func (r *Router) prepareRunStart(ctx context.Context, spec *agentos.RunSpec) (ag
 
 	if err := validateRunSpecScope(&prepared); err != nil {
 		return agentos.RunSpec{}, nil, err
+	}
+
+	// Version verification starts at the contract stage (总纲 §11): an
+	// environment declaration that does not validate is refused at
+	// acceptance, before any dispatch, before any outbox row.
+	if prepared.Environment != nil {
+		if err := prepared.Environment.Validate(); err != nil {
+			return agentos.RunSpec{}, nil, err
+		}
 	}
 
 	selectedBackend, err := r.selectBackend(ctx, &prepared)
@@ -195,7 +265,7 @@ func (r *Router) startClaimedRun(
 	spec *agentos.RunSpec,
 	planNode *planNodeRoute,
 ) (agentos.RunStatus, error) {
-	status, err := backend.Start(ctx, spec)
+	status, err := r.dispatchRun(ctx, backend, spec)
 	if err != nil {
 		return agentos.RunStatus{}, err
 	}
@@ -215,262 +285,5 @@ func (r *Router) startClaimedRun(
 		return agentos.RunStatus{}, err
 	}
 
-	return status, nil
-}
-
-func (r *Router) resolveExistingRunStart(
-	ctx context.Context,
-	backend AgentBackend,
-	spec *agentos.RunSpec,
-	claimStatus *agentos.RunStatus,
-	existing *agentos.RunBackendOwnership,
-) (agentos.RunStatus, bool, error) {
-	requested := RunBackendIndexRecordFromRunSpec(spec, claimStatus)
-	existingRecord := RunBackendIndexRecordFromOwnership(existing)
-
-	if err := ValidateRunBackendIndexIdempotency(&existingRecord, &requested); err != nil {
-		return agentos.RunStatus{}, false, err
-	}
-
-	if existing.LifecycleState == RunBackendLifecycleClaiming {
-		return agentos.RunStatus{}, true, nil
-	}
-
-	status, err := backend.Status(ctx, spec.RunID)
-	if err != nil {
-		return agentos.RunStatus{}, false, err
-	}
-
-	normalized, err := normalizeOwnedRunStatus(spec.RunID, &status)
-
-	return normalized, false, err
-}
-
-func (r *Router) resolveExistingPlanNodeStart(
-	ctx context.Context,
-	backend AgentBackend,
-	route planNodeRoute,
-	spec *agentos.RunSpec,
-	claimStatus *agentos.RunStatus,
-	existing *agentos.RunBackendOwnership,
-) (agentos.RunStatus, bool, error) {
-	requested := RunBackendIndexRecordFromPlanNode(route.planID, route.nodeID, spec, claimStatus)
-	existingRecord := RunBackendIndexRecordFromOwnership(existing)
-
-	if err := ValidateRunBackendIndexIdempotency(&existingRecord, &requested); err != nil {
-		return agentos.RunStatus{}, false, err
-	}
-
-	if existing.LifecycleState == RunBackendLifecycleClaiming {
-		return agentos.RunStatus{}, true, nil
-	}
-
-	status, err := backend.Status(ctx, spec.RunID)
-	if err != nil {
-		return agentos.RunStatus{}, false, err
-	}
-
-	normalized, err := normalizeOwnedRunStatus(spec.RunID, &status)
-
-	return normalized, false, err
-}
-
-func validateRunSpecScope(spec *agentos.RunSpec) error {
-	if spec.AccountID == "" {
-		return fmt.Errorf("%w: account id is required", agentoscore.ErrInvalidRunSpec)
-	}
-
-	if spec.ProjectID == "" {
-		return fmt.Errorf("%w: project id is required", agentoscore.ErrInvalidRunSpec)
-	}
-
-	return nil
-}
-
-func normalizeOwnedRunStatus(runID string, status *agentos.RunStatus) (agentos.RunStatus, error) {
-	if status == nil {
-		return agentos.RunStatus{}, fmt.Errorf("%w: run status is required", agentoscore.ErrInvalidRunSpec)
-	}
-
-	if status.RunID == "" {
-		status.RunID = runID
-	}
-
-	if status.RunID != runID {
-		return agentos.RunStatus{}, fmt.Errorf("%w: backend returned run id %q for requested run %q", agentoscore.ErrInvalidRunSpec, status.RunID, runID)
-	}
-
-	return *status, nil
-}
-
-func (r *Router) selectBackend(ctx context.Context, spec *agentos.RunSpec) (agentos.BackendRef, error) {
-	if spec.Backend.Kind != "" || spec.Backend.Name != "" {
-		if err := validateBackendRef(spec.Backend); err != nil {
-			return agentos.BackendRef{}, err
-		}
-
-		return spec.Backend, nil
-	}
-
-	if r.backendSelector == nil {
-		return agentos.BackendRef{}, fmt.Errorf("%w: backend is required", agentoscore.ErrInvalidBackendRef)
-	}
-
-	ref, err := r.backendSelector.Select(ctx, spec)
-	if err != nil {
-		return agentos.BackendRef{}, err
-	}
-
-	if err := validateBackendRef(ref); err != nil {
-		return agentos.BackendRef{}, err
-	}
-
-	return ref, nil
-}
-
-// Signal sends a business signal to the backend that owns the run.
-func (r *Router) Signal(ctx context.Context, ref agentos.RunRef, signal *agentoscore.Signal) error {
-	if signal == nil {
-		return fmt.Errorf("%w: signal is required", agentoscore.ErrInvalidSignal)
-	}
-
-	backend, err := r.backendForRun(ctx, ref)
-	if err != nil {
-		return err
-	}
-
-	prepared := cloneSignal(signal)
-
-	return backend.Signal(ctx, ref.RunID, &prepared)
-}
-
-// Control sends a lifecycle operation to the backend that owns the run.
-func (r *Router) Control(ctx context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
-	if err := agentoscore.ValidateControlRequest(control); err != nil {
-		return err
-	}
-
-	backend, err := r.backendForRun(ctx, ref)
-	if err != nil {
-		return err
-	}
-
-	prepared := cloneControlRequest(control)
-
-	return backend.Control(ctx, ref.RunID, &prepared)
-}
-
-// Status queries the backend that owns the run.
-func (r *Router) Status(ctx context.Context, ref agentos.RunRef) (agentos.RunStatus, error) {
-	backend, err := r.backendForRun(ctx, ref)
-	if err != nil {
-		return agentos.RunStatus{}, err
-	}
-
-	status, err := backend.Status(ctx, ref.RunID)
-	if err != nil {
-		return agentos.RunStatus{}, err
-	}
-
-	return normalizeOwnedRunStatus(ref.RunID, &status)
-}
-
-// Subscribe opens a stream subscription through the backend selected by the scope.
-func (r *Router) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
-	ref, err := r.refForScope(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-
-	backend, err := r.registry.Get(ref)
-	if err != nil {
-		return nil, err
-	}
-
-	return backend.Subscribe(ctx, scope)
-}
-
-// backendForRun resolves the backend that owns a run, enforcing the caller's
-// tenant first.
-//
-// This is the single chokepoint for operations addressed by run id: a caller
-// that names an account can only reach runs that account owns, and "not found"
-// and "not yours" are answered identically because whether another account's
-// run exists is not the caller's business. Callers with no request-derived
-// identity (in-process components that already resolved ownership) leave the
-// account empty and pass through.
-func (r *Router) backendForRun(ctx context.Context, ref agentos.RunRef) (AgentBackend, error) {
-	if err := ref.Validate(); err != nil {
-		return nil, err
-	}
-
-	if strings.TrimSpace(ref.AccountID) != "" {
-		ownership, found, err := r.index.GetRunBackend(ctx, ref.RunID)
-		if err != nil {
-			return nil, err
-		}
-
-		if !found || !ref.Matches(&ownership) {
-			return nil, fmt.Errorf("%w: %s", agentoscore.ErrRunRouteNotFound, ref.RunID)
-		}
-	}
-
-	backendRef, err := r.index.Resolve(ctx, ref.RunID)
-	if err != nil {
-		return nil, err
-	}
-
-	return r.registry.Get(backendRef)
-}
-
-func (r *Router) refForScope(ctx context.Context, scope agentoscore.StreamScope) (agentos.BackendRef, error) {
-	if scope.RunID == "" {
-		return agentos.BackendRef{}, fmt.Errorf("%w: run id is required for backend routing", agentoscore.ErrInvalidStreamScope)
-	}
-
-	return r.index.Resolve(ctx, scope.RunID)
-}
-
-func cloneRunSpec(spec *agentos.RunSpec) agentos.RunSpec {
-	clone := *spec
-	clone.Metadata = cloneStringMap(spec.Metadata)
-	clone.Input = cloneAnyMap(spec.Input)
-
-	return clone
-}
-
-func cloneSignal(signal *agentoscore.Signal) agentoscore.Signal {
-	clone := *signal
-	clone.Payload = cloneAnyMap(signal.Payload)
-
-	return clone
-}
-
-func cloneControlRequest(control *agentoscore.ControlRequest) agentoscore.ControlRequest {
-	clone := *control
-	clone.Metadata = cloneStringMap(control.Metadata)
-
-	return clone
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	if input == nil {
-		return nil
-	}
-
-	clone := make(map[string]string, len(input))
-	maps.Copy(clone, input)
-
-	return clone
-}
-
-func cloneAnyMap(input map[string]any) map[string]any {
-	if input == nil {
-		return nil
-	}
-
-	clone := make(map[string]any, len(input))
-	maps.Copy(clone, input)
-
-	return clone
+	return r.settleDispatch(ctx, &status)
 }

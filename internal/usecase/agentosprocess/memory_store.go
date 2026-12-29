@@ -10,6 +10,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
+	"github.com/TekkenSteve/GoAgent/internal/entity"
 )
 
 // MemoryStore is an explicit in-process ProcessIndex and ProcessEventStore for
@@ -18,16 +19,10 @@ type MemoryStore struct {
 	mu         sync.RWMutex
 	specs      map[string]agentos.Spec
 	statuses   map[string]agentos.Status
-	startKeys  map[processStartKey]string
+	startKeys  map[entity.TenantIdempotencyKey]string
 	statusKeys map[processEventIdempotencyKey]agentos.Status
 	events     map[string][]agentos.Event
 	eventKeys  map[processEventIdempotencyKey]agentos.Event
-}
-
-type processStartKey struct {
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
 }
 
 type processEventIdempotencyKey struct {
@@ -40,7 +35,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		specs:      make(map[string]agentos.Spec),
 		statuses:   make(map[string]agentos.Status),
-		startKeys:  make(map[processStartKey]string),
+		startKeys:  make(map[entity.TenantIdempotencyKey]string),
 		statusKeys: make(map[processEventIdempotencyKey]agentos.Status),
 		events:     make(map[string][]agentos.Event),
 		eventKeys:  make(map[processEventIdempotencyKey]agentos.Event),
@@ -368,12 +363,8 @@ func validateAppendProcessEventInput(event *agentos.Event, idempotencyKey string
 	return nil
 }
 
-func processStartKeyFromSpec(spec *agentos.Spec) processStartKey {
-	return processStartKey{
-		AccountID:      spec.AccountID,
-		ProjectID:      spec.ProjectID,
-		IdempotencyKey: spec.IdempotencyKey,
-	}
+func processStartKeyFromSpec(spec *agentos.Spec) entity.TenantIdempotencyKey {
+	return entity.NewTenantIdempotencyKey(spec.AccountID, spec.ProjectID, spec.IdempotencyKey)
 }
 
 func processRefFromEventScope(scope *agentos.EventScope) agentos.Ref {
@@ -385,7 +376,7 @@ func processRefFromEventScope(scope *agentos.EventScope) agentos.Ref {
 }
 
 func (s *MemoryStore) lookupExistingProcessLocked(
-	key processStartKey,
+	key entity.TenantIdempotencyKey,
 	spec *agentos.Spec,
 ) (agentos.Status, bool, error) {
 	existingProcessID, exists := s.startKeys[key]

@@ -2,27 +2,17 @@ package redis
 
 import "time"
 
-// Option -.
+// Option configures a Redis/Valkey client.
 type Option func(*Config)
 
-// WithGeneralPoolSize sets the general connection pool size.
-func WithGeneralPoolSize(n int) Option {
-	return func(c *Config) { c.GeneralPoolSize = n }
+// WithPoolSize sets the connection pool size.
+func WithPoolSize(n int) Option {
+	return func(c *Config) { c.PoolSize = n }
 }
 
-// WithStreamPoolSize sets the stream connection pool size.
-func WithStreamPoolSize(n int) Option {
-	return func(c *Config) { c.StreamPoolSize = n }
-}
-
-// WithOpTimeout sets the timeout for basic operations.
+// WithOpTimeout sets the timeout for individual operations.
 func WithOpTimeout(d time.Duration) Option {
 	return func(c *Config) { c.OpTimeout = d }
-}
-
-// WithStreamTimeout sets the timeout for stream operations.
-func WithStreamTimeout(d time.Duration) Option {
-	return func(c *Config) { c.StreamTimeout = d }
 }
 
 // WithSocketTimeout sets the socket read/write timeout.

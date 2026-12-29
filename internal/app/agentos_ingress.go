@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/TekkenSteve/GoAgent/config"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/temporalrouter"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/temporalrouter"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"
 	eventlognats "github.com/TekkenSteve/GoAgent/pkg/eventlog/nats"
 	"github.com/TekkenSteve/GoAgent/pkg/jobgroup"

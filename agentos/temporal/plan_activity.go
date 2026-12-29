@@ -468,10 +468,33 @@ func (a *PlanActivities) EvaluatePlanExpansionActivity(ctx context.Context, inpu
 	}, nil
 }
 
-type statusPlanNodeInput struct {
+// planNodeRunTarget carries the child run identity across Temporal activity
+// boundaries without json tags so existing Temporal payloads ("RunID",
+// "AccountID", "ProjectID") stay replay-compatible.
+type planNodeRunTarget struct {
 	RunID     string
 	AccountID string
 	ProjectID string
+}
+
+func planNodeRunTargetFromRef(ref agentos.RunRef) planNodeRunTarget {
+	return planNodeRunTarget{
+		RunID:     ref.RunID,
+		AccountID: ref.AccountID,
+		ProjectID: ref.ProjectID,
+	}
+}
+
+func (t planNodeRunTarget) runRef() agentos.RunRef {
+	return agentos.RunRef{
+		RunID:     t.RunID,
+		AccountID: t.AccountID,
+		ProjectID: t.ProjectID,
+	}
+}
+
+type statusPlanNodeInput struct {
+	planNodeRunTarget
 }
 
 // StatusPlanNodeOutput carries the queried child run status.
@@ -487,11 +510,7 @@ func (a *PlanActivities) StatusPlanNodeActivity(ctx context.Context, input statu
 
 	// The plan's own tenant travels with the node run: a plan may only reach
 	// the child runs it started.
-	status, err := a.Runtime.Status(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	})
+	status, err := a.Runtime.Status(ctx, input.runRef())
 	if err != nil {
 		return StatusPlanNodeOutput{}, err
 	}
@@ -500,10 +519,8 @@ func (a *PlanActivities) StatusPlanNodeActivity(ctx context.Context, input statu
 }
 
 type controlPlanNodeInput struct {
-	RunID     string
-	AccountID string
-	ProjectID string
-	Control   agentoscore.ControlRequest
+	planNodeRunTarget
+	Control agentoscore.ControlRequest
 }
 
 // ControlPlanNodeActivity sends lifecycle control to one child run.
@@ -512,18 +529,16 @@ func (a *PlanActivities) ControlPlanNodeActivity(ctx context.Context, input *con
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	return a.Runtime.Control(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	}, &input.Control)
+	// The command record is durable under the control request's idempotency
+	// key; the activity's contract is whether the handoff succeeded.
+	_, err := a.Runtime.Control(ctx, input.runRef(), &input.Control)
+
+	return err
 }
 
 type signalPlanNodeInput struct {
-	RunID     string
-	AccountID string
-	ProjectID string
-	Signal    agentoscore.Signal
+	planNodeRunTarget
+	Signal agentoscore.Signal
 }
 
 // SignalPlanNodeActivity delivers a non-control signal to one child run.
@@ -532,9 +547,5 @@ func (a *PlanActivities) SignalPlanNodeActivity(ctx context.Context, input *sign
 		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
 	}
 
-	return a.Runtime.Signal(ctx, agentos.RunRef{
-		RunID:     input.RunID,
-		AccountID: input.AccountID,
-		ProjectID: input.ProjectID,
-	}, &input.Signal)
+	return a.Runtime.Signal(ctx, input.runRef(), &input.Signal)
 }

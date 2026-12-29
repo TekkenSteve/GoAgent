@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	"github.com/TekkenSteve/GoAgent/agentos/core"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -559,9 +559,8 @@ func waitForPostgresAdmin(t *testing.T, admin *pgxpool.Pool) {
 	t.Fatal("postgres did not become ready")
 }
 
-// applyConversationMigrations runs the conversation schema migrations against
-// a fresh test database, in dependency order (the event-outbox table
-// references the conversation-events table).
+// applyConversationMigrations applies only the conversation module schema,
+// proving it runs independently of control, governance, and metering tables.
 func applyConversationMigrations(t *testing.T, isolatedURL string) {
 	t.Helper()
 
@@ -575,13 +574,12 @@ func applyConversationMigrations(t *testing.T, isolatedURL string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "migrations", "20261010000001_baseline.up.sql"))
-	if err != nil {
-		t.Fatalf("read baseline schema: %v", err)
-	}
+	if err := migrations.ApplySQL(ctx, migrations.SQLExecFunc(func(ctx context.Context, sql string) error {
+		_, err := pool.Exec(ctx, sql)
 
-	if _, err := pool.Exec(ctx, string(data)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+		return err
+	}), migrations.ModuleConversation); err != nil {
+		t.Fatalf("apply conversation schema: %v", err)
 	}
 }
 

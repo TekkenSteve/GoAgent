@@ -476,6 +476,1058 @@
                 }
             }
         },
+        "/agentos/catalog/skills": {
+            "get": {
+                "description": "Lists skill packages visible to the caller across global, account, project, and user scopes.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List visible skill packages",
+                "operationId": "agentos-list-skill-packages",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional scope filter (global|account|project|user)",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter to enabled packages only",
+                        "name": "only_enabled",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/response.AgentOSSkillPackage"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/bindings": {
+            "put": {
+                "description": "Binds a skill package (latest or pinned version) to a scope and target backend. Updates advance skill_manifest_rev for the next turn.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Create or update a skill binding",
+                "operationId": "agentos-upsert-skill-binding",
+                "parameters": [
+                    {
+                        "description": "Skill binding payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSUpsertSkillBinding"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillBinding"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/bindings/{binding_id}/rollback": {
+            "post": {
+                "description": "Atomically flips pinned_version back to previous_version so the next conversation turn rolls back cleanly.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Roll back a skill binding to its previous version",
+                "operationId": "agentos-rollback-skill-binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Skill Binding ID",
+                        "name": "binding_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Project context",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSRollbackSkillBinding"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillBinding"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/blobs/{sha256}": {
+            "get": {
+                "description": "Fetches raw tar.gz bytes by SHA-256 digest for backend CAS delta synchronization.",
+                "produces": [
+                    "application/gzip"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Download an immutable content-addressed skill blob",
+                "operationId": "agentos-download-skill-blob",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Content SHA-256 hex digest",
+                        "name": "sha256",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/import": {
+            "post": {
+                "description": "Verifies Ed25519 signature, decrypts AES-256-GCM envelope when encrypted, validates SKILL.md, and imports into the Skill Hub CAS.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Import a signed/encrypted .agpkg skill archive",
+                "operationId": "agentos-import-skill-agpkg",
+                "parameters": [
+                    {
+                        "description": "Base64-encoded .agpkg archive",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSImportAgpkg"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/manifest": {
+            "get": {
+                "description": "Merges global -\u003e account -\u003e project -\u003e user bindings and returns a deterministic skill_manifest_rev. Supports If-None-Match for zero-overhead 304 checks.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Resolve effective 4-tier skill manifest for a backend turn",
+                "operationId": "agentos-resolve-skill-manifest",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Target backend name (defaults to *)",
+                        "name": "backend_name",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSResolvedSkillManifest"
+                        }
+                    },
+                    "304": {
+                        "description": "Not Modified"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/catalog/skills/releases": {
+            "post": {
+                "description": "Publishes an immutable agentskills/v1 release (tar.gz or inline SKILL.md) into the Skill Hub content-addressed store.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Publish a skill release",
+                "operationId": "agentos-publish-skill-release",
+                "parameters": [
+                    {
+                        "description": "Skill release payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSPublishSkillRelease"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSSkillReleaseReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/approvals/callback": {
+            "post": {
+                "description": "Verifies OpenFGA channel:approve permission, resolves the pending GoAgent GovernedAction, and appends an immutable audit record.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Resolve GovernedAction approval from an interactive IM card",
+                "operationId": "agentos-channel-approval-callback",
+                "parameters": [
+                    {
+                        "description": "IM approval card callback payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSChannelApprovalCallback"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelApprovalResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/audits": {
+            "get": {
+                "description": "Returns append-only IM governance audit events alongside aggregated decision counters (dispatched, denied_authz, denied_unbound, denied_rate_limit, approvals).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List immutable IM audit events and permission monitoring summary",
+                "operationId": "agentos-list-channel-audits",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional decision filter",
+                        "name": "decision",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional binding filter",
+                        "name": "binding_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max rows (default 100, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelAuditReport"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/bindings": {
+            "get": {
+                "description": "Lists IM group and DM bindings for the authenticated tenant project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List IM group/DM bindings",
+                "operationId": "agentos-list-channel-bindings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional IM bot instance filter",
+                        "name": "instance_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/response.AgentOSChannelBinding"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Binds a specific IM group or DM (or wildcard) to an AgentOS backend, trigger rule, allowlist, and optional MCP profile.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Create or update an IM group/DM binding",
+                "operationId": "agentos-upsert-channel-binding",
+                "parameters": [
+                    {
+                        "description": "IM binding payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSUpsertChannelBinding"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelBinding"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/bindings/{binding_id}": {
+            "delete": {
+                "description": "Removes a channel binding and cleans up its OpenFGA relationship tuple.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Delete an IM group/DM binding",
+                "operationId": "agentos-delete-channel-binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Binding ID",
+                        "name": "binding_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/inbound": {
+            "post": {
+                "description": "Enforces fail-closed group/DM binding, trigger mode, OpenFGA + allowlist authorization, RPM rate limiting, thread linking, and immutable audit logging.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Receive normalized inbound IM message",
+                "operationId": "agentos-channel-inbound",
+                "parameters": [
+                    {
+                        "description": "Normalized inbound IM event",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSChannelInbound"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelInboundResult"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelInboundResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/channels/instances": {
+            "get": {
+                "description": "Lists configured IM bot instances belonging to the authenticated tenant and project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List IM bot instances",
+                "operationId": "agentos-list-channel-instances",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/response.AgentOSChannelInstance"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Registers an IM bot configured on Koishi+Satori or octop-gateway with tenant isolation and RPM rate limiting.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Register or update an IM bot instance",
+                "operationId": "agentos-upsert-channel-instance",
+                "parameters": [
+                    {
+                        "description": "IM bot instance definition",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSUpsertChannelInstance"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSChannelInstance"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/agentos/ledger": {
             "get": {
                 "description": "Query durable ledger entries for a tenant, process, resource, or kind.",
@@ -610,6 +1662,363 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/mcp/profiles": {
+            "get": {
+                "description": "Lists MCP Gateway profiles belonging to the authenticated tenant and project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List MCP Hub profiles",
+                "operationId": "agentos-list-mcp-profiles",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter to enabled profiles only",
+                        "name": "only_enabled",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/response.AgentOSMCPProfile"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Registers or updates an MCP Gateway profile (Bifrost, ContextForge, or custom) with tool allowlists and approval-required high-risk tool patterns.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Create or update an MCP Hub profile",
+                "operationId": "agentos-upsert-mcp-profile",
+                "parameters": [
+                    {
+                        "description": "MCP profile definition",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSUpsertMCPProfile"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSMCPProfile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/mcp/profiles/{profile_id}": {
+            "get": {
+                "description": "Fetches a single MCP Gateway profile scoped to the authenticated tenant and project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Get one MCP Hub profile",
+                "operationId": "agentos-get-mcp-profile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "MCP Profile ID",
+                        "name": "profile_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSMCPProfile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "Removes a tenant-scoped MCP Gateway profile and cleans up its authorization bindings.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Delete an MCP Hub profile",
+                "operationId": "agentos-delete-mcp-profile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "MCP Profile ID",
+                        "name": "profile_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/mcp/profiles/{profile_id}/evaluate": {
+            "post": {
+                "description": "Evaluates whether a tool call is allowed and whether it requires human approval; optionally creates a waiting_approval GovernedAction.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Evaluate an MCP tool call against profile policy",
+                "operationId": "agentos-evaluate-mcp-tool",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "MCP Profile ID",
+                        "name": "profile_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Tool evaluation payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSEvaluateMCPTool"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSMCPToolEvaluation"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSMCPToolEvaluation"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
@@ -1891,6 +3300,96 @@
                 }
             }
         },
+        "/agentos/runs/{run_id}/attempts": {
+            "get": {
+                "description": "One record per actual dispatch of the run, oldest first: the backend\ncalled, and the state the platform proved for that dispatch\n(dispatching / started / unknown / failed).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List AgentOS run dispatch attempts",
+                "operationId": "agentos-list-run-attempts",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/control.RunAttempt"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/runs/{run_id}/commands": {
+            "get": {
+                "description": "One record per stated control intent for the run, oldest\nfirst — the operation, its current state (accepted / delivered /\neffect_observed / unsupported / failed), and the phases' times.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "List AgentOS run control commands",
+                "operationId": "agentos-list-run-commands",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/control.RunCommand"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/agentos/runs/{run_id}/control": {
             "post": {
                 "description": "Send lifecycle control such as pause, resume, or cancel to an AgentOS run.",
@@ -1925,7 +3424,10 @@
                 ],
                 "responses": {
                     "202": {
-                        "description": "Accepted"
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/control.RunCommand"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
@@ -2159,6 +3661,150 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/control.RunStatus"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/usage-facts": {
+            "post": {
+                "description": "Persists immutable token and gateway-cost evidence (e.g. from Bifrost) scoped to the authenticated tenant. Identical replays converge idempotently.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Record an immutable LLM usage fact",
+                "operationId": "agentos-record-usage-fact",
+                "parameters": [
+                    {
+                        "description": "Immutable usage fact payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/request.AgentOSRecordUsageFact"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSUsageFactReceipt"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSUsageFactReceipt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/agentos/usage-facts/{fact_id}": {
+            "get": {
+                "description": "Fetches a previously recorded usage fact scoped to the authenticated tenant and project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agentos"
+                ],
+                "summary": "Get an immutable LLM usage fact",
+                "operationId": "agentos-get-usage-fact",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Usage Fact ID",
+                        "name": "fact_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.AgentOSStoredUsageFact"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
                         }
                     },
                     "404": {
@@ -2440,6 +4086,46 @@
                 "EdgeOnAlways"
             ]
         },
+        "control.EnvironmentManifest": {
+            "type": "object",
+            "properties": {
+                "golden_tag": {
+                    "description": "GoldenTag names a pre-warmed snapshot path. Using it is a runtime\ndecision (the tag must be published before CreateActor); recording it\nhere pins which snapshot family the environment accepts.",
+                    "type": "string"
+                },
+                "image_digest": {
+                    "description": "ImageDigest pins the environment image: \"sha256:\" followed by 64 hex\ncharacters. Required — an unpinned image is not a version.",
+                    "type": "string"
+                },
+                "image_repo": {
+                    "description": "ImageRepo is the human-readable repository the digest belongs to.\nInformational; the digest is the pin.",
+                    "type": "string"
+                },
+                "policy_ref": {
+                    "description": "PolicyRef references the policy the environment runs under (outbound\nrules, capability grants). The reference is recorded, not inlined —\npolicy text lives in the policy system.",
+                    "type": "string"
+                },
+                "preparation_version": {
+                    "description": "PreparationVersion pins the preparation and check tooling: the same\nmanifest with different check code is a different contract.",
+                    "type": "string"
+                },
+                "runtime": {
+                    "description": "Runtime identifies the runtime inside the image (toolchain major,\nlanguage version) — the thing wakeup probes and checks run against.",
+                    "type": "string"
+                },
+                "template_uid": {
+                    "description": "TemplateUID and TemplateVersion pin the Substrate template together:\na UID without a version points at whatever the provider latest-built,\nwhich is the same unpinnedness a floating tag has.",
+                    "type": "string"
+                },
+                "template_version": {
+                    "type": "string"
+                },
+                "volume_layout": {
+                    "description": "VolumeLayout versions the volume layout: mounts that move between\nlayouts are not the same environment.",
+                    "type": "string"
+                }
+            }
+        },
         "control.InputMapping": {
             "type": "object",
             "properties": {
@@ -2599,6 +4285,9 @@
             "type": "object",
             "properties": {
                 "spent_cents": {
+                    "type": "integer"
+                },
+                "spent_tokens": {
                     "type": "integer"
                 }
             }
@@ -2954,6 +4643,10 @@
                 },
                 "timeout_seconds": {
                     "type": "integer"
+                },
+                "token_budget": {
+                    "description": "TokenBudget caps the plan's total reported token spend across all node\nruns; 0 disables the axis. BudgetCents caps monetary spend the same way.\nEither axis trips the budget guard on its own.",
+                    "type": "integer"
                 }
             }
         },
@@ -3055,6 +4748,98 @@
                 },
                 "status": {
                     "$ref": "#/definitions/control.PlanNodeStatus"
+                }
+            }
+        },
+        "control.RunAttempt": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "description": "AccountID and ProjectID are the attempt's tenant scope — the same pair\nthe run carries, recorded with the dispatch so the record is readable\nand isolated on its own.",
+                    "type": "string"
+                },
+                "attempt_id": {
+                    "type": "string"
+                },
+                "backend": {
+                    "$ref": "#/definitions/control.BackendRef"
+                },
+                "backend_task_id": {
+                    "description": "BackendTaskID is the backend's own identifier for the dispatched work,\nwhen the backend provides one; empty when it does not.",
+                    "type": "string"
+                },
+                "dispatch_state": {
+                    "description": "DispatchState is one of the Attempt* states above.",
+                    "type": "string"
+                },
+                "dispatched_at": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "receipt_at": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "control.RunCommand": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "description": "AccountID and ProjectID are the command's tenant scope — the same pair\nthe run carries, recorded with the intent so the record is readable\nand isolated on its own.",
+                    "type": "string"
+                },
+                "actor_id": {
+                    "type": "string"
+                },
+                "command_id": {
+                    "type": "string"
+                },
+                "delivered_at": {
+                    "type": "string"
+                },
+                "idempotency_key": {
+                    "description": "IdempotencyKey, when the caller supplied one: the same key converges on\nthe same command.",
+                    "type": "string"
+                },
+                "operation": {
+                    "description": "Operation is the control intent: cancel, pause, or resume.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/core.ControlOperation"
+                        }
+                    ]
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason carries the refusal or failure cause for terminal states that\nhave one; empty otherwise.",
+                    "type": "string"
+                },
+                "requested_at": {
+                    "description": "RequestedAt is when the intent was accepted. DeliveredAt and SettledAt\ncarry the later phases' times, zero until they happened.",
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "settled_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "description": "State is one of the Command* states above.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
@@ -3211,6 +4996,14 @@
                 },
                 "backend": {
                     "$ref": "#/definitions/control.BackendRef"
+                },
+                "environment": {
+                    "description": "Environment optionally declares the pinned execution environment the\nrun demands (联合版本清单). Absent means the backend's own execution\ncontext — sandboxed execution is a declaration, never a default. When\npresent it must validate: acceptance refuses unpinned manifests rather\nthan dispatching into an environment nobody can reconstruct.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/control.EnvironmentManifest"
+                        }
+                    ]
                 },
                 "idempotency_key": {
                     "type": "string"
@@ -3744,6 +5537,10 @@
                 },
                 "approval_required": {
                     "type": "boolean"
+                },
+                "approval_timeout_seconds": {
+                    "description": "ApprovalTimeoutSeconds bounds how long the action may wait for an\napproval decision. Past the deadline a pending approval is rejected by\nthe system and the action is canceled: a governed action that can wait\nforever is a governance bypass, not a gate. Zero waits indefinitely.",
+                    "type": "integer"
                 },
                 "compensation_ref": {
                     "$ref": "#/definitions/process.LedgerDataRef"
@@ -4365,6 +6162,76 @@
                 }
             }
         },
+        "request.AgentOSChannelApprovalCallback": {
+            "type": "object",
+            "required": [
+                "action_id",
+                "binding_id",
+                "external_user_id"
+            ],
+            "properties": {
+                "action_id": {
+                    "type": "string"
+                },
+                "approved": {
+                    "type": "boolean"
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "external_user_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSChannelInbound": {
+            "type": "object",
+            "required": [
+                "chat_scope",
+                "external_chat_id",
+                "external_user_id",
+                "instance_id",
+                "text"
+            ],
+            "properties": {
+                "chat_scope": {
+                    "type": "string"
+                },
+                "continue_active_run": {
+                    "type": "boolean"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "external_chat_id": {
+                    "type": "string"
+                },
+                "external_thread_id": {
+                    "type": "string"
+                },
+                "external_user_id": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "mentioned_bot": {
+                    "type": "boolean"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
         "request.AgentOSControl": {
             "type": "object",
             "required": [
@@ -4384,6 +6251,42 @@
                     "$ref": "#/definitions/core.ControlOperation"
                 },
                 "requested_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSEvaluateMCPTool": {
+            "type": "object",
+            "required": [
+                "project_id",
+                "tool_name"
+            ],
+            "properties": {
+                "action_id": {
+                    "type": "string"
+                },
+                "approval_timeout_seconds": {
+                    "type": "integer"
+                },
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "intent": {
+                    "type": "string"
+                },
+                "process_id": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "request_approval": {
+                    "type": "boolean"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "tool_name": {
                     "type": "string"
                 }
             }
@@ -4428,6 +6331,24 @@
                     "type": "string"
                 },
                 "trace_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSImportAgpkg": {
+            "type": "object",
+            "required": [
+                "archive_b64",
+                "project_id"
+            ],
+            "properties": {
+                "archive_b64": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
                     "type": "string"
                 }
             }
@@ -4490,6 +6411,132 @@
                 }
             }
         },
+        "request.AgentOSPublishSkillRelease": {
+            "type": "object",
+            "required": [
+                "project_id",
+                "scope",
+                "slug",
+                "version"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "manifest_json": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "skill_md": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "tar_gz_b64": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSRecordUsageFact": {
+            "type": "object",
+            "required": [
+                "fact_id",
+                "invocation_id",
+                "model",
+                "operation_id",
+                "pricing_state",
+                "project_id",
+                "provider",
+                "raw_usage",
+                "run_id"
+            ],
+            "properties": {
+                "amount_nano_usd": {
+                    "type": "integer"
+                },
+                "fact_id": {
+                    "type": "string"
+                },
+                "invocation_id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operation_id": {
+                    "type": "string"
+                },
+                "plan_id": {
+                    "type": "string"
+                },
+                "price_version": {
+                    "type": "string"
+                },
+                "pricing_state": {
+                    "type": "string",
+                    "enum": [
+                        "priced",
+                        "unpriced"
+                    ]
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "provider_request_id": {
+                    "type": "string"
+                },
+                "raw_cost_decimal": {
+                    "type": "string"
+                },
+                "raw_usage": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSRollbackSkillBinding": {
+            "type": "object",
+            "required": [
+                "project_id"
+            ],
+            "properties": {
+                "project_id": {
+                    "type": "string"
+                }
+            }
+        },
         "request.AgentOSSignal": {
             "type": "object",
             "required": [
@@ -4525,12 +6572,18 @@
                 "backend": {
                     "$ref": "#/definitions/control.BackendRef"
                 },
+                "environment": {
+                    "$ref": "#/definitions/control.EnvironmentManifest"
+                },
                 "idempotency_key": {
                     "type": "string"
                 },
                 "input": {
                     "type": "object",
                     "additionalProperties": {}
+                },
+                "mcp_profile_id": {
+                    "type": "string"
                 },
                 "metadata": {
                     "type": "object",
@@ -4558,6 +6611,745 @@
                 },
                 "user_message": {
                     "type": "string"
+                }
+            }
+        },
+        "request.AgentOSUpsertChannelBinding": {
+            "type": "object",
+            "required": [
+                "binding_id",
+                "chat_scope",
+                "instance_id",
+                "project_id",
+                "target_backend_kind",
+                "target_backend_name"
+            ],
+            "properties": {
+                "agent_id": {
+                    "type": "string"
+                },
+                "allowed_user_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "chat_scope": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "external_chat_id": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "mcp_profile_id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "model_ref": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "system_prompt": {
+                    "type": "string"
+                },
+                "target_backend_kind": {
+                    "type": "string"
+                },
+                "target_backend_name": {
+                    "type": "string"
+                },
+                "trigger_mode": {
+                    "type": "string"
+                },
+                "trigger_prefix": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSUpsertChannelInstance": {
+            "type": "object",
+            "required": [
+                "bot_name",
+                "instance_id",
+                "platform",
+                "project_id"
+            ],
+            "properties": {
+                "bot_name": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "external_bot_id": {
+                    "type": "string"
+                },
+                "gateway_endpoint": {
+                    "type": "string"
+                },
+                "gateway_kind": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "rate_limit_rpm": {
+                    "type": "integer"
+                }
+            }
+        },
+        "request.AgentOSUpsertMCPProfile": {
+            "type": "object",
+            "required": [
+                "gateway_endpoint",
+                "name",
+                "profile_id",
+                "project_id"
+            ],
+            "properties": {
+                "allowed_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "approval_required_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "gateway_endpoint": {
+                    "type": "string"
+                },
+                "gateway_kind": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "profile_id": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "virtual_key_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "request.AgentOSUpsertSkillBinding": {
+            "type": "object",
+            "required": [
+                "binding_id",
+                "project_id",
+                "scope",
+                "skill_id"
+            ],
+            "properties": {
+                "binding_id": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "pinned_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "target_backend": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSChannelApprovalResult": {
+            "type": "object",
+            "properties": {
+                "action_status": {
+                    "$ref": "#/definitions/process.GovernedActionStatus"
+                },
+                "audit_event_id": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSChannelAuditEvent": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "action_id": {
+                    "type": "string"
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "chat_scope": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "event_kind": {
+                    "type": "string"
+                },
+                "external_chat_id": {
+                    "type": "string"
+                },
+                "external_user_id": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSChannelAuditReport": {
+            "type": "object",
+            "properties": {
+                "counts_by_decision": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.AgentOSChannelAuditEvent"
+                    }
+                }
+            }
+        },
+        "response.AgentOSChannelBinding": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "agent_id": {
+                    "type": "string"
+                },
+                "allowed_user_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "chat_scope": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "external_chat_id": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "mcp_profile_id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "model_ref": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "system_prompt": {
+                    "type": "string"
+                },
+                "target_backend_kind": {
+                    "type": "string"
+                },
+                "target_backend_name": {
+                    "type": "string"
+                },
+                "trigger_mode": {
+                    "type": "string"
+                },
+                "trigger_prefix": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSChannelInboundResult": {
+            "type": "object",
+            "properties": {
+                "audit_event_id": {
+                    "type": "string"
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "signaled": {
+                    "type": "boolean"
+                },
+                "thread_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSChannelInstance": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "bot_name": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "external_bot_id": {
+                    "type": "string"
+                },
+                "gateway_endpoint": {
+                    "type": "string"
+                },
+                "gateway_kind": {
+                    "type": "string"
+                },
+                "instance_id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "rate_limit_rpm": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSMCPProfile": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "allowed_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "approval_required_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "gateway_endpoint": {
+                    "type": "string"
+                },
+                "gateway_kind": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "profile_id": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "virtual_key_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSMCPToolEvaluation": {
+            "type": "object",
+            "properties": {
+                "allowed": {
+                    "type": "boolean"
+                },
+                "governed_action": {
+                    "$ref": "#/definitions/process.GovernedActionStatus"
+                },
+                "profile_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "requires_approval": {
+                    "type": "boolean"
+                },
+                "tool_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSResolvedSkill": {
+            "type": "object",
+            "properties": {
+                "blob_path": {
+                    "type": "string"
+                },
+                "content_sha256": {
+                    "type": "string"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSResolvedSkillManifest": {
+            "type": "object",
+            "properties": {
+                "manifest_rev": {
+                    "type": "string"
+                },
+                "skills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.AgentOSResolvedSkill"
+                    }
+                },
+                "target_backend": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillBinding": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "binding_id": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "owner_user_id": {
+                    "type": "string"
+                },
+                "pinned_version": {
+                    "type": "string"
+                },
+                "previous_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "target_backend": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillPackage": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "latest_version": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner_user_id": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSSkillReleaseReceipt": {
+            "type": "object",
+            "properties": {
+                "package": {
+                    "$ref": "#/definitions/response.AgentOSSkillPackage"
+                },
+                "replay": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "$ref": "#/definitions/response.AgentOSSkillVersion"
+                }
+            }
+        },
+        "response.AgentOSSkillVersion": {
+            "type": "object",
+            "properties": {
+                "content_sha256": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "encrypted": {
+                    "type": "boolean"
+                },
+                "instructions_summary": {
+                    "type": "string"
+                },
+                "manifest_json": {
+                    "type": "object"
+                },
+                "published_by": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "skill_id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "version_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSStoredUsageFact": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "type": "string"
+                },
+                "amount_nano_usd": {
+                    "type": "integer"
+                },
+                "fact_id": {
+                    "type": "string"
+                },
+                "invocation_id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operation_id": {
+                    "type": "string"
+                },
+                "plan_id": {
+                    "type": "string"
+                },
+                "price_version": {
+                    "type": "string"
+                },
+                "pricing_state": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "provider_request_id": {
+                    "type": "string"
+                },
+                "raw_cost_decimal": {
+                    "type": "string"
+                },
+                "raw_usage": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "recorded_at": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.AgentOSUsageFactReceipt": {
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "$ref": "#/definitions/response.AgentOSStoredUsageFact"
+                },
+                "replay": {
+                    "type": "boolean"
                 }
             }
         },

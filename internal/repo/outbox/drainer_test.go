@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -218,4 +219,56 @@ func TestRun_StopsOnContextCancellation(t *testing.T) {
 	source := &fakeSource{}
 
 	require.NoError(t, newTestDrainer(t, source, &fakePublisher{}, WithInterval(time.Millisecond)).Run(ctx))
+}
+
+// TestDrainOnce_ExternalizesOversizedFacts locks the drainer's side of
+// claim-check: a drainer with an externalizer publishes a referenced
+// envelope for an oversized fact and the inline envelope for everything
+// else, in the same pass.
+func TestDrainOnce_ExternalizesOversizedFacts(t *testing.T) {
+	t.Parallel()
+
+	oversized := oversizedPending(t)
+	source := &fakeSource{pending: []Pending{
+		*oversized,
+		{ID: "2", Domain: eventlog.DomainRunTimeline, Key: "run-2", Payload: inlineEnvelope(t)},
+	}}
+	publisher := &fakePublisher{}
+	externalizer, err := NewPayloadExternalizer(newFakeBlobStore(), 300)
+	require.NoError(t, err)
+
+	drainer := newTestDrainer(t, source, publisher, WithPayloadExternalizer(externalizer))
+
+	result, err := drainer.DrainOnce(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Published)
+
+	require.Len(t, publisher.records, 2)
+
+	externalized, err := eventlog.DecodeEnvelope(publisher.records[0].Value)
+	require.NoError(t, err)
+	require.NotNil(t, externalized.PayloadRef, "the oversized fact must travel as a reference")
+	require.Empty(t, externalized.Payload)
+
+	inline, err := eventlog.DecodeEnvelope(publisher.records[1].Value)
+	require.NoError(t, err)
+	require.Nil(t, inline.PayloadRef)
+	require.NotEmpty(t, inline.Payload)
+}
+
+// inlineEnvelope builds a small valid envelope for the inline-fact case.
+func inlineEnvelope(t *testing.T) []byte {
+	t.Helper()
+
+	envelope := eventlog.Envelope{
+		EventID:   "evt-2",
+		EventType: "RUN_STARTED",
+		Entity:    eventlog.EntityRef{Kind: "run", ID: "run-2"},
+		Payload:   json.RawMessage(`{"run_id":"run-2"}`),
+	}
+
+	value, err := envelope.Encode()
+	require.NoError(t, err)
+
+	return value
 }

@@ -5,7 +5,7 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
-	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,10 +19,6 @@ func testAgentFWTaskQueues() TaskQueues {
 		PlanActivity:    queues.PlanActivity,
 		ProcessControl:  queues.ProcessControl,
 		ProcessActivity: queues.ProcessActivity,
-		NativeControl:   queues.NativeControl,
-		NativeLLM:       queues.NativeLLM,
-		NativeTool:      queues.NativeTool,
-		Stream:          queues.Stream,
 		Nexus:           queues.Nexus,
 	}
 }
@@ -99,7 +95,7 @@ func TestTemporalConfigCarriesNexusPeers(t *testing.T) {
 
 	peers := map[string]string{"townb": "agentos-townb"}
 
-	config := temporalConfig(&RuntimeConfig{
+	config := temporalConfig(&BackboneConfig{
 		TemporalAddress:    "temporal:7233",
 		TemporalTaskQueues: testAgentFWTaskQueues(),
 		NexusEndpoint:      "agentos-local",
@@ -111,6 +107,6 @@ func TestTemporalConfigCarriesNexusPeers(t *testing.T) {
 
 	// A deployment with no peers keeps the framework's nil map, so nothing
 	// downstream has to distinguish "empty" from "absent".
-	empty := temporalConfig(&RuntimeConfig{TemporalAddress: "temporal:7233"})
+	empty := temporalConfig(&BackboneConfig{TemporalAddress: "temporal:7233"})
 	require.Empty(t, empty.NexusPeers)
 }

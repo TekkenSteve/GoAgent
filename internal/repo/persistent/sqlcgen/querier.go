@@ -9,6 +9,15 @@ import (
 )
 
 type Querier interface {
+	// Run command acceptance and settlement. The (run, key) partial unique index
+	// is the claim: INSERT ... ON CONFLICT DO NOTHING means exactly one accept per
+	// stated intent, and the guarded UPDATEs mean a settled command cannot be
+	// rewritten late.
+	// AcceptRunCommand inserts the durable intent. Zero rows means a command
+	// already exists for this (run, key) — the caller reads it and reconciles.
+	// Unkeyed requests carry '' and never conflict (the partial index excludes
+	// them), so each is the distinct intent it is.
+	AcceptRunCommand(ctx context.Context, arg AcceptRunCommandParams) (int64, error)
 	// AdvancePlanEventSequence publishes the sequence number the locked append
 	// handed out.
 	AdvancePlanEventSequence(ctx context.Context, arg AdvancePlanEventSequenceParams) error
@@ -50,6 +59,18 @@ type Querier interface {
 	// NOTHING plus RETURNING means no row comes back when the key already
 	// exists, and the caller then reads the stored status instead.
 	ClaimGovernedActionStatusUpdate(ctx context.Context, arg ClaimGovernedActionStatusUpdateParams) ([]byte, error)
+	// Run attempt claims and receipts. The attempt id is the claim: INSERT ...
+	// ON CONFLICT DO NOTHING means exactly one writer claims a dispatch, and the
+	// guarded UPDATEs mean a settled attempt cannot be overwritten late.
+	// ClaimRunAttempt inserts the dispatch intent. Zero rows means the attempt
+	// already exists — the caller reads it and reconciles; it never re-dispatches
+	// blindly.
+	ClaimRunAttempt(ctx context.Context, arg ClaimRunAttemptParams) (int64, error)
+	// ClaimRunDispatches claims a batch and reads each claimed row's spec. The
+	// lease is the claim: a row is not re-claimed until its lease lapses, so a
+	// crash mid-redrive is covered by the lease expiring — at-least-once, never
+	// at-most-once.
+	ClaimRunDispatches(ctx context.Context, arg ClaimRunDispatchesParams) ([]ClaimRunDispatchesRow, error)
 	// ClaimRunOutboxFacts claims a batch and reads the fact each claimed row
 	// references, plus the run's registration for the tenant. Four decisions are
 	// load-bearing here:
@@ -78,30 +99,46 @@ type Querier interface {
 	// plus RETURNING means no row comes back when the key already exists, and
 	// the caller then reads the stored status instead.
 	ClaimWorksetStatusUpdate(ctx context.Context, arg ClaimWorksetStatusUpdateParams) ([]byte, error)
-	// DeductCreditBalance decrements the balance under its own guard: the WHERE
-	// clause is the sufficiency check, so zero affected rows means the balance
-	// was too low. The version bump keeps optimistic locking honest for readers.
-	DeductCreditBalance(ctx context.Context, arg DeductCreditBalanceParams) (int64, error)
-	// DeleteAgent removes an agent and, by foreign key, its versions.
-	DeleteAgent(ctx context.Context, agentID string) error
+	// CompareAndSwapGovernedActionProjection atomically checks the complete prior document.
+	// The deadline uses database wall time after lock acquisition, not a client timestamp.
+	CompareAndSwapGovernedActionProjection(ctx context.Context, arg CompareAndSwapGovernedActionProjectionParams) (int64, error)
+	// CompleteRunDispatch drops the row whose dispatch settled. A row exists
+	// exactly while its acceptance still owes a dispatch.
+	CompleteRunDispatch(ctx context.Context, runID string) (int64, error)
+	CountChannelAuditEventsByDecision(ctx context.Context, arg CountChannelAuditEventsByDecisionParams) ([]CountChannelAuditEventsByDecisionRow, error)
+	CountUsageFacts(ctx context.Context, accountID string) (int64, error)
+	// DeferRunDispatch records a failed redrive and parks the row behind the
+	// supplied backoff. The backoff is the caller's: it knows whether the
+	// failure was a lease-gated unknown (wait out the dispatch lease) or a
+	// backend refusal.
+	DeferRunDispatch(ctx context.Context, arg DeferRunDispatchParams) (int64, error)
+	DeleteChannelBinding(ctx context.Context, arg DeleteChannelBindingParams) (int64, error)
+	DeleteMCPProfile(ctx context.Context, arg DeleteMCPProfileParams) (int64, error)
 	// DeletePlanNodesByPlanID removes every node of a plan; the caller uses it
 	// when a snapshot carries no nodes.
 	DeletePlanNodesByPlanID(ctx context.Context, planID string) error
 	// DeletePlanNodesNotIn removes the nodes a snapshot dropped, keeping the
 	// ones it still carries.
 	DeletePlanNodesNotIn(ctx context.Context, arg DeletePlanNodesNotInParams) error
-	// DeleteWorkflowTemplate removes a template the account owns. A foreign id
-	// removes nothing, which the caller reports as not found.
-	DeleteWorkflowTemplate(ctx context.Context, arg DeleteWorkflowTemplateParams) (int64, error)
+	// Run dispatch outbox: acceptance writes, dispatch completion drops, the
+	// relay re-drives what remains. Claiming follows the run event outbox's
+	// discipline: FOR UPDATE SKIP LOCKED keeps two relays off the same row, the
+	// lease parks an in-flight row until it lapses, and readiness is ordered so
+	// the oldest acceptance is re-driven first.
+	// EnqueueRunDispatch records the acceptance's dispatch intent. The run id is
+	// the identity: a replayed acceptance converges on the one row instead of
+	// queueing a second dispatch.
+	EnqueueRunDispatch(ctx context.Context, arg EnqueueRunDispatchParams) (int64, error)
 	// EnqueueRunEventOutbox records a stored event's publication intent. The
 	// outbox row is a claim check — the event's identity and nothing else — and
 	// the conflict clause keeps a replayed append from queueing a fact that is
 	// already queued or already published.
 	EnqueueRunEventOutbox(ctx context.Context, arg EnqueueRunEventOutboxParams) error
-	// GetAgent loads one agent by ID.
-	GetAgent(ctx context.Context, agentID string) (Agent, error)
-	// GetAgentVersion loads one version snapshot by ID.
-	GetAgentVersion(ctx context.Context, versionID string) (AgentVersion, error)
+	// ExpireGovernedApproval conditionally cancels one expired action: the write
+	// applies only while the action still waits for approval past its deadline,
+	// so a concurrent human decision always wins over the sweep. Zero affected
+	// rows means the precondition no longer held.
+	ExpireGovernedApproval(ctx context.Context, arg ExpireGovernedApprovalParams) (int64, error)
 	// GetArtifactByID loads one artifact's metadata by ID.
 	GetArtifactByID(ctx context.Context, artifactID string) (GetArtifactByIDRow, error)
 	// The node/run ownership join lives in queries/plan.sql as
@@ -134,12 +171,9 @@ type Querier interface {
 	// GetCapabilityByName loads the declaration registered for a backend and
 	// capability name.
 	GetCapabilityByName(ctx context.Context, arg GetCapabilityByNameParams) ([]byte, error)
-	// Prepaid credit accounts and their ledger. Money moves in whole
-	// transactions: the balance changes and the ledger row is written by the same
-	// repo call, with the amount's sign carrying the direction.
-	// GetCreditAccount reads an account's balance. Absence is not an error: an
-	// account with no row has a zero balance.
-	GetCreditAccount(ctx context.Context, accountID string) (GetCreditAccountRow, error)
+	GetChannelBinding(ctx context.Context, arg GetChannelBindingParams) (ChannelBinding, error)
+	GetChannelInstance(ctx context.Context, arg GetChannelInstanceParams) (ChannelInstance, error)
+	GetChannelThreadLink(ctx context.Context, arg GetChannelThreadLinkParams) (ChannelThreadLink, error)
 	// GetGovernedActionByID loads an action's spec and status documents by id.
 	GetGovernedActionByID(ctx context.Context, actionID string) (GetGovernedActionByIDRow, error)
 	// GetGovernedActionByIdempotencyKey resolves an action through its
@@ -153,6 +187,7 @@ type Querier interface {
 	// GetLedgerEntryByIdempotencyKey resolves an entry through its tenant-scoped
 	// idempotency key, so a replayed append finds the original.
 	GetLedgerEntryByIdempotencyKey(ctx context.Context, arg GetLedgerEntryByIdempotencyKeyParams) ([]byte, error)
+	GetMCPProfile(ctx context.Context, arg GetMCPProfileParams) (McpProfile, error)
 	// GetPlanByIdempotencyKey resolves a plan through its tenant-scoped
 	// idempotency key, so a replayed create finds the original.
 	GetPlanByIdempotencyKey(ctx context.Context, arg GetPlanByIdempotencyKeyParams) (GetPlanByIdempotencyKeyRow, error)
@@ -203,6 +238,8 @@ type Querier interface {
 	// GetProcessStatusByIdempotencyKey resolves a status update through its
 	// tenant-scoped idempotency key.
 	GetProcessStatusByIdempotencyKey(ctx context.Context, arg GetProcessStatusByIdempotencyKeyParams) ([]byte, error)
+	// GetRunAttempt loads one attempt row.
+	GetRunAttempt(ctx context.Context, attemptID string) (GetRunAttemptRow, error)
 	// Run backend ownership: which backend kind and name owns each run, keyed by
 	// run id and deduplicated per tenant by idempotency key. The run/event outbox
 	// claim joins this table for the tenant, so resolution here is on the
@@ -214,12 +251,14 @@ type Querier interface {
 	// GetRunBackendIndexByIdempotencyKey resolves an ownership row through the
 	// tenant-scoped idempotency key, so a replayed bind finds its original run.
 	GetRunBackendIndexByIdempotencyKey(ctx context.Context, arg GetRunBackendIndexByIdempotencyKeyParams) (GetRunBackendIndexByIdempotencyKeyRow, error)
-	// GetWorkflowTemplate loads one template by ID.
-	// GetWorkflowTemplate reads a template by id, scoped to its owning account. The
-	// account is part of the lookup rather than a check afterwards: a foreign id
-	// answers "not found", which is the same answer a nonexistent id gets, so the
-	// read cannot even confirm that someone else's template exists.
-	GetWorkflowTemplate(ctx context.Context, arg GetWorkflowTemplateParams) (WorkflowTemplate, error)
+	// GetRunCommand loads one command row.
+	GetRunCommand(ctx context.Context, commandID string) (GetRunCommandRow, error)
+	GetSkillBindingByID(ctx context.Context, bindingID string) (SkillBinding, error)
+	GetSkillPackageByID(ctx context.Context, skillID string) (SkillPackage, error)
+	GetSkillPackageByScopeSlug(ctx context.Context, arg GetSkillPackageByScopeSlugParams) (SkillPackage, error)
+	GetSkillVersion(ctx context.Context, arg GetSkillVersionParams) (SkillVersion, error)
+	GetSkillVersionByDigest(ctx context.Context, arg GetSkillVersionByDigestParams) (SkillVersion, error)
+	GetUsageFact(ctx context.Context, arg GetUsageFactParams) (UsageFact, error)
 	// GetWorksetByID loads a workset's spec and status documents by id.
 	GetWorksetByID(ctx context.Context, worksetID string) (GetWorksetByIDRow, error)
 	// GetWorksetByIdempotencyKey resolves a workset through its tenant-scoped
@@ -229,13 +268,6 @@ type Querier interface {
 	GetWorksetChunkStatus(ctx context.Context, arg GetWorksetChunkStatusParams) ([]byte, error)
 	// GetWorksetStatusUpdate loads the status a prior idempotent update stored.
 	GetWorksetStatusUpdate(ctx context.Context, arg GetWorksetStatusUpdateParams) ([]byte, error)
-	// Agent definitions and their version snapshots.
-	// InsertAgent creates an agent definition. The ID is minted by the database,
-	// and a new agent is never the account default — promotion happens through a
-	// later update.
-	InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent, error)
-	// InsertAgentVersion stores one version snapshot.
-	InsertAgentVersion(ctx context.Context, arg InsertAgentVersionParams) error
 	// Plan artifacts: metadata rows in Postgres, payload bytes in a blob store;
 	// the URI column is the pointer between them.
 	// InsertArtifact publishes metadata. ON CONFLICT DO NOTHING plus RETURNING
@@ -247,9 +279,7 @@ type Querier interface {
 	// caller's replay case, resolved through the idempotency key against the
 	// stored record.
 	InsertAuditRecord(ctx context.Context, arg InsertAuditRecordParams) error
-	// InsertCreditLedger records one money movement; the caller passes the amount
-	// with its sign (negative for usage, positive for top-up).
-	InsertCreditLedger(ctx context.Context, arg InsertCreditLedgerParams) (CreditLedger, error)
+	InsertChannelAuditEvent(ctx context.Context, arg InsertChannelAuditEventParams) (ChannelAuditEvent, error)
 	// Governed actions: spec and status projections with idempotent status
 	// updates, the same shape as worksets (see queries/workset.sql).
 	// InsertGovernedAction persists a new action projection and returns the
@@ -282,12 +312,8 @@ type Querier interface {
 	// same event, so a replay conflict is success rather than an error. :execrows
 	// distinguishes a stored row from a replayed one.
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (int64, error)
-	// InsertUsageRecord persists one LLM usage record for audit and billing
-	// history.
-	InsertUsageRecord(ctx context.Context, arg InsertUsageRecordParams) error
-	// Workflow templates: named team specs an account can instantiate.
-	// InsertWorkflowTemplate creates a template and returns the stored row.
-	InsertWorkflowTemplate(ctx context.Context, arg InsertWorkflowTemplateParams) (WorkflowTemplate, error)
+	InsertSkillVersion(ctx context.Context, arg InsertSkillVersionParams) (SkillVersion, error)
+	InsertUsageFact(ctx context.Context, arg InsertUsageFactParams) (UsageFact, error)
 	// Batch worksets: spec and status projections with idempotent status
 	// updates and chunk results. The spec/status pair is the projection; the
 	// workset_status_updates and workset_chunk_results tables are the
@@ -303,10 +329,7 @@ type Querier interface {
 	// LatestAuditRowHash returns the tenant's most recent chain hash, which is the
 	// predecessor of the next row. Empty when the tenant has no chained row yet.
 	LatestAuditRowHash(ctx context.Context, arg LatestAuditRowHashParams) (string, error)
-	// ListAgentVersions returns an agent's snapshots newest first.
-	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
-	// ListAgentsByAccount returns an account's agents newest first.
-	ListAgentsByAccount(ctx context.Context, accountID string) ([]Agent, error)
+	ListActiveBindingsForTurn(ctx context.Context, arg ListActiveBindingsForTurnParams) ([]ListActiveBindingsForTurnRow, error)
 	// ListArtifacts pages a plan scope's artifacts oldest-first. Optional filters
 	// are empty-string-means-absent; a NULL row_limit is LIMIT ALL.
 	ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([]ListArtifactsRow, error)
@@ -318,15 +341,24 @@ type Querier interface {
 	// compares against the COALESCEd empty string so absent stays absent; a NULL
 	// row_limit is LIMIT ALL.
 	ListAuditRecords(ctx context.Context, arg ListAuditRecordsParams) ([]ListAuditRecordsRow, error)
-	// ListCreditHistory pages an account's ledger newest-first.
-	ListCreditHistory(ctx context.Context, arg ListCreditHistoryParams) ([]CreditLedger, error)
+	ListChannelAuditEvents(ctx context.Context, arg ListChannelAuditEventsParams) ([]ChannelAuditEvent, error)
+	ListChannelBindings(ctx context.Context, arg ListChannelBindingsParams) ([]ChannelBinding, error)
+	ListChannelInstances(ctx context.Context, arg ListChannelInstancesParams) ([]ChannelInstance, error)
 	// ListGovernedActions pages action statuses newest-first inside a tenant,
 	// with the same empty-string-means-absent filters as ListWorksets.
 	ListGovernedActions(ctx context.Context, arg ListGovernedActionsParams) ([][]byte, error)
+	// ListGovernedActionsApprovalExpired sweeps actions still waiting for
+	// approval past their configured deadline. No tenant filter: the expiry
+	// sweep is a system concern. The deadline anchors on updated_at — the moment
+	// the action entered waiting_approval, since no transition touches a waiting
+	// action without leaving that state — and the timeout lives in the spec
+	// document the projection row stores.
+	ListGovernedActionsApprovalExpired(ctx context.Context, arg ListGovernedActionsApprovalExpiredParams) ([]ListGovernedActionsApprovalExpiredRow, error)
 	// ListLedgerEntries pages a tenant's entries by sequence ascending, starting
 	// after the given sequence. Optional filters are empty-string-means-absent; a
 	// NULL row_limit is LIMIT ALL.
 	ListLedgerEntries(ctx context.Context, arg ListLedgerEntriesParams) ([][]byte, error)
+	ListMCPProfiles(ctx context.Context, arg ListMCPProfilesParams) ([]McpProfile, error)
 	// ListPlanEvents pages a plan's events by sequence ascending, starting after
 	// the given sequence. The optional node and run filters are
 	// empty-string-means-absent; a NULL row_limit is LIMIT ALL.
@@ -355,18 +387,29 @@ type Querier interface {
 	// plan/account/project/action filters are empty-string-means-absent; a NULL
 	// row_limit is LIMIT ALL.
 	ListRecoverablePlanCommands(ctx context.Context, arg ListRecoverablePlanCommandsParams) ([]PlanCommand, error)
+	// ListRunAttempts loads a run's attempts oldest-first: attempt ids derive
+	// from the run id and a dispatch ordinal, so lexical order is dispatch order.
+	ListRunAttempts(ctx context.Context, runID string) ([]ListRunAttemptsRow, error)
+	// ListRunCommands loads a run's commands oldest-first.
+	ListRunCommands(ctx context.Context, runID string) ([]ListRunCommandsRow, error)
+	// ListRunCommandsInState loads a run's commands in one state — the
+	// observation path reads the delivered ones it may settle.
+	ListRunCommandsInState(ctx context.Context, arg ListRunCommandsInStateParams) ([]ListRunCommandsInStateRow, error)
 	// ListRunEvents reads a run's projected milestones in sequence order,
 	// resuming after a cursor. This is the run's authoritative history: the same
 	// durable timeline the projector wrote, minus the transient byte deltas that
 	// only ever live in the bus history window.
 	ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([]ListRunEventsRow, error)
-	// ListWorkflowTemplatesByAccount returns an account's templates newest first.
-	ListWorkflowTemplatesByAccount(ctx context.Context, accountID string) ([]WorkflowTemplate, error)
+	ListSkillVersions(ctx context.Context, skillID string) ([]SkillVersion, error)
+	ListVisibleSkillPackages(ctx context.Context, arg ListVisibleSkillPackagesParams) ([]SkillPackage, error)
 	// ListWorksets pages workset statuses newest-first inside a tenant. Optional
 	// filters are empty-string-means-absent: an empty narg disables the
 	// predicate, preserving the caller's filter semantics. A NULL row_limit is
 	// LIMIT ALL.
 	ListWorksets(ctx context.Context, arg ListWorksetsParams) ([][]byte, error)
+	LockAuditChainTenant(ctx context.Context, lockKey int64) error
+	// LockGovernedActionProjection serializes transitions before wall-clock deadline checks.
+	LockGovernedActionProjection(ctx context.Context, arg LockGovernedActionProjectionParams) (string, error)
 	// LockPlanEventSequence takes the plan row lock that serializes event
 	// appends and returns the current sequence plus the tenant scope.
 	LockPlanEventSequence(ctx context.Context, planID string) (LockPlanEventSequenceRow, error)
@@ -386,6 +429,20 @@ type Querier interface {
 	// still unpublished, so an outbox that is being drained stays bounded and an
 	// empty outbox is the whole delivery state.
 	MarkConversationOutboxPublished(ctx context.Context, eventIds []string) error
+	// MarkRunCommandDelivered moves an accepted command to delivered. The state
+	// guard is the protocol: a refused or failed command cannot be delivered
+	// late, and a duplicate delivery settles idempotently.
+	MarkRunCommandDelivered(ctx context.Context, commandID string) (int64, error)
+	// MarkRunCommandEffectObserved settles a delivered command whose effect the
+	// backend's observable state showed. Only observation reaches it; a
+	// duplicate observation settles idempotently.
+	MarkRunCommandEffectObserved(ctx context.Context, commandID string) (int64, error)
+	// MarkRunCommandFailed records a failed handoff. Idempotent on its own
+	// terminal state.
+	MarkRunCommandFailed(ctx context.Context, arg MarkRunCommandFailedParams) (int64, error)
+	// MarkRunCommandUnsupported records a capability refusal. Idempotent on its
+	// own terminal state.
+	MarkRunCommandUnsupported(ctx context.Context, arg MarkRunCommandUnsupportedParams) (int64, error)
 	// MarkRunOutboxFailed records a failed attempt and defers the row by the
 	// supplied backoff, computed against the database clock the readiness
 	// comparison uses.
@@ -393,23 +450,41 @@ type Querier interface {
 	// MarkRunOutboxPublished drops the rows whose publish succeeded. There is no
 	// published flag: a row exists exactly while its fact is still unpublished.
 	MarkRunOutboxPublished(ctx context.Context, eventIds []string) error
+	MatchChannelBindings(ctx context.Context, arg MatchChannelBindingsParams) ([]ChannelBinding, error)
+	// ReclaimFailedRunAttempt moves a definitively refused attempt back to
+	// dispatching so the same identity is re-dispatched. The WHERE guard keeps
+	// every other state untouched: started/dispatching/unknown attempts are not
+	// claimable.
+	ReclaimFailedRunAttempt(ctx context.Context, attemptID string) (int64, error)
 	// RecordPlanMetric appends one metric sample. DO NOTHING keeps the first
 	// sample for an identity; zero affected rows means the identity already
 	// exists and the caller resolves the collision through the key.
 	RecordPlanMetric(ctx context.Context, arg RecordPlanMetricParams) (int64, error)
+	// RecordRunAttemptFailed settles a dispatching attempt as definitively
+	// refused before any execution existed. A probe-confirmed absence resolves an
+	// unknown attempt the same way — the outcome is settled, only late. A
+	// duplicate failure for an already-failed attempt is the same fact twice and
+	// settles idempotently.
+	RecordRunAttemptFailed(ctx context.Context, attemptID string) (int64, error)
+	// RecordRunAttemptReceipt settles a dispatching or unknown attempt as
+	// started. The state guard is the protocol: a failed attempt cannot be
+	// started by a late receipt. A receipt for an already-started attempt is the
+	// same fact twice (the dispatcher and a reconciler can both hold it), so it
+	// is idempotent — the CASE and COALESCE keep the first task id and receipt
+	// time rather than letting the later writer move them.
+	RecordRunAttemptReceipt(ctx context.Context, arg RecordRunAttemptReceiptParams) (int64, error)
+	// RecordRunAttemptUnknown settles a dispatching attempt as explicitly
+	// unresolved: the dispatch may have reached the backend and nothing
+	// established otherwise. A duplicate unknown is the same fact twice.
+	RecordRunAttemptUnknown(ctx context.Context, attemptID string) (int64, error)
+	RollbackSkillBinding(ctx context.Context, arg RollbackSkillBindingParams) (SkillBinding, error)
 	// SavePlanMetricCheckpoint writes a checkpoint, updating only when the stored
 	// sequence has not moved past the incoming one. Zero affected rows is the
 	// caller's backward-sequence case.
 	SavePlanMetricCheckpoint(ctx context.Context, arg SavePlanMetricCheckpointParams) (int64, error)
-	// UpdateAgent applies a partial update: every NULL parameter keeps the stored
-	// value, so a caller only sends what changed.
-	UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent, error)
-	// UpdateGovernedActionProjection writes the claimed status into the
-	// projection. Zero affected rows means the action vanished mid-update — a
-	// tenant-scope error to the caller, never a silent success.
-	UpdateGovernedActionProjection(ctx context.Context, arg UpdateGovernedActionProjectionParams) (int64, error)
-	// UpdatePlanCommandStatus writes a command's lifecycle state and returns the
-	// stored row; the tenant-scoped idempotency key identifies it.
+	// UpdatePlanCommandStatus transitions a command's lifecycle state using an
+	// optimistic CAS predicate on expected_status so concurrent writers cannot
+	// race past terminal states without relying on PL/pgSQL state-machine triggers.
 	UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCommandStatusParams) (PlanCommand, error)
 	// UpdateProcessProjection writes a status update's projection. The row count
 	// tells the caller whether the process still exists.
@@ -417,10 +492,6 @@ type Querier interface {
 	// UpdateRunBackendLifecycle advances a run's lifecycle state on a bind whose
 	// run already exists with the same declaration.
 	UpdateRunBackendLifecycle(ctx context.Context, arg UpdateRunBackendLifecycleParams) error
-	// UpdateWorkflowTemplate applies a partial update: every NULL parameter
-	// keeps the stored value, so omitted fields stay untouched. updated_at is
-	// stamped server-side.
-	UpdateWorkflowTemplate(ctx context.Context, arg UpdateWorkflowTemplateParams) (WorkflowTemplate, error)
 	// UpdateWorksetProjection writes the claimed status into the projection.
 	// Zero affected rows means the workset vanished mid-update — a tenant-scope
 	// error to the caller, never a silent success.
@@ -440,14 +511,18 @@ type Querier interface {
 	// updates nothing and returns no row — ErrNoRows to the caller, which turns
 	// it into an invalid-plan error naming the conflict.
 	UpsertCapability(ctx context.Context, arg UpsertCapabilityParams) ([]byte, error)
-	// UpsertCreditAccount adds credits, creating the account on first top-up.
-	UpsertCreditAccount(ctx context.Context, arg UpsertCreditAccountParams) error
+	UpsertChannelBinding(ctx context.Context, arg UpsertChannelBindingParams) (ChannelBinding, error)
+	UpsertChannelInstance(ctx context.Context, arg UpsertChannelInstanceParams) (ChannelInstance, error)
+	UpsertChannelThreadLink(ctx context.Context, arg UpsertChannelThreadLinkParams) (ChannelThreadLink, error)
+	UpsertMCPProfile(ctx context.Context, arg UpsertMCPProfileParams) (McpProfile, error)
 	// UpsertPlan writes a full plan state snapshot. A NULL requested_at is the
 	// zero domain time; identity columns (plan_id, idempotency_key, created_at)
 	// are never rewritten by the conflict branch.
 	UpsertPlan(ctx context.Context, arg UpsertPlanParams) error
 	// UpsertPlanNode writes one node status projection under its plan.
 	UpsertPlanNode(ctx context.Context, arg UpsertPlanNodeParams) error
+	UpsertSkillBinding(ctx context.Context, arg UpsertSkillBindingParams) (SkillBinding, error)
+	UpsertSkillPackage(ctx context.Context, arg UpsertSkillPackageParams) (SkillPackage, error)
 }
 
 var _ Querier = (*Queries)(nil)

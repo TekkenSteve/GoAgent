@@ -10,6 +10,7 @@ endif
 GO ?= go
 
 BASE_STACK = docker compose -f docker-compose.dev.yml
+HUB_PROFILES = --profile gateway --profile authz --profile im
 INTEGRATION_TEST_STACK = $(BASE_STACK) -f docker-compose-integration-test.yml
 ALL_STACK = $(INTEGRATION_TEST_STACK)
 
@@ -35,13 +36,48 @@ dev-secrets: ### create .env with freshly generated development credentials (run
 	fi
 .PHONY: dev-secrets
 
-compose-up: ### Run docker compose (without backend and reverse proxy)
-	$(BASE_STACK) up --build -d db redis centrifugo temporal temporal-create-namespace && docker compose logs -f
+compose-up: ### Start core dependencies (Postgres, Redis, Centrifugo, NATS, Temporal)
+	$(BASE_STACK) up -d db redis centrifugo nats nats-create-streams temporal temporal-admin-tools temporal-create-namespace
 .PHONY: compose-up
 
-compose-up-all: ### Run docker compose (with backend and reverse proxy)
+compose-up-gateway: ### Start standalone Bifrost AI Gateway + MCP hub on http://127.0.0.1:8088
+	$(BASE_STACK) --profile gateway up -d bifrost
+.PHONY: compose-up-gateway
+
+compose-up-authz: ### Start OpenFGA authorization center on http://127.0.0.1:8085 (playground :3005)
+	$(BASE_STACK) --profile authz up -d db openfga-init-db openfga-migrate openfga
+.PHONY: compose-up-authz
+
+compose-up-im: ### Start pure IM channel gateway (Koishi + Satori Web Console on http://127.0.0.1:5140)
+	$(BASE_STACK) --profile im up -d koishi
+.PHONY: compose-up-im
+
+quickstart-demo: ### Run 5-minute crash-recovery & approval demo (Postgres + Temporal only)
+	./scripts/quickstart-demo.sh
+.PHONY: quickstart-demo
+
+byo-agent-demo: ### Run Bring-Your-Own Python SOC agent demo over HTTP backend
+	./scripts/byo-agent-demo.sh
+.PHONY: byo-agent-demo
+
+compose-up-all: ### Build, migrate, and start GoAgent core stack (app + nginx + dependencies)
 	$(BASE_STACK) up --build -d
 .PHONY: compose-up-all
+
+compose-up-full: ### Build, migrate, bootstrap OpenFGA, and start GoAgent + ALL hubs (Bifrost, OpenFGA, Koishi IM)
+	$(BASE_STACK) $(HUB_PROFILES) up --build -d
+	@./scripts/openfga/bootstrap.sh --wait 30s
+	@echo ""
+	@echo "GoAgent full stack is up:"
+	@echo "  GoAgent Swagger UI   : http://127.0.0.1:8080/swagger/index.html"
+	@echo "  GoAgent Healthz      : http://127.0.0.1:8080/healthz"
+	@echo "  Temporal Web UI      : http://127.0.0.1:8233"
+	@echo "  Centrifugo Admin UI  : http://127.0.0.1:8000"
+	@echo "  Bifrost LLM+MCP Hub  : http://127.0.0.1:8088  (first-boot setup token: $(or $(BIFROST_SETUP_TOKEN),goagent-dev-setup-token))"
+	@echo "  OpenFGA Playground   : http://127.0.0.1:3005/playground  (API: http://127.0.0.1:8085)"
+	@echo "  Koishi IM Console    : http://127.0.0.1:5140"
+	@echo "  NATS Monitor         : http://127.0.0.1:8222"
+.PHONY: compose-up-full
 
 compose-up-integration-test: ### Run docker compose with integration test
 	exit_code=0; \
@@ -59,8 +95,8 @@ compose-up-mixed-backend-integration-test: ### Run docker compose mixed AgentOS 
 	exit $$exit_code
 .PHONY: compose-up-mixed-backend-integration-test
 
-compose-down: ### Down docker compose
-	$(ALL_STACK) down --remove-orphans
+compose-down: ### Tear down docker compose stack including all optional platform hubs
+	$(ALL_STACK) $(HUB_PROFILES) down --remove-orphans
 .PHONY: compose-down
 
 swag-v1: ### swag init
@@ -80,10 +116,11 @@ fix-diff: ### Show code changes by `go fix`
 	$(GO) fix -diff ./...
 .PHONY: fix-diff
 
-format: ### Run code formatter
+format: ### Run code formatter (this module only; archive/ is reference material)
 	$(GO) fix ./...
-	$(GO) tool gofumpt -l -w .
-	$(GO) tool gci write . --skip-generated -s standard -s default
+	@dirs="$$($(GO) list -f '{{.Dir}}' ./... | sort -u)"; \
+	$(GO) tool gofumpt -l -w $$dirs; \
+	$(GO) tool gci write $$dirs --skip-generated -s standard -s default
 .PHONY: format
 
 run: deps swag-v1 ### swag run for API v1
@@ -126,6 +163,18 @@ check-agentos-plan-schema: agentos-plan-schema ### verify committed AgentOS RunP
 	git diff --exit-code -- docs/schemas/run_plan.schema.json docs/schemas/plan_delta.schema.json docs/schemas/capability_catalog.schema.json docs/schemas/artifact_schema_catalog.schema.json
 .PHONY: check-agentos-plan-schema
 
+check-docs: ### verify contributor docs reference real paths and make targets
+	./scripts/check_docs.sh
+.PHONY: check-docs
+
+api-surface: ### regenerate the public API surface snapshot (docs/api-surface)
+	$(GO) run ./cmd/agentos-api -out docs/api-surface
+.PHONY: api-surface
+
+check-api-surface: api-surface ### fail when the public API surface snapshot is stale
+	@git diff --exit-code -- docs/api-surface || (echo "api-surface is stale: run 'make api-surface' and commit the result" >&2; exit 1)
+.PHONY: check-api-surface
+
 agentfw-load-suite: ### run reproducible agent framework load/soak suites
 	./scripts/agentfw/run_load_suites.sh
 .PHONY: agentfw-load-suite
@@ -136,7 +185,7 @@ agentfw-security-suite: ### run agent framework security validation suites
 
 test: ### run test
 	$(GO) test -v -race -covermode atomic -coverprofile=coverage.txt \
-		./agentos/... ./internal/... ./pkg/...
+		./agentos/... ./internal/... ./pkg/... ./migrations/...
 .PHONY: test
 
 integration-test: ### run integration-test
@@ -149,7 +198,6 @@ postgres-integration-test: ### run Postgres-backed AgentOS persistence integrati
 .PHONY: postgres-integration-test
 
 mock: ### run mockgen
-	$(GO) tool mockgen -source ./internal/repo/contracts.go -package usecase_test > ./internal/usecase/mocks_repo_test.go
 	$(GO) tool mockgen -source ./internal/usecase/contracts.go -package usecase_test > ./internal/usecase/mocks_usecase_test.go
 .PHONY: mock
 
@@ -159,15 +207,17 @@ sqlc: ### generate type-safe SQL bindings from queries/*.sql
 
 sqlc-check: ### fail when generated SQL bindings are stale
 	$(GO) tool sqlc generate
-	@git diff --exit-code -- internal/repo/persistent/sqlcgen || (echo "sqlcgen is stale: run 'make sqlc' and commit the result" >&2; exit 1)
+	@git diff --exit-code -- internal/repo/persistent/sqlcgen agentos/conversation/internal/convsql || (echo "sqlcgen is stale: run 'make sqlc' and commit the result" >&2; exit 1)
 .PHONY: sqlc-check
 
-migrate-create:  ### create new migration
-	migrate create -ext sql -dir migrations '$(word 2,$(MAKECMDGOALS))'
+MIGRATE_MODULE ?= control
+
+migrate-create:  ### create new migration in migrations/<MIGRATE_MODULE> (default: control)
+	migrate create -ext sql -dir migrations/$(MIGRATE_MODULE) '$(word 2,$(MAKECMDGOALS))'
 .PHONY: migrate-create
 
-migrate-up: ### migration up
-	migrate -path migrations -database '$(PG_URL)?sslmode=disable' up
+migrate-up: ### apply per-module migrations via cmd/agentos-migrate
+	$(GO) run ./cmd/agentos-migrate up
 .PHONY: migrate-up
 
 # The drill needs a database it may empty, so it reads its own variable rather
@@ -176,11 +226,11 @@ migrate-up: ### migration up
 MIGRATION_DRILL_URL ?= $(PG_URL)
 MIGRATION_DRILL_DSN = $(if $(findstring ?,$(MIGRATION_DRILL_URL)),$(MIGRATION_DRILL_URL),$(MIGRATION_DRILL_URL)?sslmode=disable)
 
-migration-drill: ### roll every migration back and re-apply it (MIGRATION_DRILL_URL)
+migration-drill: ### roll every module migration back and re-apply it (MIGRATION_DRILL_URL)
 	@test -n "$(MIGRATION_DRILL_URL)" || (echo "MIGRATION_DRILL_URL is required" >&2; exit 1)
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' up
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' down -all
-	$(GO) run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate -path migrations -database '$(MIGRATION_DRILL_DSN)' up
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate up
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate down
+	PG_URL='$(MIGRATION_DRILL_DSN)' $(GO) run ./cmd/agentos-migrate up
 .PHONY: migration-drill
 
 bin-deps: ### install tools
@@ -188,5 +238,5 @@ bin-deps: ### install tools
 	$(GO) install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate
 .PHONY: bin-deps
 
-pre-commit: swag-v1 mock sqlc-check format linter-golangci test ### run pre-commit
+pre-commit: swag-v1 mock sqlc-check check-docs check-api-surface format linter-golangci test ### run pre-commit
 .PHONY: pre-commit

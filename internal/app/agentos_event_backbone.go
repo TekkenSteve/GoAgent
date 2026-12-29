@@ -2,13 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/TekkenSteve/GoAgent/config"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/runprojection"
+	"github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	"github.com/TekkenSteve/GoAgent/internal/repo/agentos/runprojection"
 	"github.com/TekkenSteve/GoAgent/internal/repo/outbox"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"
@@ -102,7 +104,11 @@ func startEventBackbone(parent context.Context, l logger.Interface, cfg *config.
 		return nil, fmt.Errorf("app - startEventBackbone - eventlog/nats.NewPublisher: %w", err)
 	}
 
-	drainers, err := newDomainDrainers(l, publisher, pg)
+	// The blob store backs both sides of claim-check: the drainer writes
+	// oversized fact bodies to it, the projection resolves them back. One
+	// instance, one URI space, one configuration — the same store the
+	// artifact plane uses.
+	blobStore, err := newBackboneBlobStore(cfg)
 	if err != nil {
 		closeErr := publisher.Close()
 		if closeErr != nil {
@@ -112,7 +118,17 @@ func startEventBackbone(parent context.Context, l logger.Interface, cfg *config.
 		return nil, err
 	}
 
-	projector, reader, err := newRunTimelineProjector(parent, l, backboneCfg, pg)
+	drainers, err := newDomainDrainers(l, publisher, pg, cfg, blobStore)
+	if err != nil {
+		closeErr := publisher.Close()
+		if closeErr != nil {
+			l.Error(fmt.Errorf("app - startEventBackbone - close publisher: %w", closeErr))
+		}
+
+		return nil, err
+	}
+
+	projector, reader, err := newRunTimelineProjector(parent, l, backboneCfg, pg, blobStore)
 	if err != nil {
 		closeErr := publisher.Close()
 		if closeErr != nil {
@@ -152,7 +168,7 @@ func startEventBackbone(parent context.Context, l logger.Interface, cfg *config.
 // transaction), so the projector's appends are replays — and after a table
 // rebuild, re-enqueueing the whole replayed timeline would republish facts
 // the log already has.
-func newRunTimelineProjector(parent context.Context, l logger.Interface, backboneCfg eventlognats.Config, pg *postgres.Postgres) (*runprojection.LogProjector, *eventlognats.Reader, error) {
+func newRunTimelineProjector(parent context.Context, l logger.Interface, backboneCfg eventlognats.Config, pg *postgres.Postgres, blobs artifact.BlobStore) (*runprojection.LogProjector, *eventlognats.Reader, error) {
 	reader, err := openBackboneReader(parent, l, &eventlognats.ReaderConfig{
 		Config:   backboneCfg,
 		Domain:   eventlog.DomainRunTimeline,
@@ -166,10 +182,16 @@ func newRunTimelineProjector(parent context.Context, l logger.Interface, backbon
 		return nil, nil, fmt.Errorf("app - newRunTimelineProjector - eventlog/nats.NewReader: %w", err)
 	}
 
+	var resolver runprojection.PayloadResolver
+	if blobs != nil {
+		resolver = &backbonePayloadResolver{blobs: blobs}
+	}
+
 	projector, err := runprojection.NewLogProjector(runprojection.LogConfig{
-		Reader: reader,
-		Store:  temporalrepo.NewAgentOSRunEventRepo(pg),
-		Logger: l,
+		Reader:   reader,
+		Store:    temporalrepo.NewAgentOSRunEventRepo(pg),
+		Resolver: resolver,
+		Logger:   l,
 	})
 	if err != nil {
 		reader.Close()
@@ -285,7 +307,9 @@ type backboneDrainer struct {
 // newDomainDrainers builds one drainer per domain outbox this process owns.
 // Adding a domain here is what makes its outbox reachable; the source is the
 // only domain-specific piece, because the drainer itself holds no SQL.
-func newDomainDrainers(l logger.Interface, publisher eventlog.Publisher, pg *postgres.Postgres) ([]backboneDrainer, error) {
+// A configured payload threshold gives every drainer the externalizer, so
+// an oversized fact is claim-checked instead of failing its publish.
+func newDomainDrainers(l logger.Interface, publisher eventlog.Publisher, pg *postgres.Postgres, cfg *config.Config, blobs artifact.BlobStore) ([]backboneDrainer, error) {
 	domains := []outboxDomain{
 		{
 			name:   conversationOutboxDomain,
@@ -297,13 +321,24 @@ func newDomainDrainers(l logger.Interface, publisher eventlog.Publisher, pg *pos
 		},
 	}
 
+	options := []outbox.Option{
+		outbox.WithLogger(l),
+		outbox.WithDeadLetter(eventlog.DeadLetterDomain),
+	}
+
+	if cfg.AgentFW.NatsMaxPayload > 0 {
+		externalizer, err := outbox.NewPayloadExternalizer(blobs, int(cfg.AgentFW.NatsMaxPayload))
+		if err != nil {
+			return nil, fmt.Errorf("app - newDomainDrainers - payload externalizer: %w", err)
+		}
+
+		options = append(options, outbox.WithPayloadExternalizer(externalizer))
+	}
+
 	drainers := make([]backboneDrainer, 0, len(domains))
 
 	for _, domain := range domains {
-		drainer, err := outbox.NewDrainer(domain.source, publisher,
-			outbox.WithLogger(l),
-			outbox.WithDeadLetter(eventlog.DeadLetterDomain),
-		)
+		drainer, err := outbox.NewDrainer(domain.source, publisher, options...)
 		if err != nil {
 			return nil, fmt.Errorf("app - newDomainDrainers - outbox.NewDrainer(%s): %w", domain.name, err)
 		}
@@ -312,4 +347,35 @@ func newDomainDrainers(l logger.Interface, publisher eventlog.Publisher, pg *pos
 	}
 
 	return drainers, nil
+}
+
+// newBackboneBlobStore builds the blob store claim-checked facts use. It is
+// the artifact plane's store — same backend, same configuration — because a
+// second object store for fact bodies would be a second thing to operate for
+// no architectural gain.
+func newBackboneBlobStore(cfg *config.Config) (artifact.BlobStore, error) {
+	artifactCfg := cfg.AgentOS.ArtifactStoreConfig()
+	blobCfg := appArtifactBlobConfig(&artifactCfg)
+
+	blobs, err := artifact.NewBlobStore(context.Background(), &blobCfg)
+	if err != nil {
+		return nil, fmt.Errorf("app - event backbone - blob store: %w", err)
+	}
+
+	return blobs, nil
+}
+
+// backbonePayloadResolver adapts the blob store onto the projection's
+// resolver port.
+type backbonePayloadResolver struct {
+	blobs artifact.BlobStore
+}
+
+func (r *backbonePayloadResolver) ResolvePayload(ctx context.Context, ref *eventlog.PayloadReference) (json.RawMessage, error) {
+	body, err := r.blobs.Get(ctx, ref.URI)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", ref.URI, err)
+	}
+
+	return json.RawMessage(body), nil
 }

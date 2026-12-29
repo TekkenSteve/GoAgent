@@ -2,17 +2,8 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-)
-
-var (
-	// errOrchestrationNeedsOneQueue reports a request that did not say what to
-	// run.
-	errOrchestrationNeedsOneQueue = errors.New("a team_spec or steps is required")
-	// errOrchestrationQueueAmbiguous reports a request that said it twice.
-	errOrchestrationQueueAmbiguous = errors.New("send a team_spec or steps, not both")
 )
 
 // StartRun starts an AgentOS run.
@@ -24,10 +15,6 @@ func (c *Client) StartRun(ctx context.Context, req *AgentOSRunRequest) (*RunStat
 
 	if req.ProjectID == "" {
 		req.ProjectID = c.projectID
-	}
-
-	if req.Backend.Kind == "" && req.Backend.Name == "" {
-		req.Backend = BackendRef{Kind: "native", Name: "goagent-native"}
 	}
 
 	var status RunStatus
@@ -67,49 +54,4 @@ func (c *Client) ControlRun(ctx context.Context, runID string, req AgentOSContro
 	}
 
 	return nil
-}
-
-// ExecuteOrchestration starts the native backend's step-queue mode: a team it
-// expands, or a queue the caller authored.
-//
-// It is an AgentOS run like any other — POST /v1/agentos/runs with the native
-// payload — so the run has an identity, appears in the run index, publishes its
-// lifecycle, and is addressed by the same status, signal and control routes.
-func (c *Client) ExecuteOrchestration(ctx context.Context, req *OrchestrationRequest) (*RunStatus, error) {
-	if req.TeamSpec == nil && req.Steps == nil {
-		return nil, fmt.Errorf("ExecuteOrchestration: %w", errOrchestrationNeedsOneQueue)
-	}
-
-	if req.TeamSpec != nil && req.Steps != nil {
-		return nil, fmt.Errorf("ExecuteOrchestration: %w", errOrchestrationQueueAmbiguous)
-	}
-
-	projectID := req.ProjectID
-	if projectID == "" {
-		projectID = c.projectID
-	}
-
-	native := map[string]any{}
-	if req.TeamSpec != nil {
-		native["team_spec"] = req.TeamSpec
-	}
-
-	if req.Steps != nil {
-		native["steps"] = req.Steps
-	}
-
-	run := &AgentOSRunRequest{
-		RunID:     req.RunID,
-		ProjectID: projectID,
-		Backend:   BackendRef{Kind: "native", Name: "goagent-native"},
-		Input:     map[string]any{"native": native},
-	}
-
-	return c.StartRun(ctx, run)
-}
-
-// GetOrchestrationStatus queries the current state of a run started by
-// ExecuteOrchestration. It is the control plane's run status.
-func (c *Client) GetOrchestrationStatus(ctx context.Context, runID string) (*RunStatus, error) {
-	return c.GetStatus(ctx, runID)
 }

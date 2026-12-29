@@ -20,7 +20,7 @@ func TestProcessRuntimeStartsWorkflowOnProcessControlQueue(t *testing.T) {
 	taskQueues := DefaultTaskQueues()
 	runtime := newProcessRuntimeWithStores(
 		temporalClient,
-		false,
+		temporalClientShared,
 		nil,
 		usecaseRuntime,
 		taskQueues.ProcessControl,
@@ -47,7 +47,7 @@ func TestProcessRuntimeSignalsWorkflowAfterTenantAuthorization(t *testing.T) {
 	taskQueues := DefaultTaskQueues()
 	runtime := newProcessRuntimeWithStores(
 		temporalClient,
-		false,
+		temporalClientShared,
 		nil,
 		usecaseRuntime,
 		taskQueues.ProcessControl,

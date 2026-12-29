@@ -36,7 +36,7 @@ x-temporal-db-environment: &x-temporal-db-environment
   POSTGRES_SEEDS: "db"
 
 x-backend-app-environment: &x-backend-app-environment
-  GOMAXPROCS: "1"
+  GOMAXPROCS: "2"
   # App
   APP_NAME: "goagent"
   APP_VERSION: "1.0.0"
@@ -46,7 +46,7 @@ x-backend-app-environment: &x-backend-app-environment
   # Logger
   LOG_LEVEL: "info"
   # PG
-  PG_POOL_MAX: "2"
+  PG_POOL_MAX: "10"
   PG_URL: "postgres://user@db:5432/db"
   # Redis
   REDIS_URL: "redis://redis:6379/0"
@@ -64,6 +64,12 @@ x-backend-app-environment: &x-backend-app-environment
   # Streaming data plane (Centrifugo is the default transport)
   CENTRIFUGO_BASE_URL: "http://centrifugo:8000"
   CENTRIFUGO_API_KEY: "${CENTRIFUGO_API_KEY:?set CENTRIFUGO_API_KEY in .env}"
+  # Temporal control plane
+  AGENTFW_ENABLED: "true"
+  AGENTFW_TEMPORAL_ADDRESS: "temporal:7233"
+  AGENTFW_TEMPORAL_NAMESPACE: "default"
+  AGENTFW_TEMPORAL_NEXUS_ENDPOINT: "agentos"
+  AGENTFW_TEMPORAL_NEXUS_TASK_QUEUE: "agentos-nexus"
   # Event backbone (NATS JetStream). An empty URL disables it, which is how a
   # host-side `make run` behaves; the stack below always has the broker.
   # The credentials match the broker's -user/-pass flags: the broker publishes
@@ -75,15 +81,17 @@ x-backend-app-environment: &x-backend-app-environment
   # its issuer (or to the gateway that terminates authentication) and leaves
   # AUTH_HMAC_SECRET empty. The service refuses to start without one of them.
   AUTH_HMAC_SECRET: "dev-only-shared-secret-not-for-production"
-  # MCP transport policy: dev runs no MCP servers, so everything stays closed.
-  MCP_ALLOWED_COMMANDS: ""
-  MCP_INHERITED_ENV: "PATH,HOME"
-  MCP_CONFIG_ENV: ""
-  MCP_ALLOWED_HTTP_HOSTS: ""
   AUTH_ISSUER: "goagent-dev"
   AUTH_AUDIENCE: "goagent"
   # Probes must stay reachable; the API docs are public in development only.
   AUTH_PUBLIC_PATHS: "/healthz,/metrics,/swagger/*"
+  # Authorization engine (tenant by default; switch to openfga with `make compose-up-authz`)
+  AUTHZ_ENGINE: "${AUTHZ_ENGINE:-tenant}"
+  AUTHZ_OPENFGA_API_URL: "${AUTHZ_OPENFGA_API_URL:-http://openfga:8085}"
+  AUTHZ_OPENFGA_STORE_ID: "${AUTHZ_OPENFGA_STORE_ID:-}"
+  AUTHZ_OPENFGA_MODEL_ID: "${AUTHZ_OPENFGA_MODEL_ID:-}"
+  AUTHZ_OPENFGA_API_TOKEN: "${AUTHZ_OPENFGA_API_TOKEN:-}"
+  AUTHZ_OPENFGA_TIMEOUT_SECONDS: "${AUTHZ_OPENFGA_TIMEOUT_SECONDS:-3}"
   # Metrics
   METRICS_ENABLED: "true"
   # Swagger
@@ -94,6 +102,7 @@ services:
   db:
     container_name: db
     image: postgres:18.3-alpine
+    restart: on-failure:5
     environment:
       <<: *x-db-environment
     volumes:
@@ -111,11 +120,19 @@ services:
         aliases:
           - db.lvh.me
 
+  # Valkey 8 (BSD-3, 100% RESP/Redis-compatible drop-in replacement) backs
+  # Centrifugo's multi-node broker/history engine and optional event dedupe.
   redis:
     container_name: redis
-    image: redis:7-alpine
+    image: valkey/valkey:8-alpine
+    restart: on-failure:5
     ports:
       - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     networks:
       app_network:
         aliases:
@@ -143,7 +160,8 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     networks:
       app_network:
         aliases:
@@ -155,7 +173,7 @@ services:
     restart: on-failure:6
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
     environment:
       <<: *x-temporal-db-environment
       SQL_PASSWORD: ""
@@ -171,10 +189,10 @@ services:
   temporal:
     container_name: temporal
     image: temporalio/server:1.32.0
-    restart: always
+    restart: on-failure:5
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       temporal-admin-tools:
         condition: service_completed_successfully
     environment:
@@ -191,7 +209,6 @@ services:
       start_period: 30s
     ports:
       - "127.0.0.1:7233:7233"
-      - "127.0.0.1:8233:8233"
     networks:
       app_network:
         aliases:
@@ -270,25 +287,47 @@ services:
         aliases:
           - temporal-create-namespace.lvh.me
 
-  #  container_name: temporal-ui
-  #   depends_on:
-  #     temporal:
-  #       condition: service_healthy
-  #   environment:
-  #     - TEMPORAL_ADDRESS=temporal:7233
-  #     - TEMPORAL_CORS_ORIGINS=http://localhost:3000
-  #   image: temporalio/ui::2.49.1
-  #   networks:
-  #     app_network:
-  #       aliases:
-  #         - temporal-ui.lvh.me
-  #   ports:
-  #     - "8083:8083"
+  temporal-ui:
+    container_name: temporal-ui
+    image: temporalio/ui:2.49.1
+    restart: on-failure:5
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://127.0.0.1:8233
+    ports:
+      - "127.0.0.1:8233:8080"
+    networks:
+      app_network:
+        aliases:
+          - temporal-ui.lvh.me
+
+  migrate:
+    container_name: migrate
+    platform: linux/amd64
+    restart: "no"
+    build:
+      context: .
+      args:
+        TARGET: agentos-migrate
+    environment:
+      PG_URL: "postgres://user@db:5432/db?sslmode=disable"
+      AGENTOS_MIGRATION_MODULES: "${AGENTOS_MIGRATION_MODULES:-all}"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      app_network:
+        aliases:
+          - migrate.lvh.me
 
   app:
     container_name: app
     platform: linux/amd64
     pid: "host"
+    restart: on-failure:5
     build:
       context: .
     environment:
@@ -301,11 +340,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       centrifugo:
         condition: service_started
       nats:
         condition: service_healthy
       nats-create-streams:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+      temporal-create-namespace:
         condition: service_completed_successfully
     deploy:
       resources:
@@ -335,6 +380,102 @@ services:
         aliases:
           - nginx.lvh.me
 
+  # Bifrost AI Gateway — central LLM hub (Web UI, multi-provider routing,
+  # fallback, Virtual Keys, MCP gateway, and authoritative cost tracking).
+  # Start on demand with `make compose-up-gateway`.
+  bifrost:
+    container_name: bifrost
+    image: "maximhq/bifrost:${BIFROST_VERSION:-v2.9.0}"
+    profiles: ["gateway"]
+    restart: on-failure:5
+    environment:
+      BIFROST_SETUP_TOKEN: "${BIFROST_SETUP_TOKEN:-goagent-dev-setup-token}"
+    ports:
+      - "127.0.0.1:8088:8080"
+    volumes:
+      - bifrost_data:/app/data
+    networks:
+      app_network:
+        aliases:
+          - bifrost.lvh.me
+
+  # OpenFGA Authorization Center — ReBAC engine sharing Postgres in its own
+  # dedicated `openfga` schema. Start on demand with `make compose-up-authz`,
+  # then run `./scripts/openfga/bootstrap.sh` to upload deploy/openfga/model.json.
+  openfga-init-db:
+    container_name: openfga-init-db
+    image: postgres:18.3-alpine
+    profiles: ["authz"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["psql", "postgres://user@db:5432/db?sslmode=disable", "-c", "CREATE SCHEMA IF NOT EXISTS openfga;"]
+    networks:
+      app_network:
+        aliases:
+          - openfga-init-db.lvh.me
+
+  openfga-migrate:
+    container_name: openfga-migrate
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: "no"
+    depends_on:
+      openfga-init-db:
+        condition: service_completed_successfully
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "postgres://user@db:5432/db?sslmode=disable&search_path=openfga"
+    command: ["migrate"]
+    networks:
+      app_network:
+        aliases:
+          - openfga-migrate.lvh.me
+
+  openfga:
+    container_name: openfga
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: on-failure:5
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "postgres://user@db:5432/db?sslmode=disable&search_path=openfga"
+      OPENFGA_HTTP_ADDR: "0.0.0.0:8085"
+      OPENFGA_PLAYGROUND_ENABLED: "true"
+      OPENFGA_PLAYGROUND_ADDR: "0.0.0.0:3000"
+    command: ["run"]
+    ports:
+      - "127.0.0.1:8085:8085"
+      - "127.0.0.1:8086:8081"
+      - "127.0.0.1:3005:3000"
+    networks:
+      app_network:
+        aliases:
+          - openfga.lvh.me
+
+  # Koishi + Satori Pure IM Channel Gateway — zero-AI multi-platform IM bridge
+  # with a visual Web Console (:5140) so operators can point-and-click configure
+  # Feishu/DingTalk/WeCom/QQ/Slack/Discord/Telegram bots while GoAgent owns all
+  # group/DM routing, OpenFGA authorization, monitoring, and audit logs.
+  # Start on demand with `make compose-up-im`.
+  koishi:
+    container_name: koishi
+    image: "koishijs/koishi:${KOISHI_VERSION:-v1.16.0}"
+    profiles: ["im"]
+    restart: on-failure:5
+    ports:
+      - "127.0.0.1:5140:5140"
+    volumes:
+      - koishi_data:/koishi
+    networks:
+      app_network:
+        aliases:
+          - koishi.lvh.me
+
 
 networks:
   app_network:
@@ -345,3 +486,5 @@ volumes:
   db_data:
   agentos_artifacts:
   nats_data:
+  bifrost_data:
+  koishi_data:

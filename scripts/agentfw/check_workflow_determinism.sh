@@ -9,13 +9,13 @@ cd "$ROOT"
 # environment enforces replay determinism at run time — a grep over tests would
 # only produce failures that say nothing about determinism.
 if command -v rg >/dev/null 2>&1; then
-  WORKFLOW_FILES="$(rg --files internal/agentfw | rg '/workflow\.go$' || true)"
+  WORKFLOW_FILES="$(rg --files agentos/temporal | rg '(_workflow(_[a-z0-9_]+)?\.go|run_supervisor\.go)$' | rg -v '_test\.go$' || true)"
 else
-  WORKFLOW_FILES="$(find internal/agentfw -type f | grep -E '/workflow\.go$' || true)"
+  WORKFLOW_FILES="$(find agentos/temporal -type f | grep -E '(_workflow(_[a-z0-9_]+)?\.go|run_supervisor\.go)$' | grep -v '_test\.go$' || true)"
 fi
 if [ -z "$WORKFLOW_FILES" ]; then
   # Silently passing here would retire the guard the moment the layout changed.
-  echo "determinism-check: no workflow files found under internal/agentfw" >&2
+  echo "determinism-check: no workflow files found under agentos/temporal" >&2
   exit 1
 fi
 

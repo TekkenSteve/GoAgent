@@ -19,7 +19,7 @@ type (
 		PG               PG
 		Redis            Redis
 		Auth             Auth
-		MCP              MCP
+		Authz            Authz
 		AgentOS          AgentOS
 		AgentFW          AgentFW
 		StreamCentrifugo StreamCentrifugo
@@ -51,9 +51,11 @@ type (
 		URL     string `env:"PG_URL,required"`
 	}
 
-	// Redis -.
+	// Redis configures the shared Redis instance for cross-process event
+	// deduplication. Leaving REDIS_URL empty degrades to an in-process
+	// dedupe store (single-node dev/quickstart default).
 	Redis struct {
-		URL string `env:"REDIS_URL,required"`
+		URL string `env:"REDIS_URL" envDefault:""`
 	}
 
 	// Auth -.
@@ -83,8 +85,21 @@ type (
 		PublicPaths []string `env:"AUTH_PUBLIC_PATHS" envSeparator:","`
 	}
 
+	// Authz configures the authorization engine behind agentos/core.Authorizer.
+	// Engine defaults to "tenant" (zero-dependency account boundary); setting
+	// AUTHZ_ENGINE=openfga switches all authorization checks to OpenFGA.
+	Authz struct {
+		Engine                string `env:"AUTHZ_ENGINE" envDefault:"tenant"`
+		OpenFGAAPIURL         string `env:"AUTHZ_OPENFGA_API_URL"`
+		OpenFGAStoreID        string `env:"AUTHZ_OPENFGA_STORE_ID"`
+		OpenFGAModelID        string `env:"AUTHZ_OPENFGA_MODEL_ID"`
+		OpenFGAAPIToken       string `env:"AUTHZ_OPENFGA_API_TOKEN"`
+		OpenFGATimeoutSeconds int    `env:"AUTHZ_OPENFGA_TIMEOUT_SECONDS" envDefault:"3"`
+	}
+
 	// AgentOS -.
 	AgentOS struct {
+		MigrationModules                        string `env:"AGENTOS_MIGRATION_MODULES" envDefault:""`
 		ArtifactStoreBackend                    string `env:"AGENTOS_ARTIFACT_STORE_BACKEND,required"`
 		ArtifactStoreLocalRoot                  string `env:"AGENTOS_ARTIFACT_STORE_LOCAL_ROOT"`
 		ArtifactStoreS3Bucket                   string `env:"AGENTOS_ARTIFACT_STORE_S3_BUCKET"`
@@ -106,29 +121,9 @@ type (
 		PlanMetricsExporterPlanLimit            int    `env:"AGENTOS_PLAN_METRICS_EXPORTER_PLAN_LIMIT" envDefault:"100"`
 		PlanMetricsExporterBatchSize            int    `env:"AGENTOS_PLAN_METRICS_EXPORTER_BATCH_SIZE" envDefault:"1000"`
 		PlanMetricsExporterImmediateOnWorkerRun bool   `env:"AGENTOS_PLAN_METRICS_EXPORTER_IMMEDIATE_ON_WORKER_RUN" envDefault:"true"`
-	}
-
-	// MCP -.
-	//
-	// The MCP transport policy is the boundary between request-shaped
-	// server configs and this host: nothing launches or dials unless the
-	// operator declared it here.
-	MCP struct {
-		// AllowedCommands lists the exact executables a stdio server
-		// config may launch. Empty runs nothing — that is the posture.
-		AllowedCommands []string `env:"MCP_ALLOWED_COMMANDS" envSeparator:","`
-		// InheritedEnvKeys lists host environment keys a subprocess
-		// receives. PATH and HOME by default; never widen it to a key
-		// that carries a secret.
-		InheritedEnvKeys []string `env:"MCP_INHERITED_ENV" envSeparator:"," envDefault:"PATH,HOME"`
-		// ConfigEnvKeys lists environment keys a server config may set
-		// itself. None by default; a config can never override an
-		// inherited key such as PATH.
-		ConfigEnvKeys []string `env:"MCP_CONFIG_ENV" envSeparator:","`
-		// AllowedHTTPHosts lists hosts a network transport may reach
-		// regardless of address class — for MCP servers on the internal
-		// network. Everything else must resolve publicly.
-		AllowedHTTPHosts []string `env:"MCP_ALLOWED_HTTP_HOSTS" envSeparator:","`
+		SkillImportDecryptKeyB64                string `env:"AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64"`
+		SkillImportVerifyPubKeyB64              string `env:"AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64"`
+		SkillImportRequireSignature             bool   `env:"AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE" envDefault:"false"`
 	}
 
 	// AgentFW -.
@@ -152,15 +147,17 @@ type (
 		TemporalPlanActivityTaskQueue    string `env:"AGENTFW_TEMPORAL_PLAN_ACTIVITY_TASK_QUEUE" envDefault:"agentos-plan-activity"`
 		TemporalProcessControlTaskQueue  string `env:"AGENTFW_TEMPORAL_PROCESS_CONTROL_TASK_QUEUE" envDefault:"agentos-process-control"`
 		TemporalProcessActivityTaskQueue string `env:"AGENTFW_TEMPORAL_PROCESS_ACTIVITY_TASK_QUEUE" envDefault:"agentos-process-activity"`
-		TemporalNativeControlTaskQueue   string `env:"AGENTFW_TEMPORAL_NATIVE_CONTROL_TASK_QUEUE" envDefault:"agentfw-native-control"`
-		TemporalNativeLLMTaskQueue       string `env:"AGENTFW_TEMPORAL_NATIVE_LLM_TASK_QUEUE" envDefault:"agentfw-native-llm"`
-		TemporalNativeToolTaskQueue      string `env:"AGENTFW_TEMPORAL_NATIVE_TOOL_TASK_QUEUE" envDefault:"agentfw-native-tool"`
-		TemporalStreamTaskQueue          string `env:"AGENTFW_TEMPORAL_STREAM_TASK_QUEUE" envDefault:"agentfw-stream"`
 		TemporalNexusTaskQueue           string `env:"AGENTFW_TEMPORAL_NEXUS_TASK_QUEUE" envDefault:"agentos-nexus"`
 		// Event backbone (NATS JetStream). An empty URL leaves it disabled,
 		// so a deployment without a fact log stays supported.
 		NatsURL           string `env:"AGENTFW_NATS_URL" envDefault:""`
 		NatsSubjectPrefix string `env:"AGENTFW_NATS_SUBJECT_PREFIX" envDefault:"agentos"`
+		// NatsMaxPayload is the broker's own max payload size in bytes. Facts
+		// larger than it are claim-checked: the body is stored in the blob
+		// store and the fact carries the reference. Zero (the default)
+		// disables externalization — an oversized fact then fails its publish
+		// — so set this to the value the broker actually enforces.
+		NatsMaxPayload int64 `env:"AGENTFW_NATS_MAX_PAYLOAD" envDefault:"0"`
 		// NatsShards is how many shards each domain is split into. It decides
 		// which consumer owns an entity's records, so changing it while
 		// writers run moves entities and breaks their ordering.
@@ -204,26 +201,6 @@ type (
 		MaxConcurrentWorkflowTaskPollers int `env:"AGENTFW_MAX_CONCURRENT_WORKFLOW_TASK_POLLERS" envDefault:"2"`
 		MaxConcurrentActivityTaskPollers int `env:"AGENTFW_MAX_CONCURRENT_ACTIVITY_TASK_POLLERS" envDefault:"2"`
 		MaxConcurrentActivityExecution   int `env:"AGENTFW_MAX_CONCURRENT_ACTIVITY_EXECUTION" envDefault:"100"`
-
-		// Delegation bounds. Every delegation level re-injects the delegate
-		// tool, so without a limit a prompt that talks an agent into
-		// delegating to itself builds an unbounded tree of paid LLM calls.
-		MaxDelegateDepth int `env:"AGENTFW_MAX_DELEGATE_DEPTH" envDefault:"3"`
-		// DelegateTokenBudget bounds what a run's whole delegation tree may
-		// spend. Zero means no token bound.
-		DelegateTokenBudget int64 `env:"AGENTFW_DELEGATE_TOKEN_BUDGET" envDefault:"0"`
-		// RunWorkflowTimeoutSeconds bounds one root workflow execution. It
-		// must comfortably exceed the await-user-input window, or a run
-		// waiting for a person would be killed instead of answered.
-		RunWorkflowTimeoutSeconds       int64 `env:"AGENTFW_RUN_WORKFLOW_TIMEOUT_SECONDS" envDefault:"172800"`
-		ContinueAsNewStepThreshold      int32 `env:"AGENTFW_CONTINUE_AS_NEW_STEP_THRESHOLD" envDefault:"80"`
-		ContinueAsNewHistoryThreshold   int   `env:"AGENTFW_CONTINUE_AS_NEW_HISTORY_THRESHOLD" envDefault:"10000"`
-		ContinueAsNewStateSizeThreshold int   `env:"AGENTFW_CONTINUE_AS_NEW_STATE_SIZE_THRESHOLD_BYTES" envDefault:"524288"`
-		ContinueAsNewWallClockSeconds   int   `env:"AGENTFW_CONTINUE_AS_NEW_WALL_CLOCK_THRESHOLD_SECONDS" envDefault:"3000"`
-		ContinueAsNewMaxContinuations   int32 `env:"AGENTFW_CONTINUE_AS_NEW_MAX_CONTINUATIONS" envDefault:"1000"`
-
-		// LLM configuration — providers and scenarios in YAML (AGENTFW_LLM_CONFIG_PATH).
-		LLMConfigPath string `env:"AGENTFW_LLM_CONFIG_PATH" envDefault:""`
 	}
 
 	// StreamCentrifugo configures the external Centrifugo data-plane bus. When
@@ -459,6 +436,14 @@ func NewConfig() (*Config, error) {
 	}
 
 	if err := cfg.Auth.Validate(); err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+
+	if err := cfg.Authz.Validate(); err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+
+	if _, err := cfg.AgentOS.SkillImportKeys(); err != nil {
 		return nil, fmt.Errorf("config error: %w", err)
 	}
 

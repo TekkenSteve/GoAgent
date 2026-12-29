@@ -153,39 +153,30 @@ type PlanEventSubscriber interface {
 }
 
 // AuditAction identifies durable control-plane actions.
-type AuditAction string
+type AuditAction = agentos.PlanAuditAction
 
 const (
 	// AuditActionPlanStart is the audit action recorded when a plan starts.
-	AuditActionPlanStart AuditAction = "plan.start"
+	AuditActionPlanStart AuditAction = agentos.PlanAuditActionStart
 	// AuditActionPlanSignal is the audit action recorded when a plan receives a signal.
-	AuditActionPlanSignal AuditAction = "plan.signal"
+	AuditActionPlanSignal AuditAction = agentos.PlanAuditActionSignal
 	// AuditActionPlanControl is the audit action recorded when a plan receives a control operation.
-	AuditActionPlanControl AuditAction = "plan.control"
+	AuditActionPlanControl AuditAction = agentos.PlanAuditActionControl
 )
 
 // AuditRecord is a durable control-plane audit entry.
-type AuditRecord struct {
-	AuditID        string
+type AuditRecord = agentos.PlanAuditRecord
+
+// PlanIdempotencyRef identifies one idempotent record inside a tenant-scoped plan.
+type PlanIdempotencyRef struct {
 	PlanID         string
 	AccountID      string
 	ProjectID      string
-	RunID          string
-	NodeID         string
-	ActorID        string
-	Action         AuditAction
 	IdempotencyKey string
-	Payload        map[string]any
-	CreatedAt      time.Time
 }
 
 // AuditRef identifies one idempotent audit record inside a tenant-scoped plan.
-type AuditRef struct {
-	PlanID         string
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
-}
+type AuditRef = PlanIdempotencyRef
 
 // AuditRefFromRecord extracts the idempotent identity fields from a durable audit record.
 func AuditRefFromRecord(record *AuditRecord) AuditRef {
@@ -235,12 +226,7 @@ type PlanCommandRecord struct {
 }
 
 // PlanCommandRef identifies one durable command in a tenant-scoped plan.
-type PlanCommandRef struct {
-	PlanID         string
-	AccountID      string
-	ProjectID      string
-	IdempotencyKey string
-}
+type PlanCommandRef = PlanIdempotencyRef
 
 // PlanCommandRefFromRecord extracts the idempotent identity fields from a durable plan command record.
 func PlanCommandRefFromRecord(command *PlanCommandRecord) PlanCommandRef {

@@ -1,0 +1,2457 @@
+# github.com/TekkenSteve/GoAgent/agentos/temporal — exported surface snapshot
+# Regenerate with `make api-surface`. Do not edit by hand.
+
+// constants
+
+const (
+	// ArtifactStoreBackendLocal stores artifacts on the local filesystem.
+	ArtifactStoreBackendLocal ArtifactStoreBackend = "local"
+	// ArtifactStoreBackendS3 stores artifacts in an S3-compatible bucket.
+	ArtifactStoreBackendS3 ArtifactStoreBackend = "s3"
+)
+const (
+	// COMPLETED marks a run lifecycle state in which the run finished successfully.
+	COMPLETED = "completed"
+	// SUCCEEDED marks a run lifecycle state in which the run finished successfully.
+	SUCCEEDED = "succeeded"
+)
+const (
+	planNodePollInterval       = 5 * time.Second
+	defaultActivityTimeout     = 5 * time.Minute
+	defaultActivityMaxAttempts = 3
+	// defaultPlanParallelism and maxNexusPlanParallelism stay below Temporal's
+	// hard limit of 30 concurrent in-flight Nexus operations per workflow.
+	defaultPlanParallelism  = 25
+	maxNexusPlanParallelism = 25
+	// planSearchAttributesVersionMarker is the workflow.GetVersion marker that
+	// gates lifecycle search-attribute upserts. Upserts emit history events, so
+	// executions started before the marker replay without them; new executions
+	// keep goagent.lifecycle_state fresh on every lifecycle transition.
+	planSearchAttributesVersionMarker = "agentos-plan-search-attributes"
+	// planNexusNodeRunsVersionMarker is the workflow.GetVersion marker that
+	// gates Nexus-backed node execution. Executions started before the marker
+	// replay with the activity start + status-poll commands already in their
+	// histories and keep that path; new executions start nodes through the
+	// Nexus run operation and observe completion as a durable promise instead
+	// of per-tick status polling. Nodes without a live promise (started before
+	// a continue-as-new, or by pre-marker executions) still poll, so the two
+	// paths coexist safely while old histories drain.
+	planNexusNodeRunsVersionMarker = "agentos-plan-nexus-node-runs"
+	// planNodeNexusDefaultTimeout bounds Nexus-backed node runs whose policy
+	// sets no timeout: Nexus operations require a schedule-to-close deadline.
+	planNodeNexusDefaultTimeout = 24 * time.Hour
+	// planNodePromiseWaitSlack widens the promise-settle wait beyond one poll
+	// interval: the operation's own status poll timer is created after the
+	// settle timer, so at an identical deadline the settle timer would fire
+	// first and miss the completion it is waiting for.
+	planNodePromiseWaitSlack = time.Second
+	// planNodeNexusDrainTimeout bounds how long the plan Workflow waits for its
+	// canceled Nexus operations to resolve before returning.
+	planNodeNexusDrainTimeout = 30 * time.Second
+	// planNodeNexusCancelGrace keeps the operation's schedule-to-close deadline
+	// beyond the node timeout the plan enforces itself. If the operation
+	// deadline fired first, the caller would abandon the operation and Nexus
+	// would stop delivering the cancelation, leaving the handler running.
+	planNodeNexusCancelGrace = 30 * time.Second
+	// FAILED marks a run lifecycle state in which the run failed.
+	FAILED = "failed"
+	// CANCELED marks a run lifecycle state in which the run was canceled.
+	CANCELED = "canceled"
+)
+const (
+	// NexusRunOperationWorkflowName backs the async run operation.
+	NexusRunOperationWorkflowName = "AgentOSNexusRunOperationWorkflow"
+
+	// NexusStartRunActivityName starts a run through the AgentOS runtime.
+	NexusStartRunActivityName = "AgentOSNexusStartRun"
+
+	// NexusStatusRunActivityName reads run status through the AgentOS runtime.
+	NexusStatusRunActivityName = "AgentOSNexusStatusRun"
+
+	// NexusCancelRunActivityName cancels a run through the AgentOS runtime.
+	NexusCancelRunActivityName = "AgentOSNexusCancelRun"
+)
+const (
+	// PlanWorkflowName is the Temporal workflow type that executes AgentOS plans.
+	PlanWorkflowName = "AgentOSPlanWorkflow"
+	// PlanStatusQueryName is the Temporal query name that returns the plan's aggregate status.
+	PlanStatusQueryName = "agentos.plan.status"
+	// PlanSignalName is the Temporal signal name that delivers plan-level signals.
+	PlanSignalName = "agentos.plan.signal"
+	// PlanControlSignalName is the Temporal signal name that delivers plan control requests.
+	PlanControlSignalName = "agentos.plan.control"
+	// ValidatePlanActivityName is the Temporal activity name that validates a plan.
+	ValidatePlanActivityName = "AgentOSValidatePlan"
+	// ResolvePlanNodeInputActivityName is the Temporal activity name that resolves a plan node input.
+	ResolvePlanNodeInputActivityName = "AgentOSResolvePlanNodeInput"
+	// StartPlanNodeActivityName is the Temporal activity name that starts a plan node.
+	StartPlanNodeActivityName = "AgentOSStartPlanNode"
+	// StatusPlanNodeActivityName is the Temporal activity name that reads a plan node status.
+	StatusPlanNodeActivityName = "AgentOSStatusPlanNode"
+	// SignalPlanNodeActivityName is the Temporal activity name that signals a plan node.
+	SignalPlanNodeActivityName = "AgentOSSignalPlanNode"
+	// ControlPlanNodeActivityName is the Temporal activity name that sends control to a plan node.
+	ControlPlanNodeActivityName = "AgentOSControlPlanNode"
+	// PublishPlanArtifactsActivityName is the Temporal activity name that publishes plan artifacts.
+	PublishPlanArtifactsActivityName = "AgentOSPublishPlanArtifacts"
+	// EvaluatePlanExpansionActivityName is the Temporal activity name that evaluates a plan expansion.
+	EvaluatePlanExpansionActivityName = "AgentOSEvaluatePlanExpansion"
+	// PersistPlanStateActivityName is the Temporal activity name that persists plan state.
+	PersistPlanStateActivityName = "AgentOSPersistPlanState"
+)
+const (
+	// ProcessWorkflowName is the Temporal workflow type that runs durable AgentOS processes.
+	ProcessWorkflowName = "AgentOSProcessWorkflow"
+	// ProcessStatusQueryName is the Temporal query name that returns the process's status.
+	ProcessStatusQueryName = "agentos.process.status"
+	// ProcessSignalName is the Temporal signal name that delivers process-level signals.
+	ProcessSignalName = "agentos.process.signal"
+	// ProcessControlSignalName is the Temporal signal name that delivers process control requests.
+	ProcessControlSignalName = "agentos.process.control"
+	// StartProcessActivityName is the Temporal activity name that starts a process.
+	StartProcessActivityName = "AgentOSStartProcess"
+	// SignalProcessActivityName is the Temporal activity name that signals a process.
+	SignalProcessActivityName = "AgentOSSignalProcess"
+	// ControlProcessActivityName is the Temporal activity name that sends control to a process.
+	ControlProcessActivityName = "AgentOSControlProcess"
+	// FireProcessTimerActivityName is the Temporal activity name that fires a process timer.
+	FireProcessTimerActivityName     = "AgentOSFireProcessTimer"
+	defaultProcessSignalBufferLength = 64
+
+	// processContinueAsNewVersionMarker is the workflow.GetVersion marker that
+	// gates Continue-As-New in ProcessWorkflow. Executions that started before
+	// this marker keep the pre-CAN loop (no continuation checks) so their
+	// history and timer behavior replay unchanged; executions started after it
+	// use the bounded-history loop that periodically compact the workflow
+	// history.
+	processContinueAsNewVersionMarker = "agentos-process-continue-as-new"
+
+	// processSearchAttributesVersionMarker is the workflow.GetVersion marker that
+	// gates lifecycle search-attribute upserts. Upserts emit history events, so
+	// executions started before the marker replay without them; new executions
+	// keep goagent.lifecycle_state fresh on every lifecycle transition.
+	processSearchAttributesVersionMarker = "agentos-process-search-attributes"
+)
+const (
+	// RunSupervisorWorkflowName backs an external run's control-plane owner.
+	RunSupervisorWorkflowName = "AgentOSRunSupervisorWorkflow"
+
+	// RunSupervisorStatusQueryName reports the supervisor's cached run status.
+	RunSupervisorStatusQueryName = "AgentOSRunSupervisorStatus"
+	// RunSupervisorSignalName delivers a signal to the supervised run.
+	RunSupervisorSignalName = "AgentOSRunSupervisorSignal"
+	// RunSupervisorControlName delivers a control request to the supervised run.
+	RunSupervisorControlName = "AgentOSRunSupervisorControl"
+
+	// RunSupervisorStatusActivityName reads backend status for the supervisor.
+	RunSupervisorStatusActivityName = "AgentOSRunSupervisorReadStatus"
+	// RunSupervisorSignalActivityName applies a signal to the backend run.
+	RunSupervisorSignalActivityName = "AgentOSRunSupervisorApplySignal"
+	// RunSupervisorControlActivityName applies a control request to the backend run.
+	RunSupervisorControlActivityName = "AgentOSRunSupervisorApplyControl"
+
+	runSupervisorIDPrefix                 = "agentos-run-supervisor-"
+	runSupervisorPollInterval             = 5 * time.Second
+	runSupervisorActivityTimeout          = time.Minute
+	runSupervisorMaxAttempts              = 5
+	runSupervisorMaxInterval              = 30 * time.Second
+	runSupervisorContinueAsNewEvents      = 2000
+	runSupervisorContinueAsNewVersionMark = "agentos-run-supervisor-continue-as-new"
+)
+const (
+	// SearchAttrRunID is the Temporal keyword search attribute carrying the
+	// stable AgentOS run/plan/process identifier.
+	SearchAttrRunID = "goagent.run_id"
+	// SearchAttrLifecycleState is the Temporal keyword search attribute
+	// reflecting the current durable lifecycle state.
+	SearchAttrLifecycleState = "goagent.lifecycle_state"
+)
+const (
+	// TriggerDispatchWorkflowName is the versioned AgentOS workflow invoked by
+	// Temporal Schedule actions created through TriggerRuntime.
+	TriggerDispatchWorkflowName = "AgentOSTriggerDispatchWorkflow"
+	// DispatchTriggerActivityName invokes an application-owned dispatcher for
+	// one due trigger delivery.
+	DispatchTriggerActivityName = "AgentOSDispatchTrigger"
+)
+// variables
+
+var (
+	// ErrEmbedPostgresURLRequired reports a missing Postgres DSN in OpenEmbeddedHost.
+	ErrEmbedPostgresURLRequired = errors.New("agentos temporal embed: postgres url is required")
+	// ErrEmbedControlModuleRequired reports that OpenEmbeddedHost was asked to boot
+	// without migrations.ModuleControl.
+	ErrEmbedControlModuleRequired = errors.New("agentos temporal embed: control module is required")
+)
+var (
+	// ErrNexusRunNilRuntime reports a Nexus run bridge without an AgentOS runtime.
+	ErrNexusRunNilRuntime = errors.New("agentos nexus run: runtime is required")
+
+	// Caller-facing handler error messages. Static so the mapping stays free of
+	// dynamically constructed errors; the underlying failure is wrapped too, so
+	// it still reaches server-side logs.
+	errNexusRunNotFound        = errors.New("run not found")
+	errNexusBadRequest         = errors.New("invalid request")
+	errNexusBackendTimedOut    = errors.New("backend timed out")
+	errNexusBackendUnavailable = errors.New("backend unavailable")
+
+	// ErrNexusRunActivityQueueRequired reports a missing activity task queue.
+	ErrNexusRunActivityQueueRequired = errors.New("agentos nexus run: activity task queue is required")
+)
+var (
+	errPlanRuntimePlanIndexRequired      = errors.New("agentos temporal plan runtime: plan index is not configured")
+	errPlanRuntimePlanEventStoreRequired = errors.New("agentos temporal plan runtime: plan event store is not configured")
+	errPlanRuntimePlanPublisherRequired  = errors.New("agentos temporal plan runtime: plan event publisher is not configured")
+	errPlanRuntimeArtifactStoreRequired  = errors.New("agentos temporal plan runtime: artifact store is not configured")
+	errPlanRuntimeCommandStoreRequired   = errors.New("agentos temporal plan runtime: plan command store is not configured")
+	errPlanRuntimeAuditStoreRequired     = errors.New("agentos temporal plan runtime: audit store is not configured")
+
+	// ErrPlanRuntimePostgresURLRequired reports a missing Postgres URL in the plan runtime config.
+	ErrPlanRuntimePostgresURLRequired = errors.New("agentos temporal plan runtime: postgres url is required")
+	// ErrPlanRuntimeArtifactStoreBackendRequired reports a missing artifact store backend in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreBackendRequired = errors.New("agentos temporal plan runtime: artifact store backend is required")
+	// ErrPlanRuntimeArtifactStoreBackendUnknown reports an unknown artifact store backend in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreBackendUnknown = errors.New("agentos temporal plan runtime: artifact store backend is unknown")
+	// ErrPlanRuntimeArtifactStoreLocalRootRequired reports a missing artifact local root in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreLocalRootRequired = errors.New("agentos temporal plan runtime: artifact local root is required")
+	// ErrPlanRuntimeArtifactStoreS3BucketRequired reports a missing artifact S3 bucket in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreS3BucketRequired = errors.New("agentos temporal plan runtime: artifact s3 bucket is required")
+	// ErrPlanRuntimeArtifactStoreS3RegionRequired reports a missing artifact S3 region in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreS3RegionRequired = errors.New("agentos temporal plan runtime: artifact s3 region is required")
+	// ErrPlanRuntimeArtifactStoreS3AccessKeyRequired reports a missing artifact S3 access key ID in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreS3AccessKeyRequired = errors.New("agentos temporal plan runtime: artifact s3 access key id is required")
+	// ErrPlanRuntimeArtifactStoreS3SecretKeyRequired reports a missing artifact S3 secret access key in the plan runtime config.
+	ErrPlanRuntimeArtifactStoreS3SecretKeyRequired = errors.New("agentos temporal plan runtime: artifact s3 secret access key is required")
+)
+var (
+	// ErrRunSupervisorBackendResolverRequired reports a supervisor without a
+	// way to reach the backends it supervises.
+	ErrRunSupervisorBackendResolverRequired = errors.New("agentos temporal run supervisor: backend resolver is required")
+	// ErrRunSupervisorClientRequired reports a supervisor scheduler without a
+	// Temporal client.
+	ErrRunSupervisorClientRequired = errors.New("agentos temporal run supervisor: temporal client is required")
+	// ErrRunSupervisorTaskQueueRequired reports a supervisor scheduler without
+	// a task queue to run supervisors on.
+	ErrRunSupervisorTaskQueueRequired = errors.New("agentos temporal run supervisor: task queue is required")
+)
+var (
+	// ErrRuntimePostgresURLRequired reports a missing Postgres URL in the runtime config.
+	ErrRuntimePostgresURLRequired = errors.New("agentos temporal runtime: postgres url is required")
+
+	errRuntimeConfigRequired          = errors.New("agentos temporal runtime: config is required")
+	errRuntimeNilTemporalClient       = errors.New("agentos temporal runtime: nil temporal client")
+	errRuntimeNotConfigured           = errors.New("agentos temporal runtime: runtime is not configured")
+	errRuntimeRunBackendIndexRequired = errors.New("agentos temporal runtime: run backend index is required")
+	errRuntimeRunAttemptsRequired     = errors.New("agentos temporal runtime: run attempt store is required")
+	errRuntimeRunCommandsRequired     = errors.New("agentos temporal runtime: run command store is required")
+	errRuntimeRunDispatchesRequired   = errors.New("agentos temporal runtime: run dispatch outbox is required")
+)
+// ErrTemporalTaskQueuesInvalid reports missing or invalid Temporal task queues.
+var ErrTemporalTaskQueuesInvalid = errors.New("agentos temporal task queues: invalid")
+var (
+	// ErrWorkerConfigRequired reports a missing worker config.
+	ErrWorkerConfigRequired = errors.New("agentos temporal worker: config is required")
+	// ErrWorkerPostgresURLRequired reports a missing Postgres URL in the worker config.
+	ErrWorkerPostgresURLRequired = errors.New("agentos temporal worker: postgres url is required")
+	// ErrWorkerArtifactStoreBackendRequired reports a missing artifact store backend in the worker config.
+	ErrWorkerArtifactStoreBackendRequired = errors.New("agentos temporal worker: artifact store backend is required")
+	// ErrWorkerArtifactStoreBackendUnknown reports an unknown artifact store backend in the worker config.
+	ErrWorkerArtifactStoreBackendUnknown = errors.New("agentos temporal worker: artifact store backend is unknown")
+	// ErrWorkerArtifactStoreLocalRootRequired reports a missing artifact local root in the worker config.
+	ErrWorkerArtifactStoreLocalRootRequired = errors.New("agentos temporal worker: artifact local root is required")
+	// ErrWorkerArtifactStoreS3BucketRequired reports a missing artifact S3 bucket in the worker config.
+	ErrWorkerArtifactStoreS3BucketRequired = errors.New("agentos temporal worker: artifact s3 bucket is required")
+	// ErrWorkerArtifactStoreS3RegionRequired reports a missing artifact S3 region in the worker config.
+	ErrWorkerArtifactStoreS3RegionRequired = errors.New("agentos temporal worker: artifact s3 region is required")
+	// ErrWorkerArtifactStoreS3AccessKeyRequired reports a missing artifact S3 access key ID in the worker config.
+	ErrWorkerArtifactStoreS3AccessKeyRequired = errors.New("agentos temporal worker: artifact s3 access key id is required")
+	// ErrWorkerArtifactStoreS3SecretKeyRequired reports a missing artifact S3 secret access key in the worker config.
+	ErrWorkerArtifactStoreS3SecretKeyRequired = errors.New("agentos temporal worker: artifact s3 secret access key is required")
+)
+// ArtifactStoreBackend selects the blob store implementation used for large plan artifacts.
+type ArtifactStoreBackend string
+// ArtifactStoreConfig selects the blob store used for large AgentOS plan
+// artifacts. Artifact metadata is still stored in the durable plan database.
+type ArtifactStoreConfig struct {
+	Backend ArtifactStoreBackend
+	Local   LocalArtifactStoreConfig
+	S3      S3ArtifactStoreConfig
+}
+// BackboneConfig configures the shared Temporal, Nexus, Postgres, and
+// artifact-store backbone used by both RuntimeConfig and WorkerConfig.
+type BackboneConfig struct {
+	TemporalAddress    string
+	TemporalNamespace  string
+	TemporalTaskQueues TaskQueues
+	// NexusEndpoint overrides the default Nexus endpoint name callers use to
+	// reach the AgentOS run service. Empty keeps the framework default.
+	NexusEndpoint string
+	// NexusPeers maps a peer town to the Nexus endpoint that reaches it, so a
+	// plan node can run in another town. Empty keeps every node local.
+	NexusPeers map[string]string
+	// RunBackendResolver lets the worker supervise external-backend runs
+	// (HTTP, gRPC, DSH): their signal/control/status then run through a
+	// Temporal workflow instead of backend I/O. Optional — embedders that do
+	// not expose their run backends keep the direct control path.
+	RunBackendResolver BackendResolver
+	PostgresURL        string
+	PostgresPoolMax    int
+	ArtifactStore      ArtifactStoreConfig
+}
+// BackendResolver resolves a backend ref to its undecorated implementation.
+// Run supervisor activities use it to reach the backend directly.
+type BackendResolver interface {
+	ResolveBackend(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)
+}
+// DSHBackendConfig configures a DeepSeek Harness SDK AgentOS backend.
+type DSHBackendConfig struct {
+	Name       string
+	Command    string
+	Profile    string
+	Args       []string
+	Env        []string
+	WorkingDir string
+}
+// EmbedOption configures OpenEmbeddedHost using functional options.
+type EmbedOption func(*embedConfig)
+// EmbeddedHost holds an assembled, module-scoped GoAgent control plane ready
+// for embedding inside a Go host application (sharing Postgres via search_path
+// and a single Temporal client).
+type EmbeddedHost struct {
+	Modules   []migrations.Module
+	Runs      agentos.Runtime
+	Plans     agentos.PlanRuntime
+	Processes agentosproc.Runtime
+
+	temporalClient client.Client
+	closers        []func() error
+}
+// Close releases all runtimes, pools, and the shared Temporal client opened by
+// OpenEmbeddedHost.
+func (h *EmbeddedHost) Close() error {
+	if h == nil {
+		return nil
+	}
+
+	var errs []error
+
+	for i := len(h.closers) - 1; i >= 0; i-- {
+		if h.closers[i] != nil {
+			errs = append(errs, h.closers[i]())
+		}
+	}
+
+	if h.temporalClient != nil {
+		h.temporalClient.Close()
+	}
+
+	return errors.Join(errs...)
+}
+// EvaluatePlanExpansionOutput carries the expanded plan spec, executable plan, and per-node control and capability traces.
+type EvaluatePlanExpansionOutput struct {
+	Expanded           bool
+	Delta              agentosplan.PlanDelta
+	Spec               agentos.RunPlanSpec
+	Plan               agentosplan.ExecutablePlan
+	ControlsByNode     map[string][]agentoscore.ControlOperation
+	CapabilitiesByNode map[string]agentosplan.CapabilitySelectionTrace
+}
+// ExternalBackendConfig configures a temporal_external AgentOS backend.
+type ExternalBackendConfig struct {
+	Name         string
+	TaskQueue    string
+	WorkflowType string
+	QueryType    string
+	Signals      ExternalSignalNames
+}
+// ExternalBackendsConfig configures external agent backends shared by both
+// RuntimeConfig and WorkerConfig.
+type ExternalBackendsConfig struct {
+	TemporalExternalBackends []ExternalBackendConfig
+	HTTPBackends             []HTTPBackendConfig
+	GRPCBackends             []GRPCBackendConfig
+	DSHBackends              []DSHBackendConfig
+}
+// ExternalSignalNames maps AgentOS signals and controls to external workflow signal names.
+type ExternalSignalNames struct {
+	Pause    string
+	Resume   string
+	Cancel   string
+	Defaults map[agentoscore.SignalType]string
+}
+// GRPCBackendConfig configures a gRPC AgentOS backend.
+type GRPCBackendConfig struct {
+	Name      string
+	Target    string
+	Authority string
+	Insecure  bool
+	Service   string
+	Methods   GRPCMethodNames
+}
+// GRPCMethodNames maps AgentOS operations to external gRPC unary method names.
+type GRPCMethodNames struct {
+	Start   string
+	Signal  string
+	Control string
+	Status  string
+}
+// HTTPBackendConfig configures an HTTP AgentOS backend.
+type HTTPBackendConfig struct {
+	Name     string
+	Endpoint string
+	Headers  map[string]string
+}
+// LocalArtifactStoreConfig configures the local filesystem artifact backend.
+type LocalArtifactStoreConfig struct {
+	Root string
+}
+// NexusControlRegistrar is the plan-control worker capability the Nexus run
+// bridge needs: it hosts the service, the run-operation workflow, and nothing
+// else. worker.Worker satisfies it.
+type NexusControlRegistrar interface {
+	WorkloadRegistrar
+	NexusWorkloadRegistrar
+}
+// NexusRunActivities bridge Nexus operations to the AgentOS runtime.
+type NexusRunActivities struct {
+	Runtime agentos.Runtime
+
+	// PlanNodeStarter routes plan-scoped run starts through plan node
+	// ownership bookkeeping. Optional: nil means the bridge only serves
+	// external callers and plan-scoped requests fall back to Runtime.Start.
+	PlanNodeStarter PlanNodeStarter
+}
+// CancelRunActivity requests run cancellation via the AgentOS runtime.
+func (a *NexusRunActivities) CancelRunActivity(ctx context.Context, in nexusRunControlInput) error {
+
+	if _, err := a.Runtime.Control(ctx, in.RunRef, &agentoscore.ControlRequest{
+		Operation:      agentoscore.ControlCancel,
+		IdempotencyKey: in.IdempotencyKey,
+		RequestedAt:    time.Now().UTC(),
+	}); err != nil {
+		return fmt.Errorf("NexusRunActivities - CancelRunActivity: %w", err)
+	}
+
+	return nil
+}
+// StartRunActivity starts a backend-owned run via the AgentOS runtime.
+// Plan-scoped requests go through the plan node starter so ownership is
+// recorded atomically with the start; everything else starts directly.
+func (a *NexusRunActivities) StartRunActivity(ctx context.Context, in nexusRunActivityInput) (agentos.RunStatus, error) {
+	if in.PlanScope != nil && a.PlanNodeStarter != nil {
+		return a.startPlanScopedRun(ctx, in)
+	}
+
+	status, err := a.Runtime.Start(ctx, in.Spec)
+	if err != nil {
+		return agentos.RunStatus{}, fmt.Errorf("NexusRunActivities - StartRunActivity: %w", err)
+	}
+
+	return status, nil
+}
+// StatusRunActivity reads run status via the AgentOS runtime.
+func (a *NexusRunActivities) StatusRunActivity(ctx context.Context, in nexusRunStatusInput) (agentos.RunStatus, error) {
+	status, err := a.Runtime.Status(ctx, in.RunRef)
+	if err != nil {
+		return agentos.RunStatus{}, fmt.Errorf("NexusRunActivities - StatusRunActivity: %w", err)
+	}
+
+	return status, nil
+}
+// NexusWorkloadRegistrar installs a Nexus service into a worker. The Temporal
+// worker.Worker satisfies it; test fakes implement it as a no-op.
+type NexusWorkloadRegistrar interface {
+	RegisterNexusService(*nexus.Service)
+}
+// PersistPlanStateOutput carries the persisted public plan event.
+type PersistPlanStateOutput struct {
+	Event agentos.PlanEvent
+}
+// PlanActivities bridge Temporal PlanWorkflow decisions to AgentOS runtime calls.
+type PlanActivities struct {
+	Runtime             agentos.Runtime
+	PlanNodeStarter     PlanNodeStarter
+	Validator           agentosplan.Validator
+	PlanTransitionStore agentosplan.PlanTransitionStore
+	PlanEventPublisher  agentosplan.PlanEventPublisher
+	ArtifactStore       agentosplan.ArtifactStore
+	ArtifactSchemas     agentosplan.ArtifactSchemaCatalog
+	PlanDeltaProvider   agentosplan.PlanDeltaProvider
+	Expressions         agentosplan.ValueExpressionCompiler
+}
+// ControlPlanNodeActivity sends lifecycle control to one child run.
+func (a *PlanActivities) ControlPlanNodeActivity(ctx context.Context, input *controlPlanNodeInput) error {
+	if a.Runtime == nil {
+		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	_, err := a.Runtime.Control(ctx, input.runRef(), &input.Control)
+
+	return err
+}
+// EvaluatePlanExpansionActivity materializes and validates workflow-owned
+// dynamic topology expansion after a child run publishes explicit plan_delta
+// artifacts.
+func (a *PlanActivities) EvaluatePlanExpansionActivity(ctx context.Context, input *evaluatePlanExpansionInput) (EvaluatePlanExpansionOutput, error) {
+	if a.PlanDeltaProvider == nil {
+		return EvaluatePlanExpansionOutput{}, fmt.Errorf("%w: plan delta provider is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	deltaInput := agentosplan.PlanDeltaInput{
+		Spec:           input.Spec,
+		Status:         input.Status,
+		Node:           input.Node,
+		RunStatus:      input.RunStatus,
+		Artifacts:      input.Artifacts,
+		ExpansionCount: input.ExpansionCount,
+	}
+
+	delta, ok, err := a.PlanDeltaProvider.NextPlanDelta(ctx, &deltaInput)
+	if err != nil || !ok {
+		return EvaluatePlanExpansionOutput{Expanded: false}, err
+	}
+
+	nextSpec, plan, err := agentosplan.ApplyDelta(ctx, a.Validator, &input.Spec, delta, input.ExpansionCount)
+	if err != nil {
+		return EvaluatePlanExpansionOutput{}, err
+	}
+
+	controlsByNode, err := a.controlsByNode(ctx, &plan)
+	if err != nil {
+		return EvaluatePlanExpansionOutput{}, err
+	}
+
+	capabilitiesByNode, err := a.capabilitiesByNode(ctx, &plan)
+	if err != nil {
+		return EvaluatePlanExpansionOutput{}, err
+	}
+
+	return EvaluatePlanExpansionOutput{
+		Expanded:           true,
+		Delta:              delta,
+		Spec:               nextSpec,
+		Plan:               plan,
+		ControlsByNode:     controlsByNode,
+		CapabilitiesByNode: capabilitiesByNode,
+	}, nil
+}
+// PersistPlanStateActivity writes the latest reducer snapshot and appends the
+// corresponding public PlanEvent to the durable event source.
+func (a *PlanActivities) PersistPlanStateActivity(ctx context.Context, input *persistPlanStateInput) (PersistPlanStateOutput, error) {
+	if a.PlanTransitionStore == nil {
+		return PersistPlanStateOutput{}, fmt.Errorf("%w: plan transition store is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	snapshot := agentosplan.PlanStateSnapshot{
+		Spec:   input.Spec,
+		Status: input.Status,
+	}
+
+	event, err := a.PlanTransitionStore.PersistPlanTransition(ctx, &snapshot, &input.Event, input.IdempotencyKey)
+	if err != nil {
+		return PersistPlanStateOutput{}, err
+	}
+
+	if a.PlanEventPublisher != nil {
+
+		if err := a.PlanEventPublisher.PublishPlanEvent(ctx, &event); err != nil {
+			log.Printf("plan_activity: publish plan event: %v", err)
+		}
+	}
+
+	return PersistPlanStateOutput{Event: event}, nil
+}
+// PublishPlanArtifactsActivity persists child-run artifact refs outside
+// workflow history. Backends that produce payloads must write those payloads to
+// the configured AgentOS ArtifactStore before returning refs; this activity
+// only claims the ref idempotently and returns metadata to the workflow.
+func (a *PlanActivities) PublishPlanArtifactsActivity(ctx context.Context, input *publishPlanArtifactsInput) (PublishPlanArtifactsOutput, error) {
+	if a.ArtifactStore == nil {
+		return PublishPlanArtifactsOutput{}, fmt.Errorf("%w: artifact store is required", agentoscore.ErrInvalidArtifact)
+	}
+
+	refs, err := normalizeRunArtifacts(input.Spec.PlanID, &input.Node, &input.Status)
+	if err != nil {
+		return PublishPlanArtifactsOutput{}, err
+	}
+
+	if runSucceeded(input.Status.LifecycleState) {
+		if err := a.validatePublishedArtifacts(ctx, &input.Spec, &input.Node, refs); err != nil {
+			return PublishPlanArtifactsOutput{}, err
+		}
+	}
+
+	stored := make([]agentoscore.ArtifactRef, 0, len(refs))
+	for i := range refs {
+		ref := refs[i]
+
+		key, err := agentosplan.ArtifactPublishIdempotencyKey(input.Spec.PlanID, input.Node.NodeID, input.Status.RunID, ref.Name)
+		if err != nil {
+			return PublishPlanArtifactsOutput{}, err
+		}
+
+		storedRef, err := a.ArtifactStore.Put(ctx, &ref, nil, key)
+		if err != nil {
+			return PublishPlanArtifactsOutput{}, err
+		}
+
+		stored = append(stored, storedRef)
+	}
+
+	return PublishPlanArtifactsOutput{Artifacts: stored}, nil
+}
+// ResolvePlanNodeInputActivity resolves node input mapping before a child run starts.
+func (a *PlanActivities) ResolvePlanNodeInputActivity(ctx context.Context, input *resolvePlanNodeInputInput) (ResolvePlanNodeInputOutput, error) {
+	resolvedInput, err := agentosplan.ResolveRunInput(ctx, a.ArtifactStore, a.Expressions, &input.Spec, &input.Status, &input.Node, input.Edges)
+	if err != nil {
+		return ResolvePlanNodeInputOutput{}, err
+	}
+
+	return ResolvePlanNodeInputOutput{
+		Input: resolvedInput,
+		Trace: agentosplan.NewInputResolutionTrace(
+			resolvedInput,
+			input.Node.Inputs,
+			input.Edges,
+		),
+	}, nil
+}
+// SignalPlanNodeActivity delivers a non-control signal to one child run.
+func (a *PlanActivities) SignalPlanNodeActivity(ctx context.Context, input *signalPlanNodeInput) error {
+	if a.Runtime == nil {
+		return fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	return a.Runtime.Signal(ctx, input.runRef(), &input.Signal)
+}
+// StartPlanNodeActivity starts one backend-owned child run.
+func (a *PlanActivities) StartPlanNodeActivity(ctx context.Context, input *startPlanNodeInput) (StartPlanNodeOutput, error) {
+	if a.Runtime == nil {
+		return StartPlanNodeOutput{}, fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	attempt := input.Attempt
+	if attempt <= 0 {
+		attempt = 1
+	}
+
+	if input.Node.Run.IdempotencyKey == "" {
+		key, err := agentosplan.NodeStartIdempotencyKey(input.PlanID, input.Node.NodeID, attempt)
+		if err != nil {
+			return StartPlanNodeOutput{}, err
+		}
+
+		input.Node.Run.IdempotencyKey = key
+	}
+
+	if input.AccountID == "" {
+		return StartPlanNodeOutput{}, fmt.Errorf("%w: account id is required", agentoscore.ErrInvalidRunSpec)
+	}
+
+	if input.ProjectID == "" {
+		return StartPlanNodeOutput{}, fmt.Errorf("%w: project id is required", agentoscore.ErrInvalidRunSpec)
+	}
+
+	input.Node.Run.AccountID = input.AccountID
+	input.Node.Run.ProjectID = input.ProjectID
+
+	status, err := a.PlanNodeStarter.StartPlanNode(ctx, input.PlanID, input.Node.NodeID, &input.Node.Run)
+	if err != nil {
+		return StartPlanNodeOutput{}, err
+	}
+
+	if status.RunID == "" {
+		status.RunID = input.Node.Run.RunID
+	}
+
+	if status.RunID != input.Node.Run.RunID {
+		return StartPlanNodeOutput{}, fmt.Errorf("%w: backend returned run id %q for requested run %q", agentoscore.ErrInvalidRunSpec, status.RunID, input.Node.Run.RunID)
+	}
+
+	return StartPlanNodeOutput{Status: status}, nil
+}
+// StatusPlanNodeActivity queries one backend-owned child run.
+func (a *PlanActivities) StatusPlanNodeActivity(ctx context.Context, input statusPlanNodeInput) (StatusPlanNodeOutput, error) {
+	if a.Runtime == nil {
+		return StatusPlanNodeOutput{}, fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	status, err := a.Runtime.Status(ctx, input.runRef())
+	if err != nil {
+		return StatusPlanNodeOutput{}, err
+	}
+
+	return StatusPlanNodeOutput{Status: status}, nil
+}
+// ValidatePlanActivity validates a RunPlan before workflow execution.
+func (a *PlanActivities) ValidatePlanActivity(ctx context.Context, input *validatePlanInput) (ValidatePlanOutput, error) {
+	plan, err := a.Validator.Validate(ctx, &input.Spec)
+	if err != nil {
+		return ValidatePlanOutput{}, err
+	}
+
+	controlsByNode, err := a.controlsByNode(ctx, &plan)
+	if err != nil {
+		return ValidatePlanOutput{}, err
+	}
+
+	capabilitiesByNode, err := a.capabilitiesByNode(ctx, &plan)
+	if err != nil {
+		return ValidatePlanOutput{}, err
+	}
+
+	return ValidatePlanOutput{
+		Plan:               plan,
+		ControlsByNode:     controlsByNode,
+		CapabilitiesByNode: capabilitiesByNode,
+	}, nil
+}
+// PlanCommandRecoverer redelivers durable RunPlan command outbox records.
+type PlanCommandRecoverer interface {
+	RecoverPlanCommands(ctx context.Context, limit int) (PlanCommandRecoveryResult, error)
+}
+// PlanCommandRecoveryLoop owns periodic recovery of pending/failed RunPlan
+// command outbox records.
+type PlanCommandRecoveryLoop struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
+}
+// Stop cancels the loop and waits for it to exit.
+func (l *PlanCommandRecoveryLoop) Stop() {
+	if l == nil {
+		return
+	}
+
+	l.once.Do(func() {
+		l.cancel()
+		<-l.done
+	})
+}
+// PlanCommandRecoveryLoopConfig controls periodic durable command recovery.
+type PlanCommandRecoveryLoopConfig struct {
+	Interval           time.Duration
+	Limit              int
+	RecoverImmediately bool
+}
+// PlanCommandRecoveryObserver receives recovery pass outcomes.
+type PlanCommandRecoveryObserver interface {
+	PlanCommandRecoverySucceeded(PlanCommandRecoveryResult)
+	PlanCommandRecoveryFailed(error)
+}
+// PlanCommandRecoveryResult summarizes one durable command outbox recovery pass.
+type PlanCommandRecoveryResult struct {
+	Scanned   int
+	Delivered int
+	Failed    int
+}
+// PlanNodeStarter starts backend-owned child runs and records plan-node route
+// ownership atomically at the AgentOS runtime boundary.
+type PlanNodeStarter interface {
+	StartPlanNode(ctx context.Context, planID, nodeID string, spec *agentos.RunSpec) (agentos.RunStatus, error)
+}
+// PlanWorkerKit owns only the durable RunPlan workload. Applications that use
+// external backends do not need to construct unrelated native-agent or process
+// workers merely to run AgentOS PlanControl.
+type PlanWorkerKit struct {
+	planActivities        *PlanActivities
+	planCommandReconciler *planCommandReconciler
+	closeFns              []func() error
+}
+// Close releases resources owned by the plan-only kit.
+func (k *PlanWorkerKit) Close() error {
+	if k == nil {
+		return nil
+	}
+
+	var err error
+	for _, closeFn := range k.closeFns {
+		err = errors.Join(err, closeFn())
+	}
+
+	return err
+}
+// RecoverPlanCommands redelivers pending RunPlan commands without requiring
+// process or native-agent workers.
+func (k *PlanWorkerKit) RecoverPlanCommands(ctx context.Context, limit int) (PlanCommandRecoveryResult, error) {
+	if k == nil || k.planCommandReconciler == nil {
+		return PlanCommandRecoveryResult{}, errWorkerKitPlanCommandReconcilerNotConfigured
+	}
+
+	return k.planCommandReconciler.Recover(ctx, limit)
+}
+// Register installs only the RunPlan workflow and activities.
+func (k *PlanWorkerKit) Register(workers *PlanWorkerSet) error {
+	if k == nil || workers == nil || workers.Control == nil || workers.Activity == nil {
+		return errWorkerKitWorkersRequired
+	}
+
+	if err := RegisterPlanWorkflow(workers.Control); err != nil {
+		return err
+	}
+
+	return RegisterPlanActivities(workers.Activity, k.planActivities)
+}
+// StartPlanCommandRecovery starts periodic recovery for this plan-only kit.
+func (k *PlanWorkerKit) StartPlanCommandRecovery(ctx context.Context, cfg PlanCommandRecoveryLoopConfig, observer PlanCommandRecoveryObserver) (*PlanCommandRecoveryLoop, error) {
+	if k == nil {
+		return nil, errWorkerKitPlanCommandReconcilerNotConfigured
+	}
+
+	return StartPlanCommandRecovery(ctx, k, cfg, observer)
+}
+// PlanWorkerSet identifies the two Temporal workers required by RunPlan.
+type PlanWorkerSet struct {
+	Control  WorkloadRegistrar
+	Activity WorkloadRegistrar
+}
+// ProcessActivities bridge ProcessWorkflow decisions to the durable process store.
+type ProcessActivities struct {
+	Runtime *agentosprocess.Runtime
+}
+// ControlProcessActivity delivers a lifecycle control to a process and returns its refreshed status.
+func (a *ProcessActivities) ControlProcessActivity(ctx context.Context, input *controlProcessActivityInput) (agentosproc.Status, error) {
+	if a == nil || a.Runtime == nil {
+		return agentosproc.Status{}, fmt.Errorf("%w: process activity runtime is required", agentoscore.ErrInvalidProcess)
+	}
+
+	if err := a.Runtime.ControlProcess(ctx, input.Ref, &input.Control); err != nil {
+		return agentosproc.Status{}, err
+	}
+
+	return a.Runtime.StatusProcess(ctx, input.Ref)
+}
+// FireProcessTimerActivity fires a scheduled timer as a signal to a process and returns its refreshed status.
+func (a *ProcessActivities) FireProcessTimerActivity(ctx context.Context, input *fireProcessTimerActivityInput) (agentosproc.Status, error) {
+	if a == nil || a.Runtime == nil {
+		return agentosproc.Status{}, fmt.Errorf("%w: process activity runtime is required", agentoscore.ErrInvalidProcess)
+	}
+
+	signal := agentoscore.Signal{
+		Type:           input.Timer.Signal,
+		IdempotencyKey: processTimerIdempotencyKey(input.Ref.ProcessID, input.Timer.TimerID, input.At),
+		Payload:        cloneAnyMap(input.Timer.Payload),
+	}
+	if signal.Type == "" {
+		signal.Type = agentoscore.SignalType("process.timer." + input.Timer.TimerID)
+	}
+
+	if err := a.Runtime.SignalProcess(ctx, input.Ref, &signal); err != nil {
+		return agentosproc.Status{}, err
+	}
+
+	return a.Runtime.StatusProcess(ctx, input.Ref)
+}
+// SignalProcessActivity delivers a signal to a process and returns its refreshed status.
+func (a *ProcessActivities) SignalProcessActivity(ctx context.Context, input *signalProcessActivityInput) (agentosproc.Status, error) {
+	if a == nil || a.Runtime == nil {
+		return agentosproc.Status{}, fmt.Errorf("%w: process activity runtime is required", agentoscore.ErrInvalidProcess)
+	}
+
+	if err := a.Runtime.SignalProcess(ctx, input.Ref, &input.Signal); err != nil {
+		return agentosproc.Status{}, err
+	}
+
+	return a.Runtime.StatusProcess(ctx, input.Ref)
+}
+// StartProcessActivity starts a durable process from the given spec.
+func (a *ProcessActivities) StartProcessActivity(ctx context.Context, input *startProcessActivityInput) (agentosproc.Status, error) {
+	if a == nil || a.Runtime == nil {
+		return agentosproc.Status{}, fmt.Errorf("%w: process activity runtime is required", agentoscore.ErrInvalidProcess)
+	}
+
+	return a.Runtime.StartProcess(ctx, &input.Spec)
+}
+// PublishPlanArtifactsOutput carries the artifact refs idempotently stored for a node run.
+type PublishPlanArtifactsOutput struct {
+	Artifacts []agentoscore.ArtifactRef
+}
+// ResolvePlanNodeInputOutput carries the resolved node input and its resolution trace.
+type ResolvePlanNodeInputOutput struct {
+	Input map[string]any
+	Trace agentosplan.InputResolutionTrace
+}
+// RunBackendIndex persists run ownership for Signal/Control/Status routing.
+type RunBackendIndex = agentosruntime.RunBackendIndex
+// RunBackendSelector resolves a backend when RunSpec.Backend is intentionally empty.
+type RunBackendSelector interface {
+	Select(ctx context.Context, spec *agentos.RunSpec) (agentos.BackendRef, error)
+}
+// RunSupervisor is the control-plane handle a supervised backend uses to reach
+// the workflow owning its runs.
+type RunSupervisor interface {
+	// Ensure makes sure a supervisor owns the run described by in.
+	Ensure(ctx context.Context, in *RunSupervisorInput) error
+	// Status returns the supervised run status; found is false when no
+	// supervisor owns the run.
+	Status(ctx context.Context, runID string) (agentos.RunStatus, bool, error)
+	// Signal forwards a signal; forwarded is false when no supervisor owns the run.
+	Signal(ctx context.Context, runID string, signal *agentoscore.Signal) (bool, error)
+	// Control forwards a control request; forwarded is false when no supervisor owns the run.
+	Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) (bool, error)
+}
+// RunSupervisorActivities apply supervisor decisions to the backend a run
+// belongs to. They deliberately bypass the supervised runtime so applying a
+// control cannot route back into the supervisor that issued it.
+type RunSupervisorActivities struct {
+	Resolve func(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)
+}
+// ApplyControlActivity applies one control request to the backend run, behind
+// the same capability gate as ApplySignalActivity.
+func (a *RunSupervisorActivities) ApplyControlActivity(ctx context.Context, in runSupervisorControlInput) error {
+	if in.Control == nil {
+		return agentoscore.ErrInvalidControlOperation
+	}
+
+	backend, err := a.Resolve(in.Ref)
+	if err != nil {
+		return err
+	}
+
+	if !agentosruntime.ControlSupported(backend, in.Control.Operation) {
+		return fmt.Errorf("RunSupervisorActivities - ApplyControlActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
+	}
+
+	if err := backend.Control(ctx, in.RunID, in.Control); err != nil {
+		return fmt.Errorf("RunSupervisorActivities - ApplyControlActivity: %w", err)
+	}
+
+	return nil
+}
+// ApplySignalActivity applies one signal to the backend run. The capability
+// gate runs here too, not only in the router: the supervisor is a second
+// entry point (plan signal steps), and the backend must have claimed the
+// feature before anything is forwarded.
+func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in runSupervisorSignalInput) error {
+	if in.Signal == nil {
+		return agentoscore.ErrInvalidSignal
+	}
+
+	backend, err := a.Resolve(in.Ref)
+	if err != nil {
+		return err
+	}
+
+	if !agentosruntime.SignalSupported(backend, in.Signal) {
+		return fmt.Errorf("RunSupervisorActivities - ApplySignalActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
+	}
+
+	if err := backend.Signal(ctx, in.RunID, in.Signal); err != nil {
+		return fmt.Errorf("RunSupervisorActivities - ApplySignalActivity: %w", err)
+	}
+
+	return nil
+}
+// ReadStatusActivity reads backend run status.
+func (a *RunSupervisorActivities) ReadStatusActivity(ctx context.Context, in runSupervisorStatusInput) (agentos.RunStatus, error) {
+	backend, err := a.Resolve(in.Ref)
+	if err != nil {
+		return agentos.RunStatus{}, err
+	}
+
+	status, err := backend.Status(ctx, in.RunID)
+	if err != nil {
+		return agentos.RunStatus{}, fmt.Errorf("RunSupervisorActivities - ReadStatusActivity: %w", err)
+	}
+
+	return status, nil
+}
+// RunSupervisorInput starts one run's supervisor. The run is already started:
+// Status is its status as observed by the direct start.
+type RunSupervisorInput struct {
+	Ref    agentos.BackendRef `json:"ref"`
+	Spec   agentos.RunSpec    `json:"spec"`
+	Status agentos.RunStatus  `json:"status"`
+}
+// RuntimeConfig configures the default Temporal runtime implementation.
+type RuntimeConfig struct {
+	BackboneConfig
+	ExternalBackendsConfig
+
+	Subscriber agentosstream.Subscriber
+	// Publisher is the data-plane write side one-shot external backends (HTTP /
+	// gRPC / temporal_external) mirror their observable lifecycle onto: Start
+	// success → RUN_STARTED, a terminal Status → RUN_FINISHED / RUN_ERROR /
+	// RUN_CANCELED. Nil degrades external backends to no-op lifecycle
+	// publishing — the run still works, its milestones just never reach the bus.
+	Publisher agentosstream.Publisher
+	// Facts optionally makes every external-backend lifecycle milestone durable
+	// at the writer (RUN_STARTED and the terminal event, each with its fact-log
+	// publication intent) before it reaches the bus. A persist failure fails
+	// the enclosing operation so the platform retries it. Nil leaves
+	// external-run milestones on the bus live tail only.
+	Facts *streamadapter.MilestoneRecorder
+	// Logger reports data-plane publish failures from the external-backend
+	// lifecycle adapters. Nil drops those diagnostics.
+	Logger              logger.Interface
+	PlanEventPublisher  agentosplan.PlanEventPublisher
+	PlanEventSubscriber agentosplan.PlanEventSubscriber
+}
+// RuntimeOption customizes runtime construction.
+type RuntimeOption func(*runtimeOptions)
+// S3ArtifactStoreConfig configures the S3-compatible artifact backend.
+type S3ArtifactStoreConfig struct {
+	Bucket          string
+	Region          string
+	Endpoint        string
+	AccessKeyID     string
+	SecretAccessKey string
+	SessionToken    string
+	ForcePathStyle  bool
+}
+// StartPlanNodeOutput carries the status of the started child run.
+type StartPlanNodeOutput struct {
+	Status agentos.RunStatus
+}
+// StatusPlanNodeOutput carries the queried child run status.
+type StatusPlanNodeOutput struct {
+	Status agentos.RunStatus
+}
+// StreamCentrifugoConfig is the data-plane transport for the AG-UI timeline.
+// An empty BaseURL degrades the data plane to the in-process memstream bus.
+type StreamCentrifugoConfig struct {
+	BaseURL string
+	APIKey  string
+	// EventOutbox enqueues every milestone the projector persists for
+	// publication to the run.timeline domain of the fact log — the log-first
+	// half of the data plane. It sits with the transport config because the
+	// projector store is part of the data plane; enable it exactly when the
+	// deployment runs a backbone drainer, otherwise rows pile up undrained.
+	EventOutbox bool
+}
+// StreamingDataPlane is the assembled live transport for the AG-UI timeline
+// plus the fact recorder every writer shares: one Publisher (the Centrifugo
+// client by default, or the in-process memstream bus when Centrifugo is not
+// configured), one Subscriber for the app's own read roles, and the
+// MilestoneRecorder that makes each run fact durable before its bus publish.
+//
+// The recorder is the write half of the fact-first ruling: facts land in
+// Postgres (with their fact-log publication intent) at the writer, the bus
+// only mirrors, and the event backbone's projection consumes the log back.
+// It is the single live transport after the legacy Redis fan-out migration:
+// activities publish through it, run subscriptions / plan SSE read it.
+type StreamingDataPlane struct {
+	Publisher  agentosstream.Publisher
+	Subscriber agentosstream.Subscriber
+	Facts      *streamadapter.MilestoneRecorder
+}
+// Close releases the data plane's per-owner resources. The bus transport is
+// shared and has no per-owner close; the recorder holds only a store
+// reference over the caller's pool, so there is nothing to stop here.
+func (d *StreamingDataPlane) Close() error {
+	return nil
+}
+// SupervisedBackend decorates a backend whose runs are not Temporal workflows
+// so their control plane is served by a supervisor workflow.
+type SupervisedBackend struct {
+	inner      agentosruntime.AgentBackend
+	ref        agentos.BackendRef
+	supervisor RunSupervisor
+	// Logger reports supervisor start failures. Nil drops those diagnostics.
+	Logger logger.Interface
+}
+// Capabilities forwards the wrapped backend's declared capabilities so router
+// capability gates evaluate what the underlying backend actually supports.
+func (b *SupervisedBackend) Capabilities() agentosruntime.BackendCapabilities {
+	capable, ok := b.inner.(agentosruntime.CapableBackend)
+	if !ok {
+		return agentosruntime.BackendCapabilities{}
+	}
+
+	return capable.Capabilities()
+}
+// Control forwards to the supervisor, falling back to the backend when no
+// supervisor owns the run.
+func (b *SupervisedBackend) Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) error {
+	forwarded, err := b.supervisor.Control(ctx, runID, control)
+	if err != nil {
+		return err
+	}
+
+	if forwarded {
+		return nil
+	}
+
+	return b.inner.Control(ctx, runID, control)
+}
+// Signal forwards to the supervisor, falling back to the backend when no
+// supervisor owns the run.
+func (b *SupervisedBackend) Signal(ctx context.Context, runID string, signal *agentoscore.Signal) error {
+	forwarded, err := b.supervisor.Signal(ctx, runID, signal)
+	if err != nil {
+		return err
+	}
+
+	if forwarded {
+		return nil
+	}
+
+	return b.inner.Signal(ctx, runID, signal)
+}
+// Start starts the run as before and hands its control plane to a supervisor.
+// Failing to start the supervisor does not fail the run: an unsupervised run
+// still works, it just answers control directly.
+func (b *SupervisedBackend) Start(ctx context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
+	status, err := b.inner.Start(ctx, spec)
+	if err != nil {
+		return status, err
+	}
+
+	if err := b.supervisor.Ensure(ctx, &RunSupervisorInput{Ref: b.ref, Spec: *spec, Status: status}); err != nil && b.Logger != nil {
+
+		b.Logger.Warn("agentos temporal supervised backend - start run supervisor for run %s: %v", status.RunID, err)
+	}
+
+	return status, nil
+}
+// Status reads the supervisor's cached status, falling back to the backend when
+// no supervisor owns the run.
+func (b *SupervisedBackend) Status(ctx context.Context, runID string) (agentos.RunStatus, error) {
+	status, supervised, err := b.supervisor.Status(ctx, runID)
+	if err != nil {
+		return agentos.RunStatus{}, err
+	}
+
+	if supervised {
+		return status, nil
+	}
+
+	return b.inner.Status(ctx, runID)
+}
+// Subscribe stays on the backend: the supervisor mirrors status, not the run's
+// byte stream.
+func (b *SupervisedBackend) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
+	return b.inner.Subscribe(ctx, scope)
+}
+// SupervisorClient reaches supervisors through the Temporal client.
+type SupervisorClient struct {
+	Client    client.Client
+	TaskQueue string
+}
+// Control forwards a control request to the run's supervisor.
+func (s *SupervisorClient) Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) (bool, error) {
+	if control == nil {
+		return false, agentoscore.ErrInvalidControlOperation
+	}
+
+	err := s.Client.SignalWorkflow(ctx, RunSupervisorID(runID), "", RunSupervisorControlName, control)
+	if err != nil {
+		if isSupervisorMissing(err) {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("run supervisor - control: %w", err)
+	}
+
+	return true, nil
+}
+// Ensure starts the run's supervisor if none is running. An existing supervisor
+// wins: the run is already owned, and the input is only a starting snapshot.
+func (s *SupervisorClient) Ensure(ctx context.Context, in *RunSupervisorInput) error {
+	if in.Status.RunID == "" {
+		return fmt.Errorf("%w: supervised run id is required", agentoscore.ErrInvalidRunSpec)
+	}
+
+	options := client.StartWorkflowOptions{
+		ID:        RunSupervisorID(in.Status.RunID),
+		TaskQueue: s.TaskQueue,
+
+		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+	}
+
+	_, err := s.Client.ExecuteWorkflow(ctx, options, RunSupervisorWorkflowName, in)
+	if err != nil {
+		return fmt.Errorf("run supervisor - ensure: %w", err)
+	}
+
+	return nil
+}
+// Signal forwards a signal to the run's supervisor.
+func (s *SupervisorClient) Signal(ctx context.Context, runID string, signal *agentoscore.Signal) (bool, error) {
+	if signal == nil {
+		return false, agentoscore.ErrInvalidSignal
+	}
+
+	if err := s.Client.SignalWorkflow(ctx, RunSupervisorID(runID), "", RunSupervisorSignalName, signal); err != nil {
+		if isSupervisorMissing(err) {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("run supervisor - signal: %w", err)
+	}
+
+	return true, nil
+}
+// Status queries the run's supervisor.
+func (s *SupervisorClient) Status(ctx context.Context, runID string) (agentos.RunStatus, bool, error) {
+	value, err := s.Client.QueryWorkflow(ctx, RunSupervisorID(runID), "", RunSupervisorStatusQueryName)
+	if err != nil {
+		if isSupervisorMissing(err) {
+			return agentos.RunStatus{}, false, nil
+		}
+
+		return agentos.RunStatus{}, false, fmt.Errorf("run supervisor - query status: %w", err)
+	}
+
+	var status agentos.RunStatus
+	if err := value.Get(&status); err != nil {
+		return agentos.RunStatus{}, false, fmt.Errorf("run supervisor - decode status: %w", err)
+	}
+
+	return status, true, nil
+}
+// TaskQueues names the Temporal queues used by the default AgentOS Temporal implementation.
+type TaskQueues struct {
+	PlanControl     string
+	PlanActivity    string
+	ProcessControl  string
+	ProcessActivity string
+	// Nexus is the router queue hosting the AgentOS Nexus service.
+	Nexus string
+}
+// Validate ensures every workload class has an explicit, distinct queue.
+func (q *TaskQueues) Validate() error {
+	if q == nil {
+		return fmt.Errorf("%w: task queues are required", ErrTemporalTaskQueuesInvalid)
+	}
+
+	agentFWQueues := q.agentFWTaskQueues()
+	if err := agentFWQueues.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrTemporalTaskQueuesInvalid, err)
+	}
+
+	return nil
+}
+// TriggerDispatcher receives immutable trigger deliveries. It must durably
+// accept DeliveryID as its idempotency key before starting application-owned
+// work. Returning an ordinary error requests a retry with the same DeliveryID.
+// Return a Temporal non-retryable application error only when the delivery
+// cannot ever be accepted by this application.
+type TriggerDispatcher func(context.Context, agentosproc.TriggerDelivery) error
+// TriggerRuntime implements process.TriggerRuntime with Temporal Schedule
+// resources. It owns durable timing; applications own target persistence and
+// the external work started by TriggerDispatcher.
+type TriggerRuntime struct {
+	schedules     client.ScheduleClient
+	dispatchQueue string
+}
+// ApplyTrigger creates or updates one durable Temporal Schedule resource. On
+// creation, options atomically set the initial lifecycle state. On update,
+// Temporal's existing lifecycle state is retained.
+func (r *TriggerRuntime) ApplyTrigger(ctx context.Context, spec *agentosproc.TriggerSpec, options agentosproc.TriggerCreateOptions) error {
+	if err := r.validateConfigured(); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerSpec(spec); err != nil {
+		return err
+	}
+
+	_, err := r.schedules.Create(ctx, temporalTriggerOptions(spec, options, r.dispatchQueue))
+	if err == nil {
+		return nil
+	}
+
+	if !isTriggerAlreadyExists(err) {
+		return err
+	}
+
+	return r.updateTrigger(ctx, spec)
+}
+// DeleteTrigger removes the durable Temporal Schedule resource.
+func (r *TriggerRuntime) DeleteTrigger(ctx context.Context, ref *agentosproc.TriggerRef) error {
+	if err := r.validateConfigured(); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerRef(ref); err != nil {
+		return err
+	}
+
+	return r.scheduleHandle(ctx, ref).Delete(ctx)
+}
+// ObserveTrigger returns timing-engine state and execution history. It does
+// not reconstruct the application-owned TriggerSpec from Temporal internals.
+func (r *TriggerRuntime) ObserveTrigger(ctx context.Context, ref *agentosproc.TriggerRef) (agentosproc.TriggerObservation, error) {
+	if err := r.validateConfigured(); err != nil {
+		return agentosproc.TriggerObservation{}, err
+	}
+
+	if err := agentosproc.ValidateTriggerRef(ref); err != nil {
+		return agentosproc.TriggerObservation{}, err
+	}
+
+	description, err := r.scheduleHandle(ctx, ref).Describe(ctx)
+	if err != nil {
+		return agentosproc.TriggerObservation{}, err
+	}
+
+	return triggerObservation(*ref, description), nil
+}
+// PauseTrigger pauses future recurring deliveries and records the supplied
+// human-readable note in Temporal.
+func (r *TriggerRuntime) PauseTrigger(ctx context.Context, ref *agentosproc.TriggerRef, note string) error {
+	if err := r.validateConfigured(); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerRef(ref); err != nil {
+		return err
+	}
+
+	return r.scheduleHandle(ctx, ref).Pause(ctx, client.SchedulePauseOptions{Note: strings.TrimSpace(note)})
+}
+// ResumeTrigger resumes future recurring deliveries and records the supplied
+// human-readable note in Temporal.
+func (r *TriggerRuntime) ResumeTrigger(ctx context.Context, ref *agentosproc.TriggerRef, note string) error {
+	if err := r.validateConfigured(); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerRef(ref); err != nil {
+		return err
+	}
+
+	return r.scheduleHandle(ctx, ref).Unpause(ctx, client.ScheduleUnpauseOptions{Note: strings.TrimSpace(note)})
+}
+// TriggerNow requests one immediate delivery using the explicitly supplied
+// overlap policy.
+func (r *TriggerRuntime) TriggerNow(ctx context.Context, ref *agentosproc.TriggerRef, request agentosproc.TriggerNowRequest) error {
+	if err := r.validateConfigured(); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerRef(ref); err != nil {
+		return err
+	}
+
+	if err := agentosproc.ValidateTriggerOverlapPolicy(request.Overlap); err != nil {
+		return err
+	}
+
+	return r.scheduleHandle(ctx, ref).Trigger(ctx, client.ScheduleTriggerOptions{Overlap: temporalOverlapPolicy(request.Overlap)})
+}
+// ValidatePlanOutput carries the validated executable plan plus per-node controls and capability traces.
+type ValidatePlanOutput struct {
+	Plan               agentosplan.ExecutablePlan
+	ControlsByNode     map[string][]agentoscore.ControlOperation
+	CapabilitiesByNode map[string]agentosplan.CapabilitySelectionTrace
+}
+// WorkerConfig configures registration of GoAgent workflows and activities into
+// a Temporal worker.
+type WorkerConfig struct {
+	BackboneConfig
+	ExternalBackendsConfig
+
+	LogLevel        string
+	Capabilities    []agentos.Capability
+	ArtifactSchemas []agentos.ArtifactSchema
+
+	// StreamCentrifugo configures the Centrifugo data-plane bus the streaming
+	// activities mirror their AG-UI timeline onto — the default transport. Leave
+	// empty to degrade the data plane to the in-process memstream bus (fine for
+	// a single-machine run, not a production transport). Requires an `agentos`
+	// namespace (covering agentos:run:* / agentos:plan:* channels) with
+	// history_size/history_ttl on the server so publications carry replayable
+	// offsets; the dev default also needs anonymous subscribe + history access.
+	StreamCentrifugo StreamCentrifugoConfig
+}
+// WorkerKit registers GoAgent control-plane workflows and activities into explicit workload workers.
+type WorkerKit struct {
+	planActivities        *PlanActivities
+	processActivities     *ProcessActivities
+	planCommandReconciler *planCommandReconciler
+	// runBackendResolver is optional: when set, process workers also host the
+	// run supervisor that owns external-backend runs.
+	runBackendResolver BackendResolver
+	closeFns           []func() error
+}
+// Close releases resources owned by the kit.
+func (k *WorkerKit) Close() error {
+	if k == nil {
+		return nil
+	}
+
+	var err error
+	for _, closeFn := range k.closeFns {
+		err = errors.Join(err, closeFn())
+	}
+
+	return err
+}
+// RecoverPlanCommands redelivers pending/failed RunPlan control-plane commands
+// from the durable outbox.
+func (k *WorkerKit) RecoverPlanCommands(ctx context.Context, limit int) (PlanCommandRecoveryResult, error) {
+	if k == nil {
+		return PlanCommandRecoveryResult{}, errWorkerKitPlanCommandReconcilerNotConfigured
+	}
+
+	if k.planCommandReconciler == nil {
+		return PlanCommandRecoveryResult{}, errWorkerKitPlanCommandReconcilerNotConfigured
+	}
+
+	return k.planCommandReconciler.Recover(ctx, limit)
+}
+// Register installs workflow definitions and activities into explicit workers.
+func (k *WorkerKit) Register(workers *WorkerSet) error {
+	if err := k.registerPlanWorkloads(workers); err != nil {
+		return err
+	}
+
+	return k.registerProcessWorkloads(workers)
+}
+// StartPlanCommandRecovery starts periodic durable command outbox recovery for
+// this worker kit.
+func (k *WorkerKit) StartPlanCommandRecovery(ctx context.Context, cfg PlanCommandRecoveryLoopConfig, observer PlanCommandRecoveryObserver) (*PlanCommandRecoveryLoop, error) {
+	if k == nil {
+		return nil, errWorkerKitPlanCommandReconcilerNotConfigured
+	}
+
+	return StartPlanCommandRecovery(ctx, k, cfg, observer)
+}
+// WorkerSet contains one workload registrar per Temporal workload class.
+type WorkerSet struct {
+	PlanControl     WorkloadRegistrar
+	PlanActivity    WorkloadRegistrar
+	ProcessControl  WorkloadRegistrar
+	ProcessActivity WorkloadRegistrar
+}
+// WorkloadRegistrar is the smallest Temporal worker capability AgentOS needs
+// to install its workloads. Hosts retain ownership of worker construction and
+// lifecycle, so registration does not depend on unrelated SDK worker methods.
+type WorkloadRegistrar interface {
+	RegisterWorkflowWithOptions(any, workflow.RegisterOptions)
+	RegisterActivityWithOptions(any, activity.RegisterOptions)
+}
+// functions
+
+// CapabilitiesWithDefaults prepends this implementation's built-in
+// capabilities to host-configured backend declarations.
+func CapabilitiesWithDefaults(configured []agentos.Capability) []agentos.Capability {
+	defaults := DefaultCapabilities()
+	capabilities := make([]agentos.Capability, 0, len(defaults)+len(configured))
+	capabilities = append(capabilities, defaults...)
+	capabilities = append(capabilities, configured...)
+
+	return capabilities
+}
+// DefaultCapabilities returns capability declarations owned by this default
+// Temporal-backed AgentOS implementation.
+func DefaultCapabilities() []agentos.Capability {
+	return []agentos.Capability{
+		NativeRunCapability(),
+	}
+}
+// DefaultTaskQueues returns the production-oriented AgentOS queue split.
+func DefaultTaskQueues() TaskQueues {
+	defaults := agentfwconfig.DefaultTaskQueues()
+
+	return taskQueuesFromAgentFW(&defaults)
+}
+// NativeRunCapability declares the built-in GoAgent native child-run backend.
+func NativeRunCapability() agentos.Capability {
+	return agentos.Capability{
+		Backend: agentos.BackendRef{
+			Kind: agentos.BackendKindNative,
+			Name: agentos.BackendNameGoAgentNative,
+		},
+		Name:        agentos.CapabilityRun,
+		Description: "Start, signal, and control a GoAgent native agent run.",
+		Signals: []agentoscore.SignalType{
+			agentoscore.SignalUserMessage,
+		},
+		Controls: []agentoscore.ControlOperation{
+			agentoscore.ControlPause,
+			agentoscore.ControlResume,
+			agentoscore.ControlCancel,
+		},
+	}
+}
+// NewNexusRunActivities creates the Nexus run activities. planStarter may be
+// nil for a bridge-only deployment.
+func NewNexusRunActivities(runtime agentos.Runtime, planStarter PlanNodeStarter) (*NexusRunActivities, error) {
+	if runtime == nil {
+		return nil, ErrNexusRunNilRuntime
+	}
+
+	return &NexusRunActivities{Runtime: runtime, PlanNodeStarter: planStarter}, nil
+}
+// NewNexusRunService assembles the AgentOS Nexus service against one AgentOS
+// runtime. The async run operation dispatches its activities to
+// activityTaskQueue (the plan-activity queue in the default deployment).
+func NewNexusRunService(runtime agentos.Runtime, activityTaskQueue string) (*nexus.Service, error) {
+	if runtime == nil {
+		return nil, ErrNexusRunNilRuntime
+	}
+
+	if strings.TrimSpace(activityTaskQueue) == "" {
+		return nil, ErrNexusRunActivityQueueRequired
+	}
+
+	runOp, err := newNexusRunOperation(activityTaskQueue)
+	if err != nil {
+		return nil, err
+	}
+
+	signalOp := newNexusRunSignalOperation(runtime)
+	controlOp := newNexusRunControlOperation(runtime)
+	statusOp := newNexusRunStatusOperation(runtime)
+
+	service := nexus.NewService(nexusapi.ServiceName)
+	if err := service.Register(runOp, signalOp, controlOp, statusOp); err != nil {
+		return nil, fmt.Errorf("agentos nexus run service - register operations: %w", err)
+	}
+
+	return service, nil
+}
+// NewPlanActivitiesWithCatalog creates plan activities with an explicit
+// capability catalog. Production wiring should provide a durable catalog.
+func NewPlanActivitiesWithCatalog(
+	runtime agentos.Runtime,
+	catalog agentosplan.CapabilityCatalog,
+	transitionStore agentosplan.PlanTransitionStore,
+	eventPublisher agentosplan.PlanEventPublisher,
+	artifactStore agentosplan.ArtifactStore,
+) (*PlanActivities, error) {
+	return NewPlanActivitiesWithCatalogAndSchemas(runtime, catalog, nil, transitionStore, eventPublisher, artifactStore)
+}
+// NewPlanActivitiesWithCatalogAndSchemas creates plan activities with explicit
+// capability and artifact schema catalogs.
+func NewPlanActivitiesWithCatalogAndSchemas(
+	runtime agentos.Runtime,
+	catalog agentosplan.CapabilityCatalog,
+	artifactSchemas agentosplan.ArtifactSchemaCatalog,
+	transitionStore agentosplan.PlanTransitionStore,
+	eventPublisher agentosplan.PlanEventPublisher,
+	artifactStore agentosplan.ArtifactStore,
+) (*PlanActivities, error) {
+	if runtime == nil {
+		return nil, fmt.Errorf("%w: plan activity runtime is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	planNodeStarter, ok := runtime.(PlanNodeStarter)
+	if !ok {
+		return nil, fmt.Errorf("%w: plan activity runtime must support plan-node start", agentoscore.ErrInvalidRunPlan)
+	}
+
+	if transitionStore == nil {
+		return nil, fmt.Errorf("%w: plan transition store is required", agentoscore.ErrInvalidRunPlan)
+	}
+
+	if artifactStore == nil {
+		return nil, fmt.Errorf("%w: artifact store is required", agentoscore.ErrInvalidArtifact)
+	}
+
+	compiler, err := agentosplan.NewCELCompiler()
+	if err != nil {
+		return nil, err
+	}
+
+	return &PlanActivities{
+		Runtime:         runtime,
+		PlanNodeStarter: planNodeStarter,
+		Validator: agentosplan.Validator{
+			Expressions:     compiler,
+			Capabilities:    catalog,
+			ArtifactSchemas: artifactSchemas,
+		},
+		PlanTransitionStore: transitionStore,
+		PlanEventPublisher:  eventPublisher,
+		ArtifactStore:       artifactStore,
+		ArtifactSchemas:     artifactSchemas,
+		PlanDeltaProvider:   agentosplan.NewArtifactPlanDeltaProvider(artifactStore),
+		Expressions:         compiler,
+	}, nil
+}
+// NewPlanActivitiesWithStores creates plan activities with explicit durable
+// state and event stores.
+func NewPlanActivitiesWithStores(
+	runtime agentos.Runtime,
+	capabilities []agentos.Capability,
+	transitionStore agentosplan.PlanTransitionStore,
+	eventPublisher agentosplan.PlanEventPublisher,
+	artifactStore agentosplan.ArtifactStore,
+) (*PlanActivities, error) {
+	catalog, err := agentosplan.NewStaticCapabilityCatalog(capabilities)
+	if err != nil {
+		return nil, err
+	}
+
+	return NewPlanActivitiesWithCatalog(runtime, catalog, transitionStore, eventPublisher, artifactStore)
+}
+// NewPlanRuntime creates the default Temporal implementation of agentos.PlanRuntime.
+func NewPlanRuntime(ctx context.Context, cfg *RuntimeConfig) (agentos.PlanRuntime, error) {
+	if err := validatePlanRuntimeConfig(cfg); err != nil {
+		return nil, err
+	}
+
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
+
+	c, err := dialTemporalClient(&fwTemporal)
+	if err != nil {
+		return nil, fmt.Errorf("agentos temporal plan runtime client: %w", err)
+	}
+
+	rt, err := newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
+	if err != nil {
+		c.Close()
+
+		return nil, err
+	}
+
+	return rt, nil
+}
+// NewPlanRuntimeWithClient adapts an existing Temporal client to agentos.PlanRuntime.
+func NewPlanRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c client.Client) (agentos.PlanRuntime, error) {
+	if cfg == nil {
+		return nil, errPlanRuntimeConfigRequired
+	}
+
+	if c == nil {
+		return nil, errPlanRuntimeNilTemporalClient
+	}
+
+	return newPlanRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
+}
+// NewPlanWorkerKit creates the minimal worker registration kit required by
+// the AgentOS RunPlan control plane.
+func NewPlanWorkerKit(ctx context.Context, cfg *WorkerConfig) (*PlanWorkerKit, error) {
+	resources, err := openWorkerResources(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	dataPlane, err := newWorkerDataPlane(cfg, resources)
+	if err != nil {
+		resources.close()
+
+		return nil, err
+	}
+
+	infra, err := initWorkerPlanRuntime(ctx, cfg, resources.postgres, resources.temporalClient, dataPlane, resources.logger)
+	if err != nil {
+		dataPlane.Close()
+		resources.close()
+
+		return nil, err
+	}
+
+	return &PlanWorkerKit{
+		planActivities:        infra.planActivities,
+		planCommandReconciler: newPlanCommandReconciler(newPlanTemporalClient(resources.temporalClient), &cfg.TemporalTaskQueues, workerNexusEndpoint(cfg), cfg.NexusPeers, infra.planStore, infra.planStore, infra.planStore),
+		closeFns: []func() error{
+			infra.planClose,
+			dataPlane.Close,
+			func() error {
+				resources.close()
+
+				return nil
+			},
+		},
+	}, nil
+}
+// NewProcessActivities creates activities for generic durable processes.
+func NewProcessActivities(index agentosprocess.ProcessIndex, events agentosprocess.ProcessEventStore) (*ProcessActivities, error) {
+	runtime, err := agentosprocess.NewRuntime(index, events)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ProcessActivities{Runtime: runtime}, nil
+}
+// NewProcessRuntime creates the default Temporal implementation of agentosproc.Runtime.
+func NewProcessRuntime(ctx context.Context, cfg *RuntimeConfig) (agentosproc.Runtime, error) {
+	if err := validateProcessRuntimeConfig(cfg); err != nil {
+		return nil, err
+	}
+
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
+
+	c, err := dialTemporalClient(&fwTemporal)
+	if err != nil {
+		return nil, fmt.Errorf("agentos temporal process runtime client: %w", err)
+	}
+
+	rt, err := newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
+	if err != nil {
+		c.Close()
+
+		return nil, err
+	}
+
+	return rt, nil
+}
+// NewProcessRuntimeWithClient adapts an existing Temporal client to agentosproc.Runtime.
+func NewProcessRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c client.Client) (agentosproc.Runtime, error) {
+	if cfg == nil {
+		return nil, errProcessRuntimeConfigRequired
+	}
+
+	if c == nil {
+		return nil, errProcessRuntimeNilTemporalClient
+	}
+
+	return newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
+}
+// NewRunSupervisorActivities creates the supervisor activities.
+func NewRunSupervisorActivities(resolve func(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)) (*RunSupervisorActivities, error) {
+	if resolve == nil {
+		return nil, ErrRunSupervisorBackendResolverRequired
+	}
+
+	return &RunSupervisorActivities{Resolve: resolve}, nil
+}
+// NewRuntime creates the default Temporal implementation of agentos.Runtime.
+// The ctx argument is retained for API compatibility; runtime setup dials
+// Temporal without a caller context.
+func NewRuntime(_ context.Context, cfg *RuntimeConfig, options ...RuntimeOption) (agentos.Runtime, error) {
+	if cfg == nil {
+		return nil, errRuntimeConfigRequired
+	}
+
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
+	if err := fwTemporal.TaskQueues.Validate(); err != nil {
+		return nil, err
+	}
+
+	c, err := dialTemporalClient(&fwTemporal)
+	if err != nil {
+		return nil, fmt.Errorf("agentos temporal runtime client: %w", err)
+	}
+
+	r := &runtime{
+		temporalClient: c,
+		closeTemporal:  true,
+	}
+
+	subscriber := cfg.Subscriber
+
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
+	if err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+
+	return r, nil
+}
+// NewRuntimeWithClient adapts an existing Temporal client to agentos.Runtime.
+// Hosts that already own worker/client lifecycle can use this without opening
+// another Temporal connection.
+func NewRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c client.Client, options ...RuntimeOption) (agentos.Runtime, error) {
+	if cfg == nil {
+		return nil, errRuntimeConfigRequired
+	}
+
+	if c == nil {
+		return nil, errRuntimeNilTemporalClient
+	}
+
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
+	if err := fwTemporal.TaskQueues.Validate(); err != nil {
+		return nil, err
+	}
+
+	r := &runtime{
+		temporalClient: c,
+	}
+
+	subscriber := cfg.Subscriber
+
+	buildOpts := buildRuntimeOptions(options)
+
+	runtimeOpts, err := r.runtimeOptionsWithDefaultRunBackendIndex(cfg, &buildOpts)
+	if err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+
+	if err := r.configureRouter(c, cfg, runtimeOpts, subscriber); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+
+	return r, nil
+}
+// NewStreamingDataPlane assembles the data plane. Centrifugo is the default
+// transport: with a configured base URL it builds the client pair over the
+// server API / websocket. When no Centrifugo is configured it degrades to the
+// in-process memstream bus (a warning is logged) — useful for a single-machine
+// run, but not a production transport — where Publisher and Subscriber are the
+// same instance so single-process subscribers see the activities' publishes.
+//
+// The recorder is always created: every milestone a writer emits is made
+// durable before it reaches the bus, whether the bus is Centrifugo or
+// memstream. Deployments that run the event backbone (AGENTFW_NATS_URL)
+// enable the outbox option, so each recorded fact is also queued for the log.
+func NewStreamingDataPlane(cfg StreamCentrifugoConfig, pg *postgres.Postgres, l *logger.Logger) (*StreamingDataPlane, error) {
+	var (
+		publisher  agentosstream.Publisher
+		subscriber agentosstream.Subscriber
+	)
+
+	if cfg.BaseURL == "" {
+		l.Warn("no Centrifugo base URL configured; degrading to the in-process memstream bus")
+
+		bus := memstream.New()
+		publisher = bus
+		subscriber = bus
+	} else {
+		busCfg := centrifugo.Config{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey}
+
+		pub, err := centrifugo.NewPublisher(busCfg)
+		if err != nil {
+			return nil, fmt.Errorf("agentos data plane - stream publisher: %w", err)
+		}
+
+		sub, err := centrifugo.NewSubscriber(busCfg)
+		if err != nil {
+			return nil, fmt.Errorf("agentos data plane - stream subscriber: %w", err)
+		}
+
+		publisher = pub
+		subscriber = sub
+	}
+
+	var storeOpts []temporalrepo.RunEventRepoOption
+	if cfg.EventOutbox {
+		storeOpts = append(storeOpts, temporalrepo.WithRunEventOutbox())
+	}
+
+	recorder, err := streamadapter.NewMilestoneRecorder(
+		temporalrepo.NewAgentOSRunEventRepo(pg, storeOpts...), l,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("agentos data plane - milestone recorder: %w", err)
+	}
+
+	return &StreamingDataPlane{
+		Publisher:  publisher,
+		Subscriber: subscriber,
+		Facts:      recorder,
+	}, nil
+}
+// NewSupervisedBackend wraps one backend with run supervision.
+func NewSupervisedBackend(ref agentos.BackendRef, inner agentosruntime.AgentBackend, supervisor RunSupervisor) (*SupervisedBackend, error) {
+	if inner == nil {
+		return nil, fmt.Errorf("%w: supervised backend is required", agentoscore.ErrInvalidBackendRef)
+	}
+
+	if supervisor == nil {
+		return nil, fmt.Errorf("%w: run supervisor is required", agentoscore.ErrInvalidBackendRef)
+	}
+
+	return &SupervisedBackend{inner: inner, ref: ref, supervisor: supervisor}, nil
+}
+// NewSupervisorClient creates the client-backed supervisor handle.
+func NewSupervisorClient(c client.Client, taskQueue string) (*SupervisorClient, error) {
+	if strings.TrimSpace(taskQueue) == "" {
+		return nil, ErrRunSupervisorTaskQueueRequired
+	}
+
+	if c == nil {
+		return nil, ErrRunSupervisorClientRequired
+	}
+
+	return &SupervisorClient{Client: c, TaskQueue: taskQueue}, nil
+}
+// NewTriggerRuntime creates a trigger runtime using an existing Temporal
+// client. The caller retains client lifecycle ownership.
+func NewTriggerRuntime(c client.Client, dispatchQueue string) (*TriggerRuntime, error) {
+	if c == nil {
+		return nil, errTriggerRuntimeNilClient
+	}
+
+	return newTriggerRuntime(c.ScheduleClient(), dispatchQueue)
+}
+// NewWorkerKit creates a worker registration kit for the AgentOS control plane
+// (RunPlan, Process, and external-backend RunSupervisor workloads).
+func NewWorkerKit(ctx context.Context, cfg *WorkerConfig) (*WorkerKit, error) {
+	return newWorkerKit(ctx, cfg)
+}
+// NexusRunOperationWorkflow backs the async run operation: it starts the run
+// through the AgentOS runtime, waits for its terminal state, and returns that
+// state as the operation result. Cancellation of the workflow (which the
+// WorkflowRunOperation maps from operation cancellation) triggers a
+// best-effort cancel of the underlying run.
+func NexusRunOperationWorkflow(ctx workflow.Context, in nexusRunWorkflowInput) (nexusapi.RunOutput, error) {
+	spec := withDeterministicRunID(in.Request)
+
+	started, err := startRunViaActivity(ctx, in.ActivityTaskQueue, spec, in.Request.PlanScope)
+	if err != nil {
+		return nexusapi.RunOutput{}, err
+	}
+
+	terminal, err := awaitRunTerminal(ctx, in.ActivityTaskQueue, &started, in.Request.PlanScope, runTenantScope(in.Request.Spec), nexusOperationCancelKey(in.Request.RequestID))
+	if err != nil {
+		return nexusapi.RunOutput{}, err
+	}
+
+	return nexusapi.RunOutput{Status: terminal}, nil
+}
+// NexusRunWorkflowID returns the deterministic workflow ID for one request.
+func NexusRunWorkflowID(requestID string) string {
+	return nexusRunWorkflowIDPrefix + requestID
+}
+// OpenEmbeddedHost is a one-call Functional-Options builder for Go host
+// applications embedding GoAgent. It optionally applies selected module
+// migrations, verifies schema compatibility via agentos.CheckModules, opens a
+// single shared Temporal client, and assembles Runs, Plans, and (when
+// ModuleGovernance is selected) Processes.
+func OpenEmbeddedHost(ctx context.Context, postgresURL string, opts ...EmbedOption) (*EmbeddedHost, error) {
+	cfg, err := resolveEmbedConfig(postgresURL, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg.autoMigrate {
+		if err := migrations.Up(postgresURL, cfg.modules...); err != nil {
+			return nil, fmt.Errorf("agentos temporal embed - migrate up: %w", err)
+		}
+	}
+
+	if err := verifyEmbeddedSchema(ctx, postgresURL, cfg.modules); err != nil {
+		return nil, err
+	}
+
+	return dialAndAssembleEmbeddedHost(ctx, postgresURL, cfg)
+}
+// PlanWorkflow executes a cross-backend RunPlan using deterministic plan state
+// and activity-backed backend I/O.
+func PlanWorkflow(ctx workflow.Context, input *planWorkflowInput) (agentos.RunPlanStatus, error) {
+	setup, err := newPlanWorkflowSetup(ctx, input)
+	if err != nil {
+		return agentos.RunPlanStatus{}, err
+	}
+
+	searchAttributesEnabled := workflow.GetVersion(ctx, planSearchAttributesVersionMarker, workflow.DefaultVersion, 1)
+	lifecycleSync := newLifecycleSearchAttributeSync(searchAttributesEnabled, setup.Spec.PlanID)
+
+	dispatchMode := planWorkflowDispatchMode(ctx)
+
+	if err := registerPlanStatusQuery(ctx, &setup.State); err != nil {
+		return setup.State.Status, err
+	}
+
+	controlCh := workflow.GetSignalChannel(ctx, PlanControlSignalName)
+	signalCh := workflow.GetSignalChannel(ctx, PlanSignalName)
+	activityCtx := newPlanWorkflowActivityContext(ctx, input.TaskQueues.PlanActivity)
+
+	if !input.Continued {
+		evt1 := agentosplan.StateEvent{Kind: agentosplan.EventPlanStarted}
+		if err := applyPlanStateEvent(activityCtx, ctx, setup.Spec, &setup.State, &evt1); err != nil {
+			return setup.State.Status, err
+		}
+	}
+
+	validation, err := validatePlanAtStart(activityCtx, ctx, &setup, lifecycleSync, input.NexusPeers)
+	if err != nil {
+		return setup.State.Status, err
+	}
+
+	compiler, err := agentosplan.NewCELCompiler()
+	if err != nil {
+		return failPlanWorkflowSetup(activityCtx, ctx, &setup, lifecycleSync, err.Error(), err)
+	}
+
+	expansionCount := input.ExpansionCount
+	iterationCount := input.IterationCount
+	runtime := newPlanWorkflowRuntime(activityCtx, ctx, controlCh, signalCh, setup.Spec, input, compiler, dispatchMode)
+	runtime.Paused = setup.State.Status.LifecycleState == agentos.PlanLifecycleBlocked
+
+	for {
+		iterationCount++
+		result, err := runPlanWorkflowIteration(&runtime, input, setup.Spec, &setup.State, &validation, &expansionCount, iterationCount)
+
+		lifecycleSync.sync(ctx, setup.State.Status.LifecycleState)
+
+		if err != nil {
+			drainNexusNodeRunsOnExit(&runtime, err)
+
+			return setup.State.Status, err
+		}
+
+		if result.Done {
+			drainNexusNodeRuns(&runtime)
+
+			return setup.State.Status, nil
+		}
+	}
+}
+// ProcessWorkflow runs one coarse-grained durable process for an application
+// resource. It owns process lifecycle signals and timers, not backend internals.
+func ProcessWorkflow(ctx workflow.Context, input *processWorkflowInput) (agentosproc.Status, error) {
+	if input == nil {
+		return agentosproc.Status{}, temporal.NewNonRetryableApplicationError("ProcessWorkflow input is required", "validation", nil)
+	}
+
+	if input.TaskQueues.ProcessActivity == "" {
+		return agentosproc.Status{}, temporal.NewNonRetryableApplicationError("ProcessWorkflow process activity task queue is required", "validation", nil)
+	}
+
+	if err := validateProcessWorkflowVersion(input.WorkflowVersion); err != nil {
+		return agentosproc.Status{}, temporal.NewNonRetryableApplicationError(err.Error(), "validation", err)
+	}
+
+	continueAsNewEnabled := workflow.GetVersion(ctx, processContinueAsNewVersionMarker, workflow.DefaultVersion, 1) >= 1
+
+	processSearchAttributesEnabled := workflow.GetVersion(ctx, processSearchAttributesVersionMarker, workflow.DefaultVersion, 1)
+
+	activityCtx := newProcessWorkflowActivityContext(ctx, input.TaskQueues.ProcessActivity)
+
+	var status agentosproc.Status
+	if err := workflow.ExecuteActivity(activityCtx, StartProcessActivityName, startProcessActivityInput{Spec: input.Spec}).Get(activityCtx, &status); err != nil {
+		return status, err
+	}
+
+	if err := workflow.SetQueryHandler(ctx, ProcessStatusQueryName, func() (agentosproc.Status, error) {
+		return status, nil
+	}); err != nil {
+		return status, err
+	}
+
+	signalCh := workflow.GetSignalChannel(ctx, ProcessSignalName)
+	controlCh := workflow.GetSignalChannel(ctx, ProcessControlSignalName)
+	ref := processRefFromSpec(&input.Spec)
+	timers := newProcessWorkflowTimers(ctx, activityCtx, ref, input.Timers, input.Spec.Timers)
+	selector := workflow.NewSelector(ctx)
+	selector.AddReceive(signalCh, processWorkflowReceiveSignal(ctx, activityCtx, ref, &status))
+	selector.AddReceive(controlCh, processWorkflowReceiveControl(ctx, activityCtx, ref, &status))
+	timers.AddToSelector(ctx, selector, &status)
+
+	lifecycleSync := newLifecycleSearchAttributeSync(processSearchAttributesEnabled, input.Spec.ProcessID)
+
+	for !processWorkflowTerminal(status.LifecycleState) {
+		if continueAsNewEnabled {
+			if canErr := processWorkflowContinuation(ctx, activityCtx, ref, input, &timers, signalCh, controlCh, &status); canErr != nil {
+				lifecycleSync.sync(ctx, status.LifecycleState)
+
+				return status, canErr
+			}
+
+			if processWorkflowTerminal(status.LifecycleState) {
+				break
+			}
+		}
+
+		selector.Select(ctx)
+		lifecycleSync.sync(ctx, status.LifecycleState)
+	}
+
+	lifecycleSync.sync(ctx, status.LifecycleState)
+
+	return status, nil
+}
+// RegisterNexusRunActivities installs the Nexus run activities onto the
+// plan-activity worker. planStarter may be nil for a bridge-only deployment.
+func RegisterNexusRunActivities(activityWorker WorkloadRegistrar, runtime agentos.Runtime, planStarter PlanNodeStarter) error {
+	if activityWorker == nil {
+		return errWorkerKitNilWorker
+	}
+
+	runActivities, err := NewNexusRunActivities(runtime, planStarter)
+	if err != nil {
+		return err
+	}
+
+	activityWorker.RegisterActivityWithOptions(runActivities.StartRunActivity, activity.RegisterOptions{
+		Name: NexusStartRunActivityName,
+	})
+	activityWorker.RegisterActivityWithOptions(runActivities.StatusRunActivity, activity.RegisterOptions{
+		Name: NexusStatusRunActivityName,
+	})
+	activityWorker.RegisterActivityWithOptions(runActivities.CancelRunActivity, activity.RegisterOptions{
+		Name: NexusCancelRunActivityName,
+	})
+
+	return nil
+}
+// RegisterNexusRunService installs the AgentOS Nexus service and its backing
+// run-operation workflow onto the router worker. The deployment's Nexus
+// endpoint must target that worker's task queue.
+func RegisterNexusRunService(control NexusControlRegistrar, runtime agentos.Runtime, activityTaskQueue string) error {
+	if control == nil {
+		return errWorkerKitNilWorker
+	}
+
+	service, err := NewNexusRunService(runtime, activityTaskQueue)
+	if err != nil {
+		return err
+	}
+
+	control.RegisterNexusService(service)
+	control.RegisterWorkflowWithOptions(NexusRunOperationWorkflow, workflow.RegisterOptions{
+		Name: NexusRunOperationWorkflowName,
+	})
+
+	return nil
+}
+// RegisterPlanActivities installs AgentOS RunPlan activities into an existing worker.
+func RegisterPlanActivities(w WorkloadRegistrar, activities *PlanActivities) error {
+	if w == nil {
+		return errWorkerKitNilWorker
+	}
+
+	if activities == nil {
+		return errWorkerKitPlanActivitiesRequired
+	}
+
+	w.RegisterActivityWithOptions(activities.ValidatePlanActivity, activity.RegisterOptions{
+		Name: ValidatePlanActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.ResolvePlanNodeInputActivity, activity.RegisterOptions{
+		Name: ResolvePlanNodeInputActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.StartPlanNodeActivity, activity.RegisterOptions{
+		Name: StartPlanNodeActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.SignalPlanNodeActivity, activity.RegisterOptions{
+		Name: SignalPlanNodeActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.StatusPlanNodeActivity, activity.RegisterOptions{
+		Name: StatusPlanNodeActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.ControlPlanNodeActivity, activity.RegisterOptions{
+		Name: ControlPlanNodeActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.PublishPlanArtifactsActivity, activity.RegisterOptions{
+		Name: PublishPlanArtifactsActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.EvaluatePlanExpansionActivity, activity.RegisterOptions{
+		Name: EvaluatePlanExpansionActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.PersistPlanStateActivity, activity.RegisterOptions{
+		Name: PersistPlanStateActivityName,
+	})
+
+	return nil
+}
+// RegisterPlanWorkflow installs the AgentOS RunPlan workflow into an existing worker.
+func RegisterPlanWorkflow(w WorkloadRegistrar) error {
+	if w == nil {
+		return errWorkerKitNilWorker
+	}
+
+	w.RegisterWorkflowWithOptions(PlanWorkflow, workflow.RegisterOptions{
+		Name: PlanWorkflowName,
+	})
+
+	return nil
+}
+// RegisterProcessActivities installs AgentOS process activities into an existing worker.
+func RegisterProcessActivities(w WorkloadRegistrar, activities *ProcessActivities) error {
+	if w == nil {
+		return errWorkerKitNilWorker
+	}
+
+	if activities == nil {
+		return errWorkerKitProcessActivitiesRequired
+	}
+
+	w.RegisterActivityWithOptions(activities.StartProcessActivity, activity.RegisterOptions{
+		Name: StartProcessActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.SignalProcessActivity, activity.RegisterOptions{
+		Name: SignalProcessActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.ControlProcessActivity, activity.RegisterOptions{
+		Name: ControlProcessActivityName,
+	})
+	w.RegisterActivityWithOptions(activities.FireProcessTimerActivity, activity.RegisterOptions{
+		Name: FireProcessTimerActivityName,
+	})
+
+	return nil
+}
+// RegisterProcessWorkflow installs the AgentOS process workflow into an existing worker.
+func RegisterProcessWorkflow(w WorkloadRegistrar) error {
+	if w == nil {
+		return errWorkerKitNilWorker
+	}
+
+	w.RegisterWorkflowWithOptions(ProcessWorkflow, workflow.RegisterOptions{
+		Name: ProcessWorkflowName,
+	})
+
+	return nil
+}
+// RegisterRunSupervisor installs the run supervisor workflow and its
+// activities onto one worker. Supervisors live beside the process plane they
+// own, and their activities reach backends through resolver — the undecorated
+// view, so applying a control cannot re-enter the supervisor that issued it.
+func RegisterRunSupervisor(worker WorkloadRegistrar, resolver BackendResolver) error {
+	if worker == nil {
+		return errWorkerKitNilWorker
+	}
+
+	activities, err := NewRunSupervisorActivities(resolver.ResolveBackend)
+	if err != nil {
+		return err
+	}
+
+	worker.RegisterWorkflowWithOptions(RunSupervisorWorkflow, workflow.RegisterOptions{
+		Name: RunSupervisorWorkflowName,
+	})
+	worker.RegisterActivityWithOptions(activities.ReadStatusActivity, activity.RegisterOptions{
+		Name: RunSupervisorStatusActivityName,
+	})
+	worker.RegisterActivityWithOptions(activities.ApplySignalActivity, activity.RegisterOptions{
+		Name: RunSupervisorSignalActivityName,
+	})
+	worker.RegisterActivityWithOptions(activities.ApplyControlActivity, activity.RegisterOptions{
+		Name: RunSupervisorControlActivityName,
+	})
+
+	return nil
+}
+// RegisterTriggerDispatcher registers the generic trigger workflow and its
+// application-owned delivery activity on an explicit Temporal worker.
+func RegisterTriggerDispatcher(w WorkloadRegistrar, dispatcher TriggerDispatcher) error {
+	if w == nil {
+		return errTriggerWorkerRequired
+	}
+
+	if dispatcher == nil {
+		return errTriggerDispatcherRequired
+	}
+
+	w.RegisterWorkflowWithOptions(TriggerDispatchWorkflow, workflow.RegisterOptions{Name: TriggerDispatchWorkflowName})
+	w.RegisterActivityWithOptions(func(ctx context.Context, delivery agentosproc.TriggerDelivery) error {
+		return dispatcher(ctx, delivery)
+	}, activity.RegisterOptions{Name: DispatchTriggerActivityName})
+
+	return nil
+}
+// RunSupervisorID returns the deterministic workflow ID owning one run.
+func RunSupervisorID(runID string) string {
+	return runSupervisorIDPrefix + runID
+}
+// RunSupervisorWorkflow owns one external run's control plane: it answers
+// signal/control/status from its own durable state and applies changes to the
+// backend through activities.
+func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agentos.RunStatus, error) {
+	status := in.Status
+	continueAsNewVersion := int(workflow.GetVersion(ctx, runSupervisorContinueAsNewVersionMark, workflow.DefaultVersion, 1))
+
+	if err := workflow.SetQueryHandler(ctx, RunSupervisorStatusQueryName, func() (agentos.RunStatus, error) {
+		return status, nil
+	}); err != nil {
+		return status, err
+	}
+
+	signalCh := workflow.GetSignalChannel(ctx, RunSupervisorSignalName)
+	controlCh := workflow.GetSignalChannel(ctx, RunSupervisorControlName)
+	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: runSupervisorActivityTimeout,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval: time.Second,
+			MaximumInterval: runSupervisorMaxInterval,
+			MaximumAttempts: runSupervisorMaxAttempts,
+		},
+	})
+
+	for !runTerminal(status.LifecycleState) {
+		if err := stepRunSupervisor(ctx, actCtx, in, signalCh, controlCh, &status, continueAsNewVersion); err != nil {
+			return status, err
+		}
+	}
+
+	return status, nil
+}
+// SearchAttributesForRun constructs the initial typed visibility attributes
+// attached when starting a durable plan or process workflow.
+func SearchAttributesForRun(runID, lifecycleState string) temporal.SearchAttributes {
+	return temporal.NewSearchAttributes(
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrRunID).ValueSet(runID),
+		temporal.NewSearchAttributeKeyKeyword(SearchAttrLifecycleState).ValueSet(lifecycleState),
+	)
+}
+// StartPlanCommandRecovery starts a background recovery loop.
+func StartPlanCommandRecovery(parent context.Context, recoverer PlanCommandRecoverer, cfg PlanCommandRecoveryLoopConfig, observer PlanCommandRecoveryObserver) (*PlanCommandRecoveryLoop, error) {
+	if recoverer == nil {
+		return nil, errPlanCommandRecoveryRecovererRequired
+	}
+
+	normalized := normalizePlanCommandRecoveryLoopConfig(cfg)
+	loop := &PlanCommandRecoveryLoop{
+		done: make(chan struct{}),
+	}
+	ctx, cancel := context.WithCancel(parent)
+	loop.cancel = cancel
+
+	go loop.run(ctx, cancel, recoverer, normalized, observer)
+
+	return loop, nil
+}
+// StartTriggerWorker starts a dedicated trigger dispatch worker. Stop the
+// returned function before closing the Temporal client.
+func StartTriggerWorker(c client.Client, queue string, dispatcher TriggerDispatcher) (func(), error) {
+	if c == nil {
+		return nil, errTriggerRuntimeNilClient
+	}
+
+	if strings.TrimSpace(queue) == "" {
+		return nil, errTriggerDispatchQueueRequired
+	}
+
+	w := worker.New(c, strings.TrimSpace(queue), worker.Options{})
+	if err := RegisterTriggerDispatcher(w, dispatcher); err != nil {
+		return nil, err
+	}
+
+	if err := w.Start(); err != nil {
+		return nil, fmt.Errorf("start trigger worker: %w", err)
+	}
+
+	return w.Stop, nil
+}
+// TriggerDispatchWorkflow creates one immutable delivery identity from its
+// Temporal execution and hands it to the registered dispatcher until it is
+// durably accepted or explicitly rejected. Dispatcher retries retain the same
+// DeliveryID, so application-owned work remains idempotent across failures.
+func TriggerDispatchWorkflow(ctx workflow.Context, input *triggerDispatchWorkflowInput) error {
+	if input == nil {
+		return temporal.NewNonRetryableApplicationError("trigger dispatch input is required", "validation", nil)
+	}
+
+	if err := agentosproc.ValidateTriggerRef(&input.Trigger); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "validation", err)
+	}
+
+	if err := agentosproc.ValidateResourceRef(input.Target); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "validation", err)
+	}
+
+	if input.Target.AccountID != input.Trigger.AccountID || input.Target.ProjectID != input.Trigger.ProjectID {
+		return temporal.NewNonRetryableApplicationError("trigger target must belong to the trigger tenant scope", "validation", nil)
+	}
+
+	if err := agentosproc.ValidateTriggerDeliveryPolicy(input.Delivery); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "validation", err)
+	}
+
+	if err := validateTriggerDispatchWorkflowVersion(input.WorkflowVersion); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "validation", err)
+	}
+
+	info := workflow.GetInfo(ctx)
+	delivery := agentosproc.TriggerDelivery{
+		DeliveryID:  info.WorkflowExecution.ID + ":" + info.WorkflowExecution.RunID,
+		Trigger:     input.Trigger,
+		Target:      input.Target,
+		TriggeredAt: workflow.Now(ctx),
+	}
+	activityCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: input.Delivery.StartToCloseTimeout,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    input.Delivery.Retry.InitialInterval,
+			BackoffCoefficient: input.Delivery.Retry.BackoffCoefficient,
+			MaximumInterval:    input.Delivery.Retry.MaximumInterval,
+			MaximumAttempts:    input.Delivery.Retry.MaximumAttempts,
+		},
+	})
+
+	return workflow.ExecuteActivity(activityCtx, DispatchTriggerActivityName, delivery).Get(activityCtx, nil)
+}
+// WithEmbedArtifactStore configures where large plan artifacts are persisted.
+func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.ArtifactStore = *cfg
+		}
+	}
+}
+// WithEmbedAutoMigrate controls whether OpenEmbeddedHost applies pending
+// migrations for the selected modules before checking schema versions.
+func WithEmbedAutoMigrate(enabled bool) EmbedOption {
+	return func(c *embedConfig) {
+		c.autoMigrate = enabled
+	}
+}
+// WithEmbedDSHBackend registers one DeepSeek Harness SDK backend.
+func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.DSHBackends = append(c.DSHBackends, *cfg)
+		}
+	}
+}
+// WithEmbedGRPCBackend registers one external gRPC agent backend.
+func WithEmbedGRPCBackend(cfg *GRPCBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.GRPCBackends = append(c.GRPCBackends, *cfg)
+		}
+	}
+}
+// WithEmbedHTTPBackend registers one external HTTP agent backend.
+func WithEmbedHTTPBackend(cfg HTTPBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		c.HTTPBackends = append(c.HTTPBackends, cfg)
+	}
+}
+// WithEmbedModules selects which independent GoAgent Postgres modules this host
+// embeds (e.g. ModuleControl + ModuleGovernance + ModuleRLS). Defaults to
+// migrations.AllModules().
+func WithEmbedModules(modules ...migrations.Module) EmbedOption {
+	return func(c *embedConfig) {
+		c.modules = append([]migrations.Module(nil), modules...)
+	}
+}
+// WithEmbedTaskQueues overrides the Temporal task-queue names.
+func WithEmbedTaskQueues(queues *TaskQueues) EmbedOption {
+	return func(c *embedConfig) {
+		if queues != nil {
+			c.TemporalTaskQueues = *queues
+		}
+	}
+}
+// WithEmbedTemporal overrides the Temporal host:port and namespace.
+func WithEmbedTemporal(address, namespace string) EmbedOption {
+	return func(c *embedConfig) {
+		c.TemporalAddress = address
+		c.TemporalNamespace = namespace
+	}
+}
+// WithEmbedTemporalExternalBackend registers one external Temporal agent backend.
+func WithEmbedTemporalExternalBackend(cfg *ExternalBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.TemporalExternalBackends = append(c.TemporalExternalBackends, *cfg)
+		}
+	}
+}
+// WithRunAttempts provides the durable run dispatch record.
+func WithRunAttempts(store agentosruntime.RunAttemptStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runAttempts = store
+	}
+}
+// WithRunBackendIndex provides a durable run -> backend route index.
+func WithRunBackendIndex(index RunBackendIndex) RuntimeOption {
+	return func(opts *runtimeOptions) {
+		opts.runBackendIndex = index
+	}
+}
+// WithRunBackendSelector installs an optional backend policy resolver.
+func WithRunBackendSelector(selector RunBackendSelector) RuntimeOption {
+	return func(opts *runtimeOptions) {
+		opts.backendSelector = selector
+	}
+}
+// WithRunCommands provides the durable control-intent record.
+func WithRunCommands(store agentosruntime.RunCommandStore) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runCommands = store
+	}
+}
+// WithRunDispatches provides the durable dispatch-intent outbox: the relay
+// re-drives accepted runs whose dispatch never settled.
+func WithRunDispatches(outbox agentosruntime.RunDispatchOutbox) RuntimeOption {
+	return func(o *runtimeOptions) {
+		o.runDispatches = outbox
+	}
+}

@@ -52,11 +52,13 @@ const (
 	// RunSupervisorControlActivityName applies a control request to the backend run.
 	RunSupervisorControlActivityName = "AgentOSRunSupervisorApplyControl"
 
-	runSupervisorIDPrefix        = "agentos-run-supervisor-"
-	runSupervisorPollInterval    = 5 * time.Second
-	runSupervisorActivityTimeout = time.Minute
-	runSupervisorMaxAttempts     = 5
-	runSupervisorMaxInterval     = 30 * time.Second
+	runSupervisorIDPrefix                 = "agentos-run-supervisor-"
+	runSupervisorPollInterval             = 5 * time.Second
+	runSupervisorActivityTimeout          = time.Minute
+	runSupervisorMaxAttempts              = 5
+	runSupervisorMaxInterval              = 30 * time.Second
+	runSupervisorContinueAsNewEvents      = 2000
+	runSupervisorContinueAsNewVersionMark = "agentos-run-supervisor-continue-as-new"
 )
 
 var (
@@ -89,6 +91,7 @@ func RunSupervisorID(runID string) string {
 // backend through activities.
 func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agentos.RunStatus, error) {
 	status := in.Status
+	continueAsNewVersion := int(workflow.GetVersion(ctx, runSupervisorContinueAsNewVersionMark, workflow.DefaultVersion, 1))
 
 	if err := workflow.SetQueryHandler(ctx, RunSupervisorStatusQueryName, func() (agentos.RunStatus, error) {
 		return status, nil
@@ -108,39 +111,69 @@ func RunSupervisorWorkflow(ctx workflow.Context, in *RunSupervisorInput) (agento
 	})
 
 	for !runTerminal(status.LifecycleState) {
-		if err := drainSupervisorSignals(actCtx, in.Ref, status.RunID, signalCh); err != nil {
+		if err := stepRunSupervisor(ctx, actCtx, in, signalCh, controlCh, &status, continueAsNewVersion); err != nil {
 			return status, err
 		}
-
-		controlled, err := drainSupervisorControls(actCtx, in.Ref, status.RunID, controlCh)
-		if err != nil {
-			return status, err
-		}
-
-		if controlled {
-			refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-			if err != nil {
-				return status, err
-			}
-
-			status = refreshed
-
-			continue
-		}
-
-		if err := workflow.Sleep(ctx, runSupervisorPollInterval); err != nil {
-			return status, cancelSupervisedRunOnExit(actCtx, ctx, in.Ref, status.RunID, err)
-		}
-
-		refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
-		if err != nil {
-			return status, err
-		}
-
-		status = refreshed
 	}
 
 	return status, nil
+}
+
+func stepRunSupervisor(
+	ctx, actCtx workflow.Context,
+	in *RunSupervisorInput,
+	signalCh, controlCh workflow.ReceiveChannel,
+	status *agentos.RunStatus,
+	continueAsNewVersion int,
+) error {
+	if err := drainSupervisorSignals(actCtx, in.Ref, status.RunID, signalCh); err != nil {
+		return err
+	}
+
+	controlled, err := drainSupervisorControls(actCtx, in.Ref, status.RunID, controlCh)
+	if err != nil {
+		return err
+	}
+
+	if controlled {
+		refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
+		if err != nil {
+			return err
+		}
+
+		*status = refreshed
+
+		return nil
+	}
+
+	if continueAsNewVersion >= 1 && shouldContinueRunSupervisor(ctx) {
+		next := RunSupervisorInput{
+			Ref:    in.Ref,
+			Spec:   in.Spec,
+			Status: *status,
+		}
+
+		return workflow.NewContinueAsNewError(ctx, RunSupervisorWorkflowName, &next)
+	}
+
+	if err := workflow.Sleep(ctx, runSupervisorPollInterval); err != nil {
+		return cancelSupervisedRunOnExit(actCtx, ctx, in.Ref, status.RunID, err)
+	}
+
+	refreshed, err := readSupervisedStatus(actCtx, in.Ref, status.RunID)
+	if err != nil {
+		return err
+	}
+
+	*status = refreshed
+
+	return nil
+}
+
+func shouldContinueRunSupervisor(ctx workflow.Context) bool {
+	info := workflow.GetInfo(ctx)
+
+	return info.GetCurrentHistoryLength() >= runSupervisorContinueAsNewEvents || info.GetContinueAsNewSuggested()
 }
 
 func drainSupervisorSignals(actCtx workflow.Context, ref agentos.BackendRef, runID string, ch workflow.ReceiveChannel) error {
@@ -263,7 +296,10 @@ func (a *RunSupervisorActivities) ReadStatusActivity(ctx context.Context, in run
 	return status, nil
 }
 
-// ApplySignalActivity applies one signal to the backend run.
+// ApplySignalActivity applies one signal to the backend run. The capability
+// gate runs here too, not only in the router: the supervisor is a second
+// entry point (plan signal steps), and the backend must have claimed the
+// feature before anything is forwarded.
 func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in runSupervisorSignalInput) error {
 	if in.Signal == nil {
 		return agentoscore.ErrInvalidSignal
@@ -274,6 +310,10 @@ func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in ru
 		return err
 	}
 
+	if !agentosruntime.SignalSupported(backend, in.Signal) {
+		return fmt.Errorf("RunSupervisorActivities - ApplySignalActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
+	}
+
 	if err := backend.Signal(ctx, in.RunID, in.Signal); err != nil {
 		return fmt.Errorf("RunSupervisorActivities - ApplySignalActivity: %w", err)
 	}
@@ -281,7 +321,8 @@ func (a *RunSupervisorActivities) ApplySignalActivity(ctx context.Context, in ru
 	return nil
 }
 
-// ApplyControlActivity applies one control request to the backend run.
+// ApplyControlActivity applies one control request to the backend run, behind
+// the same capability gate as ApplySignalActivity.
 func (a *RunSupervisorActivities) ApplyControlActivity(ctx context.Context, in runSupervisorControlInput) error {
 	if in.Control == nil {
 		return agentoscore.ErrInvalidControlOperation
@@ -290,6 +331,10 @@ func (a *RunSupervisorActivities) ApplyControlActivity(ctx context.Context, in r
 	backend, err := a.Resolve(in.Ref)
 	if err != nil {
 		return err
+	}
+
+	if !agentosruntime.ControlSupported(backend, in.Control.Operation) {
+		return fmt.Errorf("RunSupervisorActivities - ApplyControlActivity: %w: backend %q", agentoscore.ErrUnsupportedByBackend, in.Ref.Name)
 	}
 
 	if err := backend.Control(ctx, in.RunID, in.Control); err != nil {
@@ -509,4 +554,15 @@ func (b *SupervisedBackend) Status(ctx context.Context, runID string) (agentos.R
 // byte stream.
 func (b *SupervisedBackend) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
 	return b.inner.Subscribe(ctx, scope)
+}
+
+// Capabilities forwards the wrapped backend's declared capabilities so router
+// capability gates evaluate what the underlying backend actually supports.
+func (b *SupervisedBackend) Capabilities() agentosruntime.BackendCapabilities {
+	capable, ok := b.inner.(agentosruntime.CapableBackend)
+	if !ok {
+		return agentosruntime.BackendCapabilities{}
+	}
+
+	return capable.Capabilities()
 }

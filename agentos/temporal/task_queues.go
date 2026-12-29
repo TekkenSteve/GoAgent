@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/agentfw/config"
+	agentfwconfig "github.com/TekkenSteve/GoAgent/internal/temporal/config"
 )
 
 // TaskQueues names the Temporal queues used by the default AgentOS Temporal implementation.
@@ -13,10 +13,6 @@ type TaskQueues struct {
 	PlanActivity    string
 	ProcessControl  string
 	ProcessActivity string
-	NativeControl   string
-	NativeLLM       string
-	NativeTool      string
-	Stream          string
 	// Nexus is the router queue hosting the AgentOS Nexus service.
 	Nexus string
 }
@@ -55,10 +51,6 @@ func (q *TaskQueues) agentFWTaskQueues() agentfwconfig.TaskQueues {
 		PlanActivity:    q.PlanActivity,
 		ProcessControl:  q.ProcessControl,
 		ProcessActivity: q.ProcessActivity,
-		NativeControl:   q.NativeControl,
-		NativeLLM:       q.NativeLLM,
-		NativeTool:      q.NativeTool,
-		Stream:          q.Stream,
 		Nexus:           q.Nexus,
 	}
 }
@@ -73,10 +65,6 @@ func taskQueuesFromAgentFW(q *agentfwconfig.TaskQueues) TaskQueues {
 		PlanActivity:    q.PlanActivity,
 		ProcessControl:  q.ProcessControl,
 		ProcessActivity: q.ProcessActivity,
-		NativeControl:   q.NativeControl,
-		NativeLLM:       q.NativeLLM,
-		NativeTool:      q.NativeTool,
-		Stream:          q.Stream,
 		Nexus:           q.Nexus,
 	}
 }

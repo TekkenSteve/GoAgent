@@ -130,17 +130,21 @@ func TestProcessWorkflowDoesNotContinueAsNewWithoutPolicy(t *testing.T) {
 func TestEvaluateProcessContinuation(t *testing.T) {
 	t.Parallel()
 
-	require.False(t, evaluateProcessContinuation(nil, 1000).ShouldContinue)
-	require.False(t, evaluateProcessContinuation(&agentosproc.Policy{}, 1000).ShouldContinue)
-	require.False(t, evaluateProcessContinuation(&agentosproc.Policy{MaxHistoryEvents: 10}, 9).ShouldContinue)
+	require.False(t, evaluateProcessContinuation(nil, processContinuationSnapshot{HistoryEvents: 1000}).ShouldContinue)
+	require.False(t, evaluateProcessContinuation(&agentosproc.Policy{}, processContinuationSnapshot{HistoryEvents: 1000}).ShouldContinue)
+	require.False(t, evaluateProcessContinuation(&agentosproc.Policy{MaxHistoryEvents: 10}, processContinuationSnapshot{HistoryEvents: 9}).ShouldContinue)
 
-	proactive := evaluateProcessContinuation(&agentosproc.Policy{ContinueAsNewEvents: 10, MaxHistoryEvents: 20}, 10)
+	proactive := evaluateProcessContinuation(&agentosproc.Policy{ContinueAsNewEvents: 10, MaxHistoryEvents: 20}, processContinuationSnapshot{HistoryEvents: 10})
 	require.True(t, proactive.ShouldContinue)
 	require.Equal(t, "continue_as_new_events", proactive.Reason)
 
-	ceiling := evaluateProcessContinuation(&agentosproc.Policy{MaxHistoryEvents: 20}, 20)
+	ceiling := evaluateProcessContinuation(&agentosproc.Policy{MaxHistoryEvents: 20}, processContinuationSnapshot{HistoryEvents: 20})
 	require.True(t, ceiling.ShouldContinue)
 	require.Equal(t, "max_history_events", ceiling.Reason)
+
+	suggested := evaluateProcessContinuation(nil, processContinuationSnapshot{ContinueAsNewSuggested: true})
+	require.True(t, suggested.ShouldContinue)
+	require.Equal(t, "server_suggested", suggested.Reason)
 }
 
 func TestContinuedProcessWorkflowInputCarriesTimers(t *testing.T) {

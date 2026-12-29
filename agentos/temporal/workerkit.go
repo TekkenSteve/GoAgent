@@ -5,15 +5,13 @@ import (
 	"errors"
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 )
 
-// WorkerKit registers GoAgent workflows and activities into explicit workload workers.
+// WorkerKit registers GoAgent control-plane workflows and activities into explicit workload workers.
 type WorkerKit struct {
-	activities            *orchestration.AgentActivities
 	planActivities        *PlanActivities
 	processActivities     *ProcessActivities
 	planCommandReconciler *planCommandReconciler
@@ -60,10 +58,6 @@ type WorkerSet struct {
 	PlanActivity    WorkloadRegistrar
 	ProcessControl  WorkloadRegistrar
 	ProcessActivity WorkloadRegistrar
-	NativeControl   WorkloadRegistrar
-	NativeLLM       WorkloadRegistrar
-	NativeTool      WorkloadRegistrar
-	Stream          WorkloadRegistrar
 }
 
 // NexusWorkloadRegistrar installs a Nexus service into a worker. The Temporal
@@ -249,8 +243,8 @@ func RegisterProcessActivities(w WorkloadRegistrar, activities *ProcessActivitie
 	return nil
 }
 
-// NewWorkerKit creates a worker registration kit backed by the default
-// Temporal/Postgres/Redis/Bifrost implementation.
+// NewWorkerKit creates a worker registration kit for the AgentOS control plane
+// (RunPlan, Process, and external-backend RunSupervisor workloads).
 func NewWorkerKit(ctx context.Context, cfg *WorkerConfig) (*WorkerKit, error) {
 	return newWorkerKit(ctx, cfg)
 }
@@ -261,15 +255,7 @@ func (k *WorkerKit) Register(workers *WorkerSet) error {
 		return err
 	}
 
-	if err := k.registerProcessWorkloads(workers); err != nil {
-		return err
-	}
-
-	if k.activities == nil {
-		return nil
-	}
-
-	return k.registerNativeWorkloads(workers)
+	return k.registerProcessWorkloads(workers)
 }
 
 // Register installs only the RunPlan workflow and activities.
@@ -332,63 +318,6 @@ func (k *WorkerKit) registerPlanWorkloads(workers *WorkerSet) error {
 	})
 
 	return RegisterPlanActivities(workers.PlanActivity, k.planActivities)
-}
-
-func (k *WorkerKit) registerNativeWorkloads(workers *WorkerSet) error {
-	if workers.NativeControl == nil || workers.NativeLLM == nil || workers.NativeTool == nil || workers.Stream == nil {
-		return errWorkerKitWorkersRequired
-	}
-
-	k.registerNativeControlWorkloads(workers.NativeControl)
-	k.registerNativeActivityWorkloads(workers.NativeLLM, workers.NativeTool)
-	k.registerStreamWorkloads(workers.Stream)
-
-	return nil
-}
-
-func (k *WorkerKit) registerNativeControlWorkloads(w WorkloadRegistrar) {
-	w.RegisterWorkflowWithOptions(orchestration.AgentWorkflow, workflow.RegisterOptions{
-		Name: orchestration.AgentWorkflowName,
-	})
-	w.RegisterWorkflowWithOptions(orchestration.Workflow, workflow.RegisterOptions{
-		Name: orchestration.OrchestrationWorkflowName,
-	})
-	w.RegisterActivityWithOptions(k.activities.PrepareActivity, activity.RegisterOptions{
-		Name: orchestration.PrepareActivityName,
-	})
-	w.RegisterActivityWithOptions(k.activities.SnapshotHistoryActivity, activity.RegisterOptions{
-		Name: orchestration.SnapshotHistoryActivityName,
-	})
-	w.RegisterActivityWithOptions(k.activities.LoadHistoryActivity, activity.RegisterOptions{
-		Name: orchestration.LoadHistoryActivityName,
-	})
-}
-
-func (k *WorkerKit) registerNativeActivityWorkloads(llmWorker, toolWorker WorkloadRegistrar) {
-	llmWorker.RegisterActivityWithOptions(k.activities.LLMStepActivity, activity.RegisterOptions{
-		Name: orchestration.LLMStepActivityName,
-	})
-	toolWorker.RegisterActivityWithOptions(k.activities.ToolExecActivity, activity.RegisterOptions{
-		Name: orchestration.ToolExecActivityName,
-	})
-}
-
-func (k *WorkerKit) registerStreamWorkloads(w WorkloadRegistrar) {
-	w.RegisterWorkflowWithOptions(orchestration.StreamAgentWorkflow, workflow.RegisterOptions{
-		Name: orchestration.StreamWorkflowName,
-	})
-	w.RegisterActivityWithOptions(k.activities.InitStreamActivity, activity.RegisterOptions{
-		Name: orchestration.InitStreamActivityName,
-	})
-	w.RegisterActivityWithOptions(k.activities.LLMStreamActivity, activity.RegisterOptions{
-		Name: orchestration.LLMStreamActivityName,
-	})
-	w.RegisterActivityWithOptions(k.activities.ToolExecStreamActivity, activity.RegisterOptions{
-		Name: orchestration.ToolExecStreamActivityName,
-	})
-	w.RegisterActivityWithOptions(k.activities.FinishStreamActivity, activity.RegisterOptions{
-		Name: orchestration.FinishStreamActivityName,
-	})
 }
 
 // PlanCommandRecoveryResult summarizes one durable command outbox recovery pass.

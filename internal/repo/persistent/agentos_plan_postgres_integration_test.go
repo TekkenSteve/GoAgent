@@ -17,10 +17,11 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
+	artifactblob "github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	artifactblob "github.com/TekkenSteve/GoAgent/internal/repo/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosruntime"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -74,22 +75,7 @@ func TestAgentOSPlanPostgresDurablePersistence(t *testing.T) {
 		"plan_nodes_status_json_matches_columns",
 	)
 	assertPostgresUniqueConstraint(t, pg, "plans_tenant_plan_unique")
-	assertPostgresForeignKeyConstraint(t, pg, "run_backend_index_plan_node_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "run_backend_index_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "artifacts_plan_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "artifacts_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "artifacts_plan_node_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "artifacts_plan_node_run_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "audit_logs_plan_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "audit_logs_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "audit_logs_plan_node_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "audit_logs_plan_node_run_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "plan_events_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "plan_commands_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "plan_metric_checkpoints_plan_tenant_fk")
-	assertPostgresForeignKeyConstraint(t, pg, "plan_metric_samples_plan_tenant_fk")
-	assertPostgresTrigger(t, pg, "plan_commands_status_lifecycle")
-	assertPostgresTrigger(t, pg, "plan_commands_delivered_audit")
+	assertNoPostgresForeignKeys(t, pg)
 	assertPostgresTrigger(t, pg, "plan_commands_identity_immutable")
 	assertPostgresTrigger(t, pg, "plan_events_append_only")
 	assertPostgresTrigger(t, pg, "audit_logs_append_only")
@@ -161,52 +147,6 @@ func TestAgentOSPlanPostgresDurablePersistence(t *testing.T) {
 	}
 	if _, err := pg.Pool.Exec(ctx, `DELETE FROM plan_nodes WHERE plan_id = $1 AND node_id = $2`, spec.PlanID, spec.Nodes[0].NodeID); err == nil {
 		t.Fatal("direct plan node delete succeeded, want immutable identity trigger rejection")
-	}
-	if _, err := pg.Pool.Exec(
-		ctx, `
-INSERT INTO plan_commands (
-    command_id,
-    plan_id,
-    account_id,
-    project_id,
-    actor_id,
-    action,
-    idempotency_key,
-    payload_json,
-    status
-) VALUES ($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,'delivered')`,
-		"invalid-initial-status-"+suffix,
-		spec.PlanID,
-		spec.AccountID,
-		spec.ProjectID,
-		"operator-1",
-		string(agentosplan.AuditActionPlanControl),
-		"invalid-initial-status-"+suffix,
-	); err == nil {
-		t.Fatal("direct plan command insert with delivered status succeeded")
-	}
-	if _, err := pg.Pool.Exec(
-		ctx, `
-INSERT INTO plan_commands (
-    command_id,
-    plan_id,
-    account_id,
-    project_id,
-    actor_id,
-    action,
-    idempotency_key,
-    payload_json,
-    status
-) VALUES ($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,'pending')`,
-		"wrong-tenant-command-"+suffix,
-		spec.PlanID,
-		"wrong-"+spec.AccountID,
-		spec.ProjectID,
-		"operator-1",
-		string(agentosplan.AuditActionPlanControl),
-		"wrong-tenant-command-"+suffix,
-	); err == nil {
-		t.Fatal("direct plan command insert with mismatched tenant succeeded")
 	}
 	stateConstraintSpec := postgresIntegrationPlanSpec("plan-state-json-"+suffix, "plan-state-json-start-"+suffix)
 	stateConstraintStatus := agentosplan.NewState(&stateConstraintSpec, time.Now().UTC()).Status
@@ -365,9 +305,6 @@ INSERT INTO plan_commands (
 	if _, err := planRepo.MarkPlanCommandDelivered(ctx, agentosplan.PlanCommandRefFromRecord(&command)); !errors.Is(err, agentoscore.ErrInvalidRunPlan) {
 		t.Fatalf("MarkPlanCommandDelivered without audit error = %v, want ErrInvalidRunPlan", err)
 	}
-	if _, err := pg.Pool.Exec(ctx, `UPDATE plan_commands SET status = 'delivered' WHERE command_id = $1`, command.CommandID); err == nil {
-		t.Fatal("direct plan command delivered update without audit succeeded")
-	}
 	commandAuditRecord := agentosplan.AuditRecordFromPlanCommand(&command)
 	commandAudit, _, err := planRepo.RecordAudit(ctx, &commandAuditRecord)
 	if err != nil {
@@ -385,9 +322,6 @@ INSERT INTO plan_commands (
 	}
 	if _, err := pg.Pool.Exec(ctx, `UPDATE plan_commands SET failure_reason = 'late reason' WHERE command_id = $1`, command.CommandID); err == nil {
 		t.Fatal("direct delivered plan command failure reason update succeeded")
-	}
-	if _, err := pg.Pool.Exec(ctx, `UPDATE plan_commands SET status = 'failed' WHERE command_id = $1`, command.CommandID); err == nil {
-		t.Fatal("direct plan command delivered->failed update succeeded")
 	}
 	if _, err := pg.Pool.Exec(ctx, `UPDATE audit_logs SET payload_json = '{}'::jsonb WHERE audit_id = $1`, commandAudit.AuditID); err == nil {
 		t.Fatal("direct delivered command audit update succeeded")
@@ -513,33 +447,6 @@ INSERT INTO plan_commands (
 	}
 	if _, err := pg.Pool.Exec(ctx, `DELETE FROM run_backend_index WHERE run_id = $1`, runSpec.RunID); err == nil {
 		t.Fatal("direct run backend ownership delete succeeded, want immutable ownership trigger rejection")
-	}
-	if _, err := pg.Pool.Exec(
-		ctx, `
-INSERT INTO run_backend_index (
-    run_id,
-    plan_id,
-    node_id,
-    thread_id,
-    account_id,
-    project_id,
-    backend_kind,
-    backend_name,
-    idempotency_key,
-    lifecycle_state
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		"wrong-tenant-route-"+suffix,
-		spec.PlanID,
-		spec.Nodes[0].NodeID,
-		runSpec.ThreadID,
-		"wrong-"+spec.AccountID,
-		spec.ProjectID,
-		string(runSpec.Backend.Kind),
-		runSpec.Backend.Name,
-		"wrong-tenant-route-"+suffix,
-		runStatus.LifecycleState,
-	); err == nil {
-		t.Fatal("direct run backend ownership insert with mismatched tenant succeeded")
 	}
 	changedRun := runSpec
 	changedRun.RunID = runSpec.RunID + "-changed"
@@ -1663,13 +1570,17 @@ func postgresIntegrationSuffix(t *testing.T, prefix string) string {
 func applyAgentOSPlanMigrations(t *testing.T, pg *postgres.Postgres) {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "20261010000001_baseline.up.sql"))
-	if err != nil {
-		t.Fatalf("read baseline schema: %v", err)
-	}
+	if err := migrations.ApplySQL(t.Context(), migrations.SQLExecFunc(func(ctx context.Context, sql string) error {
+		_, err := pg.Pool.Exec(ctx, sql)
 
-	if _, err := pg.Pool.Exec(t.Context(), string(data)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+		return err
+	}),
+		migrations.ModuleControl,
+		migrations.ModuleGovernance,
+		migrations.ModuleConversation,
+		migrations.ModuleMetering,
+	); err != nil {
+		t.Fatalf("apply module schemas: %v", err)
 	}
 }
 
@@ -1894,21 +1805,21 @@ SELECT EXISTS (
 	}
 }
 
-func assertPostgresForeignKeyConstraint(t *testing.T, pg *postgres.Postgres, name string) {
+func assertNoPostgresForeignKeys(t *testing.T, pg *postgres.Postgres) {
 	t.Helper()
 
-	var exists bool
+	var count int
 	if err := pg.Pool.QueryRow(t.Context(), `
-SELECT EXISTS (
-    SELECT 1
-    FROM pg_constraint
-    WHERE conname = $1
-      AND contype = 'f'
-)`, name).Scan(&exists); err != nil {
-		t.Fatalf("query foreign key constraint %s: %v", name, err)
+SELECT COUNT(*)
+FROM pg_constraint c
+JOIN pg_namespace n ON n.oid = c.connamespace
+WHERE n.nspname = current_schema()
+  AND c.contype = 'f'`).Scan(&count); err != nil {
+		t.Fatalf("query foreign key count: %v", err)
 	}
-	if !exists {
-		t.Fatalf("missing foreign key constraint %s", name)
+
+	if count != 0 {
+		t.Fatalf("expected 0 foreign key constraints in schema, got %d", count)
 	}
 }
 

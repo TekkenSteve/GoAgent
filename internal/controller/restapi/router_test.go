@@ -54,7 +54,7 @@ func newTestRouter(t *testing.T, auth AuthDeps) *fiber.App {
 	cfg.Metrics.Enabled = false
 	cfg.Swagger.Enabled = false
 
-	NewRouter(app, cfg, logger.New("error"), nil, nil, nil, nil, nil, nil, nil, nil, auth)
+	NewRouter(app, cfg, logger.New("error"), nil, nil, nil, nil, nil, nil, nil, auth)
 
 	return app
 }

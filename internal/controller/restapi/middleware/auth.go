@@ -7,6 +7,7 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	"github.com/TekkenSteve/GoAgent/internal/authn"
+	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -56,6 +57,7 @@ func RequireAuth(verifier *authn.Verifier, publicPaths []string) func(*fiber.Ctx
 		}
 
 		ctx.Locals(principalLocalsKey, principal)
+		ctx.SetUserContext(postgres.WithTenantAccount(ctx.UserContext(), principal.AccountID))
 
 		return ctx.Next()
 	}
@@ -88,6 +90,7 @@ func StashPrincipal(ctx *fiber.Ctx, principal agentoscore.Principal) error {
 	}
 
 	ctx.Locals(principalLocalsKey, principal)
+	ctx.SetUserContext(postgres.WithTenantAccount(ctx.UserContext(), principal.AccountID))
 
 	return nil
 }

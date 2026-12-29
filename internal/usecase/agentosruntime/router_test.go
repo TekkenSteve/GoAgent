@@ -24,7 +24,7 @@ func TestRouterRoutesRunOperationsToRegisteredBackend(t *testing.T) {
 		t.Fatalf("register backend: %v", err)
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestRouterRoutesRunOperationsToRegisteredBackend(t *testing.T) {
 func TestRouterRequiresExplicitBackendRef(t *testing.T) {
 	t.Parallel()
 
-	router, err := NewRouter(NewRegistry(), newStubRunIndex())
+	router, err := NewRouter(NewRegistry(), newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestRouterStartRequiresIdempotencyKey(t *testing.T) {
 		t.Fatalf("register backend: %v", err)
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRouterStartRequiresTenantScope(t *testing.T) {
 		t.Fatalf("register backend: %v", err)
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestRouterStartClaimsOwnershipBeforeBackendStart(t *testing.T) {
 
 	index := newStubRunIndex()
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestRouterStartReusesCompletedOwnership(t *testing.T) {
 		t.Fatalf("Bind: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestRouterStartRejectsBackendRunIDDrift(t *testing.T) {
 		t.Fatalf("register backend: %v", err)
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestRouterStatusNormalizesBackendRunID(t *testing.T) {
 		t.Fatalf("Bind: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestRouterStatusRejectsBackendRunIDDrift(t *testing.T) {
 		t.Fatalf("Bind: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestRouterSelectsBackendWhenSpecOmitsBackend(t *testing.T) {
 
 	index := newStubRunIndex()
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestRouterSignalAndControlDoNotShareCallerOwnedData(t *testing.T) {
 		t.Fatalf("Bind: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -427,7 +427,7 @@ func TestRouterSignalAndControlDoNotShareCallerOwnedData(t *testing.T) {
 	}
 
 	control := agentoscore.ControlRequest{Operation: agentoscore.ControlCancel, Metadata: map[string]string{"reason": storedValue}}
-	if err := router.Control(ctx, agentos.RunRef{RunID: spec.RunID}, &control); err != nil {
+	if _, err := router.Control(ctx, agentos.RunRef{RunID: spec.RunID}, &control); err != nil {
 		t.Fatalf("Control: %v", err)
 	}
 
@@ -441,6 +441,127 @@ func TestRouterSignalAndControlDoNotShareCallerOwnedData(t *testing.T) {
 	if stub.control.Metadata["reason"] != storedValue {
 		t.Fatalf("backend control metadata = %#v", stub.control.Metadata)
 	}
+}
+
+// newGatedRouter builds a router over the given backend with one bound run,
+// for tests that exercise the capability gate.
+func newGatedRouter(t *testing.T, backend AgentBackend) (*Router, agentos.RunSpec) {
+	t.Helper()
+
+	ctx := context.Background()
+	ref := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
+
+	registry := NewRegistry()
+	if err := registry.Register(ref, backend); err != nil {
+		t.Fatalf("register backend: %v", err)
+	}
+
+	index := newStubRunIndex()
+	spec := agentos.RunSpec{
+		RunID:          "run-1",
+		AccountID:      "acct-1",
+		ProjectID:      "proj-1",
+		Backend:        ref,
+		IdempotencyKey: "run-start-1",
+	}
+
+	status := agentos.RunStatus{RunID: spec.RunID, LifecycleState: "running"}
+	if err := index.Bind(ctx, &spec, &status); err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+
+	return router, spec
+}
+
+// TestRouterGatesSignalsOnDeclaredCapabilities locks the honesty contract for
+// signals: a backend that did not declare the feature never sees the call —
+// the router rejects it up front instead of letting a backend accept and
+// silently drop it.
+func TestRouterGatesSignalsOnDeclaredCapabilities(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("signal without the capability", func(t *testing.T) {
+		t.Parallel()
+
+		stub := &stubBackend{caps: &BackendCapabilities{}}
+		router, spec := newGatedRouter(t, stub)
+
+		err := signalRun(ctx, router, spec.RunID, agentoscore.SignalPlanApprove)
+		if !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Signal: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		if stub.signalRunID != "" {
+			t.Fatalf("backend saw a signal it does not support: %q", stub.signalRunID)
+		}
+	})
+
+	t.Run("user message without its capability", func(t *testing.T) {
+		t.Parallel()
+
+		stub := &stubBackend{caps: &BackendCapabilities{SupportsSignal: true}}
+		router, spec := newGatedRouter(t, stub)
+
+		err := signalRun(ctx, router, spec.RunID, agentoscore.SignalUserMessage)
+		if !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Signal user.message: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		if stub.signalRunID != "" {
+			t.Fatalf("backend saw a user message it does not support: %q", stub.signalRunID)
+		}
+	})
+}
+
+// TestRouterGatesControlsOnDeclaredCapabilities is the control counterpart of
+// the signal gate test, including the opaque backend: one that describes no
+// capabilities at all supports nothing optional.
+func TestRouterGatesControlsOnDeclaredCapabilities(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("control without the capability", func(t *testing.T) {
+		t.Parallel()
+
+		stub := &stubBackend{caps: &BackendCapabilities{SupportsCancel: true}}
+		router, spec := newGatedRouter(t, stub)
+
+		err := controlRun(ctx, router, spec.RunID, agentoscore.ControlPause)
+		if !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Control pause: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		if stub.controlRunID != "" {
+			t.Fatalf("backend saw a control it does not support: %q", stub.controlRunID)
+		}
+	})
+
+	t.Run("backend that declares no capabilities", func(t *testing.T) {
+		t.Parallel()
+
+		stub := &stubBackend{}
+		router, spec := newGatedRouter(t, &opaqueBackend{stub: stub})
+
+		if err := signalRun(ctx, router, spec.RunID, agentoscore.SignalPlanApprove); !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Signal: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		if err := controlRun(ctx, router, spec.RunID, agentoscore.ControlCancel); !errors.Is(err, agentoscore.ErrUnsupportedByBackend) {
+			t.Fatalf("Control: want ErrUnsupportedByBackend, got %v", err)
+		}
+
+		if stub.signalRunID != "" || stub.controlRunID != "" {
+			t.Fatalf("opaque backend saw optional operations: signal=%q control=%q", stub.signalRunID, stub.controlRunID)
+		}
+	})
 }
 
 func TestRouterStartPlanNodeBindsPlanOwnership(t *testing.T) {
@@ -457,7 +578,7 @@ func TestRouterStartPlanNodeBindsPlanOwnership(t *testing.T) {
 
 	index := newStubRunIndex()
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -501,7 +622,7 @@ func TestRouterStartPlanNodeClaimsOwnershipBeforeBackendStart(t *testing.T) {
 
 	index := newStubRunIndex()
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -539,7 +660,7 @@ func TestRouterStartPlanNodeRequiresTenantScope(t *testing.T) {
 		t.Fatalf("register backend: %v", err)
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -586,7 +707,7 @@ func TestRouterStartPlanNodeReusesCompletedOwnership(t *testing.T) {
 		t.Fatalf("BindPlanNode: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -631,7 +752,7 @@ func TestRouterRoutesMixedBackendRunsByOwnership(t *testing.T) {
 		}
 	}
 
-	router, err := NewRouter(registry, newStubRunIndex())
+	router, err := NewRouter(registry, newStubRunIndex(), NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
@@ -755,6 +876,58 @@ type stubBackend struct {
 	startCount   int
 	startStatus  agentos.RunStatus
 	statusStatus agentos.RunStatus
+	// startErr, statusErr and controlErr inject failures so dispatch
+	// reconciliation and command delivery have observable outcomes; nil keeps
+	// the permissive baseline.
+	startErr   error
+	statusErr  error
+	controlErr error
+	// caps narrows the stub's declared capabilities; nil means the permissive
+	// baseline so ordinary routing tests stay about routing.
+	caps *BackendCapabilities
+}
+
+// Capabilities reports the stub's declared features. The default claims
+// everything: tests exercise the gate by narrowing it.
+func (b *stubBackend) Capabilities() BackendCapabilities {
+	if b.caps != nil {
+		return *b.caps
+	}
+
+	return BackendCapabilities{
+		SupportsSignal:            true,
+		SupportsSignalUserMessage: true,
+		SupportsPause:             true,
+		SupportsResume:            true,
+		SupportsCancel:            true,
+	}
+}
+
+// opaqueBackend implements AgentBackend without CapableBackend: the router
+// must treat it as supporting nothing optional. It forwards to a stub so the
+// failure modes stay observable.
+type opaqueBackend struct {
+	stub *stubBackend
+}
+
+func (o *opaqueBackend) Start(ctx context.Context, spec *agentos.RunSpec) (agentos.RunStatus, error) {
+	return o.stub.Start(ctx, spec)
+}
+
+func (o *opaqueBackend) Signal(ctx context.Context, runID string, signal *agentoscore.Signal) error {
+	return o.stub.Signal(ctx, runID, signal)
+}
+
+func (o *opaqueBackend) Control(ctx context.Context, runID string, control *agentoscore.ControlRequest) error {
+	return o.stub.Control(ctx, runID, control)
+}
+
+func (o *opaqueBackend) Status(ctx context.Context, runID string) (agentos.RunStatus, error) {
+	return o.stub.Status(ctx, runID)
+}
+
+func (o *opaqueBackend) Subscribe(ctx context.Context, scope agentoscore.StreamScope) (agentoscore.Subscription, error) {
+	return o.stub.Subscribe(ctx, scope)
 }
 
 func startRun(ctx context.Context, router *Router, spec *agentos.RunSpec) (agentos.RunStatus, error) {
@@ -774,7 +947,9 @@ func startPlanNode(
 func controlRun(ctx context.Context, router *Router, runID string, operation agentoscore.ControlOperation) error {
 	control := agentoscore.ControlRequest{Operation: operation}
 
-	return router.Control(ctx, agentos.RunRef{RunID: runID}, &control)
+	_, err := router.Control(ctx, agentos.RunRef{RunID: runID}, &control)
+
+	return err
 }
 
 func signalRun(ctx context.Context, router *Router, runID string, signalType agentoscore.SignalType) error {
@@ -901,6 +1076,11 @@ func (b *stubBackend) Start(_ context.Context, spec *agentos.RunSpec) (agentos.R
 	b.startBackend = spec.Backend
 
 	b.startCount++
+
+	if b.startErr != nil {
+		return agentos.RunStatus{}, b.startErr
+	}
+
 	if b.startStatus.RunID != "" || b.startStatus.LifecycleState != "" {
 		return b.startStatus, nil
 	}
@@ -919,15 +1099,21 @@ func (b *stubBackend) Signal(_ context.Context, runID string, signal *agentoscor
 
 func (b *stubBackend) Control(_ context.Context, runID string, control *agentoscore.ControlRequest) error {
 	b.controlRunID = runID
+
 	if control != nil {
 		b.control = *control
 	}
 
-	return nil
+	return b.controlErr
 }
 
 func (b *stubBackend) Status(_ context.Context, runID string) (agentos.RunStatus, error) {
 	b.statusRunID = runID
+
+	if b.statusErr != nil {
+		return agentos.RunStatus{}, b.statusErr
+	}
+
 	if b.statusStatus.RunID != "" || b.statusStatus.LifecycleState != "" {
 		return b.statusStatus, nil
 	}
@@ -963,7 +1149,7 @@ func TestRouterConfinesRunOperationsToTheOwningAccount(t *testing.T) {
 	}
 
 	control := agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}
-	if err := router.Control(ctx, foreign, &control); !errors.Is(err, agentoscore.ErrRunRouteNotFound) {
+	if _, err := router.Control(ctx, foreign, &control); !errors.Is(err, agentoscore.ErrRunRouteNotFound) {
 		t.Fatalf("Control error = %v, want ErrRunRouteNotFound", err)
 	}
 
@@ -1078,7 +1264,7 @@ func routerWithOwnedRun(t *testing.T) (*Router, *stubRunIndex, agentos.BackendRe
 		t.Fatalf("Bind: %v", err)
 	}
 
-	router, err := NewRouter(registry, index)
+	router, err := NewRouter(registry, index, NewMemoryRunAttemptStore(), NewMemoryRunCommandStore(), NewMemoryRunDispatchOutbox())
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}

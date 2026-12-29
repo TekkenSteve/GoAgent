@@ -32,14 +32,14 @@ if repo_grep '(/v1)?/orchestration/(execute|status)|github\.com/TekkenSteve/GoAg
   exit 1
 fi
 
-if repo_grep 'github\.com/TekkenSteve/GoAgent/internal/(repo|agentfw)(/|")' \
+if repo_grep 'github\.com/TekkenSteve/GoAgent/internal/(repo|adapter|temporal)(/|")' \
   internal/usecase/agentosruntime; then
-  echo "AgentOS runtime usecase must not import repo or agentfw infrastructure packages" >&2
+  echo "AgentOS runtime usecase must not import repo, adapter, or temporal infrastructure packages" >&2
   exit 1
 fi
 
-if repo_grep 'github\.com/TekkenSteve/GoAgent/internal/agentfw/(backend|eventing)(/|")' \
-  internal/repo/agentos; then
-  echo "AgentOS backend adapters must depend on usecase ports, not agentfw implementation packages" >&2
+if repo_grep 'github\.com/TekkenSteve/GoAgent/internal/usecase/eventing(/|")' \
+  internal/adapter/agentos; then
+  echo "AgentOS backend adapters must depend on usecase ports, not eventing implementation packages" >&2
   exit 1
 fi

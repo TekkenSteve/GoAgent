@@ -110,25 +110,29 @@ func TestHTTPAgentOSStartV1(t *testing.T) {
 	tests := []struct {
 		description string
 		runID       string
+		projectID   string
 		message     string
 		expected    int
 	}{
 		{
 			description: "success",
 			runID:       runID,
+			projectID:   "e2e-test-project",
 			message:     "Hello, this is a test message",
 			expected:    http.StatusAccepted,
 		},
 		{
 			description: "empty run_id",
 			runID:       "",
+			projectID:   "e2e-test-project",
 			message:     "Hello",
 			expected:    http.StatusBadRequest,
 		},
 		{
-			description: "empty message",
-			runID:       runID + "_nomsg",
-			message:     "",
+			description: "empty project_id",
+			runID:       runID + "_noproj",
+			projectID:   "",
+			message:     "Hello",
 			expected:    http.StatusBadRequest,
 		},
 	}
@@ -136,17 +140,17 @@ func TestHTTPAgentOSStartV1(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.description, func(t *testing.T) {
 			t.Parallel()
-			testExecuteAgentRequest(t, tt.runID, tt.message, tt.expected)
+			testExecuteAgentRequest(t, tt.runID, tt.projectID, tt.message, tt.expected)
 		})
 	}
 }
 
 // testExecuteAgentRequest sends an AgentOS start request and asserts the
 // response status code and (for successful requests) the run status body.
-func testExecuteAgentRequest(t *testing.T, runID, message string, expectedStatus int) {
+func testExecuteAgentRequest(t *testing.T, runID, projectID, message string, expectedStatus int) {
 	t.Helper()
 
-	body := agentOSStartBody(runID, message)
+	body := agentOSStartBodyWithProject(runID, projectID, message)
 
 	ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
 	defer cancel()
@@ -191,62 +195,32 @@ func TestHTTPAgentOSStatusV1(t *testing.T) {
 
 	status = waitForRunCompletion(t, runID)
 
-	if status.LifecycleState != waitingInput {
-		t.Errorf("Expected lifecycle_state waiting_input, got %q", status.LifecycleState)
+	if status.LifecycleState != string(entity.LifecycleCompleted) {
+		t.Errorf("Expected lifecycle_state completed, got %q", status.LifecycleState)
 	}
 
-	if status.Progress.Current == 0 {
-		t.Error("Expected non-zero step count")
-	}
-
-	signalAgentOSUserMessage(t, runID, "continue")
 	controlAgentOSRun(t, runID, "cancel")
 }
 
-// agentOSStartBody builds a start request. The tenant is deliberately absent:
-// the credential supplies the account, and a request DTO that carried one would
-// be a self-reported identity (guarded by the request package's tenant test).
+// agentOSStartBody builds a start request targeting the mock HTTP external
+// backend. The tenant is deliberately absent: the credential supplies the
+// account, and a request DTO that carried one would be a self-reported identity
+// (guarded by the request package's tenant test).
 func agentOSStartBody(runID, message string) string {
+	return agentOSStartBodyWithProject(runID, "e2e-test-project", message)
+}
+
+func agentOSStartBodyWithProject(runID, projectID, message string) string {
 	return fmt.Sprintf(`{
 		"run_id": "%s",
-		"project_id": "e2e-test-project",
+		"project_id": "%s",
 		"idempotency_key": "%s-start",
 		"user_message": "%s",
 		"backend": {
-			"kind": "native",
-			"name": "goagent-native"
+			"kind": "http",
+			"name": "mock-http"
 		}
-	}`, runID, runID, message)
-}
-
-func signalAgentOSUserMessage(t *testing.T, runID, content string) {
-	t.Helper()
-
-	body := fmt.Sprintf(`{
-		"type": "user.message",
-		"idempotency_key": "%s-message",
-		"payload": {
-			"content": "%s"
-		}
-	}`, runID, content)
-
-	ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
-	defer cancel()
-
-	resp, err := doWebRequestWithTimeout(ctx, http.MethodPost, basePathV1()+"/agentos/runs/"+runID+"/signals", bytes.NewBufferString(body))
-	if err != nil {
-		t.Fatalf("signalAgentOSUserMessage: request failed: %v", err)
-	}
-
-	t.Cleanup(func() {
-		if err := resp.Body.Close(); err != nil {
-			t.Errorf("close response body: %v", err)
-		}
-	})
-
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("signalAgentOSUserMessage: expected 202, got %d", resp.StatusCode)
-	}
+	}`, runID, projectID, runID, message)
 }
 
 func controlAgentOSRun(t *testing.T, runID, operation string) {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	agentosconversation "github.com/TekkenSteve/GoAgent/agentos/conversation"
 	"github.com/TekkenSteve/GoAgent/config"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
+	"github.com/TekkenSteve/GoAgent/migrations"
 	"github.com/TekkenSteve/GoAgent/pkg/eventlog"
 	"github.com/TekkenSteve/GoAgent/pkg/logger"
 	"github.com/jackc/pgx/v5"
@@ -115,6 +115,8 @@ func TestNewDomainDrainersRegisterDomains(t *testing.T) {
 		logger.New("error"),
 		&idlePublisher{},
 		&postgres.Postgres{},
+		&config.Config{},
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("newDomainDrainers: %v", err)
@@ -338,8 +340,7 @@ func newEventBackboneTestURL(t *testing.T) string {
 	return isolated.String()
 }
 
-// applyConversationSchema applies the conversation migrations in dependency
-// order: the outbox row references the event row it publishes.
+// applyConversationSchema applies the control and conversation module schemas.
 func applyConversationSchema(t *testing.T, isolatedURL string) {
 	t.Helper()
 
@@ -350,12 +351,11 @@ func applyConversationSchema(t *testing.T, isolatedURL string) {
 
 	defer pool.Close()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "migrations", "20261010000001_baseline.up.sql"))
-	if err != nil {
-		t.Fatalf("read baseline schema: %v", err)
-	}
+	if err := migrations.ApplySQL(t.Context(), migrations.SQLExecFunc(func(ctx context.Context, sql string) error {
+		_, err := pool.Exec(ctx, sql)
 
-	if _, err := pool.Exec(t.Context(), string(data)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
+		return err
+	}), migrations.ModuleControl, migrations.ModuleConversation); err != nil {
+		t.Fatalf("apply module schemas: %v", err)
 	}
 }

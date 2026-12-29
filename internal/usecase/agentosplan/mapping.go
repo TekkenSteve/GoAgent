@@ -86,7 +86,7 @@ func resolveMappingValue(ctx context.Context, store ArtifactStore, expressions V
 	}
 
 	if mapping.SourcePath != "" {
-		return selectSourcePath(spec.Inputs, mapping.SourcePath, mapping.Required)
+		return selectSourcePath(spec.Inputs, mapping)
 	}
 
 	return nil, nil
@@ -130,7 +130,7 @@ func resolveArtifactMapping(ctx context.Context, store ArtifactStore, spec *agen
 		return nil, fmt.Errorf("%w: artifact %q has no payload", agentoscore.ErrArtifactNotFound, mapping.SourceArtifact)
 	}
 
-	return selectSourcePath(payload, mapping.SourcePath, mapping.Required)
+	return selectSourcePath(payload, mapping)
 }
 
 func mappingVariables(spec *agentos.RunPlanSpec, status *agentos.RunPlanStatus, node *agentos.PlanNodeSpec) map[string]any {
@@ -140,8 +140,8 @@ func mappingVariables(spec *agentos.RunPlanSpec, status *agentos.RunPlanStatus, 
 	return vars
 }
 
-func selectSourcePath(source any, sourcePath string, required bool) (any, error) {
-	if sourcePath == "" {
+func selectSourcePath(source any, mapping *agentos.InputMapping) (any, error) {
+	if mapping.SourcePath == "" {
 		return source, nil
 	}
 
@@ -150,10 +150,10 @@ func selectSourcePath(source any, sourcePath string, required bool) (any, error)
 		return nil, fmt.Errorf("%w: encode mapping source: %w", agentoscore.ErrInvalidRunPlan, err)
 	}
 
-	result := gjson.GetBytes(data, sourcePath)
+	result := gjson.GetBytes(data, mapping.SourcePath)
 	if !result.Exists() {
-		if required {
-			return nil, fmt.Errorf("%w: required source path %q is missing", agentoscore.ErrInvalidRunPlan, sourcePath)
+		if mapping.Required {
+			return nil, fmt.Errorf("%w: required source path %q is missing", agentoscore.ErrInvalidRunPlan, mapping.SourcePath)
 		}
 
 		return nil, nil

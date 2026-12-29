@@ -5,25 +5,29 @@
 #     services in a deployment, reached over the network and configured with
 #     their own credentials; starting a second copy of them next to the
 #     application is how a development stack becomes a production incident.
-#   - no published port for anything internal. Only the gateway has one, so
+#   - no published port for anything internal. Only the TLS gateway has one, so
 #     there is no path from outside to Postgres, Redis, the broker, Temporal,
-#     or the application's own HTTP port.
-#   - no default for any credential. Every value below is required from the
-#     environment; `docker compose up` refuses to start without it rather than
-#     falling back to something convenient.
+#     Bifrost's Admin UI, or the application's own HTTP port.
+#   - no default for any credential or image tag. Every required value below
+#     uses :? so `docker compose up` refuses to start rather than falling back
+#     to something convenient or pulling :latest.
 #
-# The image runs as a non-root user (see Dockerfile) with a read-only root
-# filesystem; the paths it must write are the mounted volumes below.
-
-x-required: &required
-  # Compose cannot express "required" per variable in a reusable block, so
-  # every secret is written with the :? form where it is used.
-  restart: unless-stopped
+# Optional central LLM hub (Bifrost):
+#   - Included under `profiles: ["gateway"]` so teams running a shared
+#     cluster-wide Bifrost gateway keep GoAgent decoupled from it, while
+#     self-hosted single-cluster deployments can enable it with:
+#       docker compose -f docker-compose.prod.yml --profile gateway up -d
+#   - Bifrost is internal-only on `app_network` (no public port). In
+#     multi-replica production, point Bifrost at managed Postgres + Redis and
+#     enforce Bifrost auth + Virtual Keys (see docs/architecture/bifrost-llm-hub.md).
+#
+# The GoAgent image runs as a non-root user (see Dockerfile) with a read-only
+# root filesystem; the paths it must write are the mounted volumes below.
 
 services:
   app:
     container_name: goagent-app
-    image: "${GOAGENT_IMAGE:?set GOAGENT_IMAGE to the built image reference}"
+    image: "${GOAGENT_IMAGE:?set GOAGENT_IMAGE to a pinned image tag or digest}"
     restart: unless-stopped
     user: "65532:65532"
     read_only: true
@@ -47,55 +51,134 @@ services:
       TRACING_OTLP_INSECURE: "false"
       TRACING_SAMPLE_RATE: "${TRACING_SAMPLE_RATE:-0.1}"
 
-      # Data stores: credentials come from the environment, never from here.
+      # Primary durable store & per-module schema guard (control,governance,conversation,metering,rls).
       PG_POOL_MAX: "${PG_POOL_MAX:-20}"
       PG_URL: "${PG_URL:?set PG_URL}"
-      REDIS_URL: "${REDIS_URL:?set REDIS_URL}"
+      AGENTOS_MIGRATION_MODULES: "${AGENTOS_MIGRATION_MODULES:-all}"
 
-      # Authentication. A deployment verifies tokens against its issuer (or
-      # the gateway in front of it); the shared-secret mode is development
-      # only and must not be configured here.
-      AUTH_JWKS_URL: "${AUTH_JWKS_URL:?set AUTH_JWKS_URL or leave AUTH_HMAC_SECRET unset and provide the issuer}"
+      # Optional multi-replica infrastructure (required when running >1 replica;
+      # leave empty only for single-node deployments using in-process fallbacks).
+      REDIS_URL: "${REDIS_URL:-}"
+      AGENTFW_NATS_URL: "${AGENTFW_NATS_URL:-}"
+      CENTRIFUGO_BASE_URL: "${CENTRIFUGO_BASE_URL:-}"
+      CENTRIFUGO_API_KEY: "${CENTRIFUGO_API_KEY:-}"
+
+      # Authentication. Production verifies tokens against its JWKS issuer;
+      # shared-secret HMAC mode is development-only and must not be set here.
+      AUTH_JWKS_URL: "${AUTH_JWKS_URL:?set AUTH_JWKS_URL}"
       AUTH_ISSUER: "${AUTH_ISSUER:?set AUTH_ISSUER}"
       AUTH_AUDIENCE: "${AUTH_AUDIENCE:?set AUTH_AUDIENCE}"
       AUTH_ACCOUNT_CLAIM: "${AUTH_ACCOUNT_CLAIM:-sub}"
       AUTH_ACTOR_CLAIM: "${AUTH_ACTOR_CLAIM:-act}"
-      AUTH_PUBLIC_PATHS: "/healthz,/readyz"
+      AUTH_PUBLIC_PATHS: "/healthz"
 
-      # Agent execution control plane.
+      # Authorization engine. Defaults to built-in tenant isolation; set
+      # AUTHZ_ENGINE=openfga with a pinned store/model ID to enable ReBAC.
+      AUTHZ_ENGINE: "${AUTHZ_ENGINE:-tenant}"
+      AUTHZ_OPENFGA_API_URL: "${AUTHZ_OPENFGA_API_URL:-}"
+      AUTHZ_OPENFGA_STORE_ID: "${AUTHZ_OPENFGA_STORE_ID:-}"
+      AUTHZ_OPENFGA_MODEL_ID: "${AUTHZ_OPENFGA_MODEL_ID:-}"
+      AUTHZ_OPENFGA_API_TOKEN: "${AUTHZ_OPENFGA_API_TOKEN:-}"
+      AUTHZ_OPENFGA_TIMEOUT_SECONDS: "${AUTHZ_OPENFGA_TIMEOUT_SECONDS:-3}"
+
+      # Temporal control plane & external agent backends (HTTP / gRPC / Temporal).
       AGENTFW_ENABLED: "true"
       AGENTFW_TEMPORAL_ADDRESS: "${AGENTFW_TEMPORAL_ADDRESS:?set AGENTFW_TEMPORAL_ADDRESS}"
       AGENTFW_TEMPORAL_NAMESPACE: "${AGENTFW_TEMPORAL_NAMESPACE:-default}"
-      AGENTFW_NATS_URL: "${AGENTFW_NATS_URL:?set AGENTFW_NATS_URL}"
-      AGENTFW_LLM_CONFIG_PATH: "${AGENTFW_LLM_CONFIG_PATH:-/config/llm.yaml}"
+      AGENTFW_HTTP_BACKENDS_JSON: "${AGENTFW_HTTP_BACKENDS_JSON:-[]}"
+      AGENTFW_GRPC_BACKENDS_JSON: "${AGENTFW_GRPC_BACKENDS_JSON:-[]}"
+      AGENTFW_TEMPORAL_EXTERNAL_BACKENDS_JSON: "${AGENTFW_TEMPORAL_EXTERNAL_BACKENDS_JSON:-[]}"
+      AGENTFW_BACKEND_SELECTION_RULES_JSON: "${AGENTFW_BACKEND_SELECTION_RULES_JSON:-[]}"
+      AGENTOS_CAPABILITIES_JSON: "${AGENTOS_CAPABILITIES_JSON:-[]}"
+      AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64: "${AGENTOS_SKILL_IMPORT_DECRYPT_KEY_B64:-}"
+      AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64: "${AGENTOS_SKILL_IMPORT_VERIFY_PUBKEY_B64:-}"
+      AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE: "${AGENTOS_SKILL_IMPORT_REQUIRE_SIGNATURE:-false}"
 
-      # Data plane.
-      CENTRIFUGO_BASE_URL: "${CENTRIFUGO_BASE_URL:?set CENTRIFUGO_BASE_URL}"
-      CENTRIFUGO_API_KEY: "${CENTRIFUGO_API_KEY:?set CENTRIFUGO_API_KEY}"
-
-      # MCP transport policy: nothing launches and nothing dials anywhere
-      # private until the operator says so.
-      MCP_ALLOWED_COMMANDS: "${MCP_ALLOWED_COMMANDS:-}"
-      MCP_INHERITED_ENV: "${MCP_INHERITED_ENV:-PATH,HOME}"
-      MCP_CONFIG_ENV: "${MCP_CONFIG_ENV:-}"
-      MCP_ALLOWED_HTTP_HOSTS: "${MCP_ALLOWED_HTTP_HOSTS:-}"
-
-      # Artifacts. A deployment uses its object store; the local backend
-      # writes to the mounted volume below.
-      AGENTOS_ARTIFACT_STORE_BACKEND: "${AGENTOS_ARTIFACT_STORE_BACKEND:-local}"
+      # Artifacts. Production should use S3-compatible object storage when
+      # running multiple replicas; local writes to the mounted volume below.
+      AGENTOS_ARTIFACT_STORE_BACKEND: "${AGENTOS_ARTIFACT_STORE_BACKEND:-s3}"
       AGENTOS_ARTIFACT_STORE_LOCAL_ROOT: "/var/lib/goagent/artifacts"
       AGENTOS_ARTIFACT_STORE_S3_BUCKET: "${AGENTOS_ARTIFACT_STORE_S3_BUCKET:-}"
       AGENTOS_ARTIFACT_STORE_S3_REGION: "${AGENTOS_ARTIFACT_STORE_S3_REGION:-}"
       AGENTOS_ARTIFACT_STORE_S3_ENDPOINT: "${AGENTOS_ARTIFACT_STORE_S3_ENDPOINT:-}"
       AGENTOS_ARTIFACT_STORE_S3_ACCESS_KEY_ID: "${AGENTOS_ARTIFACT_STORE_S3_ACCESS_KEY_ID:-}"
       AGENTOS_ARTIFACT_STORE_S3_SECRET_ACCESS_KEY: "${AGENTOS_ARTIFACT_STORE_S3_SECRET_ACCESS_KEY:-}"
-      AGENTOS_ARTIFACT_STORE_S3_FORCE_PATH_STYLE: "false"
-
-      AGENTFW_MAX_DELEGATE_DEPTH: "${AGENTFW_MAX_DELEGATE_DEPTH:-3}"
-      AGENTFW_DELEGATE_TOKEN_BUDGET: "${AGENTFW_DELEGATE_TOKEN_BUDGET:-0}"
-      AGENTFW_RUN_WORKFLOW_TIMEOUT_SECONDS: "${AGENTFW_RUN_WORKFLOW_TIMEOUT_SECONDS:-172800}"
+      AGENTOS_ARTIFACT_STORE_S3_FORCE_PATH_STYLE: "${AGENTOS_ARTIFACT_STORE_S3_FORCE_PATH_STYLE:-false}"
     volumes:
       - agentos_artifacts:/var/lib/goagent/artifacts
+    networks:
+      - app_network
+
+  # Optional central LLM hub (Bifrost AI Gateway).
+  # Deliberately internal-only (no public port): external/internal agent
+  # backends on app_network reach it at http://bifrost:8080, while Admin UI
+  # access must be gated behind your private VPN / bastion / authenticated
+  # ingress. Override BIFROST_VERSION to upgrade on a pinned release tag.
+  bifrost:
+    container_name: goagent-bifrost
+    image: "maximhq/bifrost:${BIFROST_VERSION:-v2.9.0}"
+    profiles: ["gateway"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      # One-time setup token for first-boot dashboard admin creation (leave empty
+      # after dashboard auth is enabled).
+      BIFROST_SETUP_TOKEN: "${BIFROST_SETUP_TOKEN:-}"
+    volumes:
+      - bifrost_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - app_network
+
+  # Optional Authorization Center (OpenFGA ReBAC engine).
+  # Internal-only (no published port, playground disabled). Point
+  # OPENFGA_DATASTORE_URI at a dedicated schema/database on managed Postgres
+  # and set OPENFGA_AUTHN_PRESHARED_KEYS to match AUTHZ_OPENFGA_API_TOKEN.
+  openfga:
+    container_name: goagent-openfga
+    image: "openfga/openfga:${OPENFGA_VERSION:-v1.23.1}"
+    profiles: ["authz"]
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      OPENFGA_DATASTORE_ENGINE: "postgres"
+      OPENFGA_DATASTORE_URI: "${OPENFGA_DATASTORE_URI:-}"
+      OPENFGA_AUTHN_METHOD: "${OPENFGA_AUTHN_METHOD:-preshared}"
+      OPENFGA_AUTHN_PRESHARED_KEYS: "${OPENFGA_AUTHN_PRESHARED_KEYS:-}"
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+    command: ["run"]
+    networks:
+      - app_network
+
+  # Optional Pure IM Channel Gateway (Koishi + Satori, zero AI plugins).
+  # Deliberately internal-only (no public port): expose Console (:5140) only
+  # behind VPN / authenticated admin ingress, and route IM webhooks through
+  # your TLS gateway to GoAgent's /v1/agentos/channels/* endpoints.
+  koishi:
+    container_name: goagent-koishi
+    image: "koishijs/koishi:${KOISHI_VERSION:-v1.16.0}"
+    profiles: ["im"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    volumes:
+      - koishi_data:/koishi
     networks:
       - app_network
 
@@ -119,6 +202,8 @@ services:
 
 volumes:
   agentos_artifacts:
+  bifrost_data:
+  koishi_data:
 
 networks:
   app_network:

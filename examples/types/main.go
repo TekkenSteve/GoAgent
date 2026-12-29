@@ -28,7 +28,7 @@ func main() {
 		SystemPrompt: "You are a concise assistant.",
 		UserMessage:  "Summarize AgentOS in one sentence.",
 		RequestedAt:  time.Now().UTC(),
-		Backend:      agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative},
+		Backend:      agentos.BackendRef{Kind: agentos.BackendKindHTTP, Name: "python-soc-agent"},
 		Metadata: map[string]string{
 			"source": "type-example",
 		},

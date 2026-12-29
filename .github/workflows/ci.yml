@@ -94,6 +94,8 @@ jobs:
         run: "make check-import-boundary"
       - name: AgentOS schema freshness
         run: "make check-agentos-plan-schema"
+      - name: Public API surface gate
+        run: "make check-api-surface"
 
   postgres-integration-tests:
     name: runner / tests / postgres integration

@@ -34,7 +34,7 @@ func NewRunBackendIndexRepo(pg *postgres.Postgres) *RunBackendIndexRepo {
 func (r *RunBackendIndexRepo) Bind(ctx context.Context, spec *agentos.RunSpec, status *agentos.RunStatus) error {
 	record := agentosruntime.RunBackendIndexRecordFromRunSpec(spec, status)
 
-	return r.upsert(ctx, &record, true)
+	return r.upsert(ctx, &record)
 }
 
 // BindPlanNode records run backend ownership for a plan node run after validating node ownership.
@@ -44,7 +44,7 @@ func (r *RunBackendIndexRepo) BindPlanNode(ctx context.Context, planID, nodeID s
 		return err
 	}
 
-	return r.upsert(ctx, &record, true)
+	return r.upsert(ctx, &record)
 }
 
 // Resolve returns the backend that owns the given run ID.
@@ -130,7 +130,7 @@ func runBackendIndexRecordFromIdempotencyRow(row *sqlcgen.GetRunBackendIndexById
 	}
 }
 
-func (r *RunBackendIndexRepo) upsert(ctx context.Context, record *entity.RunBackendIndexRecord, requireIdempotencyKey bool) error {
+func (r *RunBackendIndexRepo) upsert(ctx context.Context, record *entity.RunBackendIndexRecord) error {
 	if record == nil {
 		return errRunBackendIndexRecordRequired
 	}
@@ -138,7 +138,7 @@ func (r *RunBackendIndexRepo) upsert(ctx context.Context, record *entity.RunBack
 	normalized := agentosruntime.NormalizeRunBackendIndexRecord(record)
 	record = &normalized
 
-	if err := agentosruntime.ValidateRunBackendIndexRecord(record, requireIdempotencyKey); err != nil {
+	if err := agentosruntime.ValidateRunBackendIndexRecord(record); err != nil {
 		return err
 	}
 
@@ -241,7 +241,7 @@ func (r *RunBackendIndexRepo) validatePlanNodeOwnership(ctx context.Context, rec
 }
 
 func validatePlanNodeOwnershipRecord(record *entity.RunBackendIndexRecord) error {
-	if err := agentosruntime.ValidateRunBackendIndexRecord(record, true); err != nil {
+	if err := agentosruntime.ValidateRunBackendIndexRecord(record); err != nil {
 		return err
 	}
 

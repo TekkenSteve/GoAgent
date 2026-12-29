@@ -1,0 +1,24 @@
+# Minimal zero-AI Koishi + Satori IM gateway starter config.
+#
+# Purpose: pure IM protocol bridge + visual Web Console (:5140) for non-dev
+# operators to add Feishu (lark), DingTalk, WeCom, QQ, Slack, Discord, and
+# Telegram adapters via point-and-click.
+#
+# Deliberately includes ZERO LLM/AI chatbot plugins — GoAgent owns all agent
+# orchestration, group/DM bindings, OpenFGA authorization, and audit trails.
+host: 0.0.0.0
+port: 5140
+maxPort: 5140
+
+plugins:
+  group:console:
+    console: {}
+    dataview: {}
+    logger: {}
+    market: {}
+    status: {}
+  group:storage:
+    database-sqlite:
+      path: data/koishi.db
+  group:satori:
+    server-satori: {}

@@ -113,7 +113,7 @@ func TestRuntimeKeepsActiveRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	runtime := newSweeperTestRuntime(ctx, t, postgresURL, 30*time.Millisecond)
+	runtime := newSweeperTestRuntime(ctx, t, postgresURL, 200*time.Millisecond)
 
 	suffix := fmt.Sprintf("active-%d", time.Now().UnixNano())
 	scope := conversationTestScope{
@@ -127,7 +127,7 @@ func TestRuntimeKeepsActiveRuns(t *testing.T) {
 	// Facts keep arriving, so the lease never expires: the run is slow, not
 	// dead, and abandoning it would cut real work short.
 	for sequence := int64(2); sequence <= 5; sequence++ {
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(70 * time.Millisecond)
 
 		scope.ingest(ctx, t, runtime, sequence, agentos.ConversationEventTextMessageStart, map[string]any{
 			"message_id": fmt.Sprintf("message-%d-%s", sequence, suffix), "role": "assistant",
@@ -287,23 +287,13 @@ func loadRun(ctx context.Context, t *testing.T, runtime *Runtime, runID string) 
 func loadEventBySource(ctx context.Context, t *testing.T, runtime *Runtime, threadID, sourceEventID string) agentos.ConversationEvent {
 	t.Helper()
 
-	rows, err := runtime.pool.Query(ctx, `
-		SELECT event_id, thread_id, run_id, process_id, sequence, source_event_id,
-		       source_sequence, event_type, occurred_at, payload
-		FROM agentos_conversation_events
-		WHERE thread_id = $1 AND source_event_id = $2`, threadID, sourceEventID)
+	event, found, err := eventBySource(ctx, runtime.pool, threadID, sourceEventID)
 	if err != nil {
 		t.Fatalf("load event: %v", err)
 	}
-	defer rows.Close()
 
-	if !rows.Next() {
+	if !found {
 		t.Fatalf("event %s not found on thread %s", sourceEventID, threadID)
-	}
-
-	event, err := scanEvent(rows)
-	if err != nil {
-		t.Fatalf("scan event: %v", err)
 	}
 
 	return event

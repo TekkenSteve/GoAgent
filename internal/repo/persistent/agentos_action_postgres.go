@@ -3,6 +3,7 @@ package persistent
 import (
 	"context"
 	"fmt"
+	"time"
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentos "github.com/TekkenSteve/GoAgent/agentos/process"
@@ -77,15 +78,8 @@ func actionInsertParams(spec *agentos.GovernedActionSpec, status *agentos.Govern
 	}
 }
 
-func (t actionTable) updateRecordStatus(ctx context.Context, scope platformScope, status *agentos.GovernedActionStatus, statusJSON []byte) (int64, error) {
-	return t.queries.UpdateGovernedActionProjection(ctx, sqlcgen.UpdateGovernedActionProjectionParams{
-		LifecycleState: status.LifecycleState,
-		StatusJson:     statusJSON,
-		UpdatedAt:      status.UpdatedAt,
-		ActionID:       scope.RecordID,
-		AccountID:      scope.AccountID,
-		ProjectID:      scope.ProjectID,
-	})
+func (t actionTable) updateRecordStatus(_ context.Context, scope platformScope, _ *agentos.GovernedActionStatus, _ []byte) (int64, error) {
+	return 0, agentosaction.ActionStateConflict(scope.RecordID)
 }
 
 func (t actionTable) claimStatusKey(ctx context.Context, scope platformScope, statusJSON []byte) ([]byte, error) {
@@ -197,28 +191,185 @@ func (r *AgentOSActionRepo) ListActions(ctx context.Context, scope *agentos.Acti
 }
 
 // UpdateActionStatus applies a governed action status update idempotently and returns the resulting status.
-func (r *AgentOSActionRepo) UpdateActionStatus(ctx context.Context, status *agentos.GovernedActionStatus, idempotencyKey string) (agentos.GovernedActionStatus, error) {
-	if err := validatePostgresActionStatus(status, idempotencyKey); err != nil {
+func (r *AgentOSActionRepo) UpdateActionStatus(ctx context.Context, expected, status *agentos.GovernedActionStatus, idempotencyKey string) (agentos.GovernedActionStatus, error) {
+	if err := agentosaction.ValidateActionStatusTransitionInput(expected, status, idempotencyKey); err != nil {
 		return agentos.GovernedActionStatus{}, err
 	}
 
-	return updatePlatformStatus(ctx, r.Postgres, r.table, "AgentOSActionRepo - UpdateActionStatus", status, idempotencyKey)
+	spec, _, exists, err := r.GetAction(ctx, agentos.ActionRef{ActionID: status.ActionID, AccountID: status.AccountID, ProjectID: status.ProjectID})
+	if err != nil {
+		return agentos.GovernedActionStatus{}, err
+	}
+
+	if !exists {
+		return agentos.GovernedActionStatus{}, r.table.notFound(r.table.statusScope(status, idempotencyKey))
+	}
+
+	prepared := normalizePostgresActionStatus(&spec, status)
+
+	statusJSON, err := marshalProcessPlatformJSON("action CAS status", &prepared)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, err
+	}
+
+	expectedJSON, err := marshalProcessPlatformJSON("action CAS expected", expected)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, err
+	}
+
+	scope := r.table.statusScope(status, idempotencyKey)
+
+	return applyPlatformClaim(ctx, r.Postgres, "action CAS",
+		func(ctx context.Context, tx pgx.Tx) (bool, agentos.GovernedActionStatus, error) {
+			return claimPlatformStatus(ctx, r.table.withTx(tx), "action CAS", scope, statusJSON)
+		},
+		func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := r.table.queries.WithTx(tx).LockGovernedActionProjection(ctx, sqlcgen.LockGovernedActionProjectionParams{ActionID: scope.RecordID, AccountID: scope.AccountID, ProjectID: scope.ProjectID}); err != nil {
+				return fmt.Errorf("action CAS lock: %w", err)
+			}
+
+			rows, err := r.table.queries.WithTx(tx).CompareAndSwapGovernedActionProjection(ctx, sqlcgen.CompareAndSwapGovernedActionProjectionParams{
+				ActionID: scope.RecordID, AccountID: scope.AccountID, ProjectID: scope.ProjectID,
+				LifecycleState: prepared.LifecycleState, StatusJson: statusJSON, UpdatedAt: prepared.UpdatedAt,
+				ExpectedStatus: expectedJSON, ResolveApproval: expected.ApprovalState == agentos.ActionApprovalPending && prepared.ApprovalState != agentos.ActionApprovalPending,
+			})
+			if err != nil {
+				return fmt.Errorf("action CAS update: %w", err)
+			}
+
+			if rows == 0 {
+				return agentosaction.ActionStateConflict(status.ActionID)
+			}
+
+			return nil
+		})
 }
 
-func validatePostgresActionStatus(status *agentos.GovernedActionStatus, idempotencyKey string) error {
-	if status == nil {
-		return fmt.Errorf("%w: action status is required", agentoscore.ErrInvalidGovernedAction)
+// ReplayActionStatus returns the status a prior idempotent update recorded.
+// The claim-table read is tenant-scoped by the key it looks up, so a key
+// found under another tenant's action answers as not-a-replay.
+func (r *AgentOSActionRepo) ReplayActionStatus(ctx context.Context, ref agentos.ActionRef, idempotencyKey string) (agentos.GovernedActionStatus, bool, error) {
+	if err := agentos.ValidateActionRef(ref); err != nil {
+		return agentos.GovernedActionStatus{}, false, err
 	}
 
 	if idempotencyKey == "" {
-		return fmt.Errorf("%w: action status idempotency key is required", agentoscore.ErrInvalidGovernedAction)
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("%w: replay idempotency key is required", agentoscore.ErrInvalidGovernedAction)
 	}
 
-	if status.ActionID == "" || status.AccountID == "" || status.ProjectID == "" {
-		return fmt.Errorf("%w: action status scope is required", agentoscore.ErrInvalidGovernedAction)
+	storedJSON, err := r.table.readStatusKey(ctx, platformScope{
+		RecordID:       ref.ActionID,
+		AccountID:      ref.AccountID,
+		ProjectID:      ref.ProjectID,
+		IdempotencyKey: idempotencyKey,
+	})
+	if missingRow(err) {
+		return agentos.GovernedActionStatus{}, false, nil
 	}
 
-	return nil
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("AgentOSActionRepo - ReplayActionStatus: %w", err)
+	}
+
+	replayed, err := decodeProcessPlatformJSON[agentos.GovernedActionStatus]("AgentOSActionRepo - ReplayActionStatus", storedJSON)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	return replayed, true, nil
+}
+
+// ListActionsApprovalExpired returns actions still waiting for approval past
+// their configured deadline, across tenants: the expiry sweep is a system
+// concern, not a tenant query.
+func (r *AgentOSActionRepo) ListActionsApprovalExpired(ctx context.Context, now time.Time) ([]agentosaction.ExpiredApproval, error) {
+	rows, err := r.table.queries.ListGovernedActionsApprovalExpired(ctx, sqlcgen.ListGovernedActionsApprovalExpiredParams{
+		UpdatedAt: now,
+		Limit:     actionExpirySweepLimit,
+	})
+
+	return listRecords("AgentOSActionRepo - ListActionsApprovalExpired", rows, err, func(row *sqlcgen.ListGovernedActionsApprovalExpiredRow) (agentosaction.ExpiredApproval, error) {
+		spec, err := decodeProcessPlatformJSON[agentos.GovernedActionSpec]("AgentOSActionRepo - ListActionsApprovalExpired spec", row.SpecJson)
+		if err != nil {
+			return agentosaction.ExpiredApproval{}, err
+		}
+
+		status, err := decodeProcessPlatformJSON[agentos.GovernedActionStatus]("AgentOSActionRepo - ListActionsApprovalExpired status", row.StatusJson)
+		if err != nil {
+			return agentosaction.ExpiredApproval{}, err
+		}
+
+		return agentosaction.ExpiredApproval{Spec: spec, Status: status}, nil
+	})
+}
+
+// actionExpirySweepLimit bounds one sweep batch: expiry runs repeatedly, so a
+// bound keeps each pass short instead of holding a long cross-tenant query.
+
+const actionExpirySweepLimit = 500
+
+// ExpireApproval cancels one expired action conditionally. The transition is
+// claimed under its stable key first, then applied only while the action
+// still waits for approval past its deadline; a claim whose precondition
+// vanished rolls back with the transaction, so a concurrent human decision
+// always wins and reports applied=false here.
+func (r *AgentOSActionRepo) ExpireApproval(
+	ctx context.Context,
+	spec *agentos.GovernedActionSpec,
+	expected, status *agentos.GovernedActionStatus,
+	idempotencyKey string,
+) (agentos.GovernedActionStatus, bool, error) {
+	if err := agentosaction.ValidateActionStatusTransitionInput(expected, status, idempotencyKey); err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	if spec == nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("%w: expiry spec is required", agentoscore.ErrInvalidGovernedAction)
+	}
+
+	scope := r.table.statusScope(status, idempotencyKey)
+
+	statusJSON, err := marshalProcessPlatformJSON("AgentOSActionRepo - ExpireApproval", status)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("AgentOSActionRepo - ExpireApproval - begin: %w", err)
+	}
+
+	defer func() {
+		errcheckIgnore(tx.Rollback(ctx))
+	}()
+
+	claimed, claimedStatus, err := claimPlatformStatus(ctx, r.table.withTx(tx), "AgentOSActionRepo - ExpireApproval", scope, statusJSON)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, err
+	}
+
+	if !claimed {
+		// A prior sweep applied this expiry under the same key: its stored
+		// status is the answer.
+		return claimedStatus, true, nil
+	}
+
+	applied, err := r.expireApprovalCAS(ctx, tx, scope, expected, status, statusJSON)
+	if err != nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("AgentOSActionRepo - ExpireApproval - update: %w", err)
+	}
+
+	if applied == 0 {
+		// The precondition no longer held — a human decision landed first.
+		// Rolling back discards the claim so a later sweep can retry cleanly.
+		return agentos.GovernedActionStatus{}, false, nil
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return agentos.GovernedActionStatus{}, false, fmt.Errorf("AgentOSActionRepo - ExpireApproval - commit: %w", err)
+	}
+
+	return normalizePostgresActionStatus(spec, status), true, nil
 }
 
 // actionListParams turns a scope into the generated list bindings: every
@@ -250,3 +401,15 @@ func normalizePostgresActionStatus(spec *agentos.GovernedActionSpec, status *age
 }
 
 var _ agentosaction.Store = (*AgentOSActionRepo)(nil)
+
+func (r *AgentOSActionRepo) expireApprovalCAS(ctx context.Context, tx pgx.Tx, scope platformScope, expected, status *agentos.GovernedActionStatus, statusJSON []byte) (int64, error) {
+	expectedJSON, err := marshalProcessPlatformJSON("action expiry expected", expected)
+	if err != nil {
+		return 0, err
+	}
+
+	return r.table.queries.WithTx(tx).ExpireGovernedApproval(ctx, sqlcgen.ExpireGovernedApprovalParams{
+		ActionID: scope.RecordID, AccountID: scope.AccountID, ProjectID: scope.ProjectID, ExpectedStatus: expectedJSON,
+		LifecycleState: status.LifecycleState, StatusJson: statusJSON, UpdatedAt: status.UpdatedAt,
+	})
+}

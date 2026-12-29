@@ -9,6 +9,7 @@
 INSERT INTO agentos_run_events (
     run_id,
     sequence,
+    account_id,
     event_id,
     event_type,
     thread_id,
@@ -19,6 +20,11 @@ INSERT INTO agentos_run_events (
 ) VALUES (
     sqlc.arg(run_id),
     sqlc.arg(sequence),
+    COALESCE(
+        NULLIF(sqlc.arg(account_id)::text, ''),
+        (SELECT b.account_id FROM run_backend_index b WHERE b.run_id = sqlc.arg(run_id)),
+        ''
+    ),
     sqlc.arg(event_id),
     sqlc.arg(event_type),
     sqlc.arg(thread_id),
@@ -34,8 +40,16 @@ ON CONFLICT (run_id, sequence) DO NOTHING;
 -- the conflict clause keeps a replayed append from queueing a fact that is
 -- already queued or already published.
 -- name: EnqueueRunEventOutbox :exec
-INSERT INTO agentos_run_event_outbox (run_id, sequence)
-VALUES (sqlc.arg(run_id), sqlc.arg(sequence))
+INSERT INTO agentos_run_event_outbox (run_id, sequence, account_id)
+VALUES (
+    sqlc.arg(run_id),
+    sqlc.arg(sequence),
+    COALESCE(
+        NULLIF(sqlc.arg(account_id)::text, ''),
+        (SELECT b.account_id FROM run_backend_index b WHERE b.run_id = sqlc.arg(run_id)),
+        ''
+    )
+)
 ON CONFLICT (run_id, sequence) DO NOTHING;
 
 -- ClaimRunOutboxFacts claims a batch and reads the fact each claimed row
@@ -75,7 +89,7 @@ WHERE o.run_id = ready.run_id AND o.sequence = ready.sequence
   AND e.run_id = ready.run_id AND e.sequence = ready.sequence
 RETURNING o.attempts, e.event_id, e.event_type, e.run_id, e.thread_id, e.process_id,
           e.source, e.sequence, e.occurred_at, e.payload,
-          COALESCE(b.account_id, '') AS account_id,
+          COALESCE(NULLIF(e.account_id, ''), b.account_id, '') AS account_id,
           COALESCE(b.project_id, '') AS project_id;
 
 -- MarkRunOutboxPublished drops the rows whose publish succeeded. There is no

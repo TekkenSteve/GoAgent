@@ -1,23 +1,32 @@
 version: "2"
 sql:
   - engine: "postgresql"
-    # The whole migration history models the schema: every new migration is
-    # automatically in scope, so a query touching a column no migration
-    # defines fails at generate time, not in production.
-    schema: "migrations"
+    # Each GoAgent module owns an independent migration directory under migrations/.
+    schema:
+      - "migrations/control"
+      - "migrations/governance"
+      - "migrations/conversation"
+      - "migrations/metering"
+      - "migrations/catalog"
+      - "migrations/channel"
+      - "migrations/rls"
     queries:
       - "internal/repo/persistent/queries/run_outbox.sql"
       - "internal/repo/persistent/queries/conversation_outbox.sql"
-      - "internal/repo/persistent/queries/billing.sql"
+      - "internal/repo/persistent/queries/usage_fact.sql"
+      - "internal/repo/persistent/queries/mcp_profile.sql"
+      - "internal/repo/persistent/queries/skill_hub.sql"
+      - "internal/repo/persistent/queries/channel.sql"
       - "internal/repo/persistent/queries/run_backend_index.sql"
+      - "internal/repo/persistent/queries/run_attempt.sql"
+      - "internal/repo/persistent/queries/run_command.sql"
+      - "internal/repo/persistent/queries/run_dispatch_outbox.sql"
       - "internal/repo/persistent/queries/capability_catalog.sql"
       - "internal/repo/persistent/queries/artifact_schema_catalog.sql"
       - "internal/repo/persistent/queries/workset.sql"
       - "internal/repo/persistent/queries/action.sql"
       - "internal/repo/persistent/queries/ledger.sql"
       - "internal/repo/persistent/queries/artifact.sql"
-      - "internal/repo/persistent/queries/template.sql"
-      - "internal/repo/persistent/queries/agent.sql"
       - "internal/repo/persistent/queries/process.sql"
       - "internal/repo/persistent/queries/plan.sql"
     gen:
@@ -46,3 +55,33 @@ sql:
             go_type: "string"
           - db_type: "uuid"
             go_type: "string"
+
+  - engine: "postgresql"
+    schema:
+      - "migrations/conversation"
+    queries:
+      - "agentos/conversation/queries"
+    gen:
+      go:
+        package: "convsql"
+        out: "agentos/conversation/internal/convsql"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: "pg_catalog.timestamptz"
+            go_type: "time.Time"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "pg_catalog.timestamptz"
+            nullable: true
+            go_type:
+              import: "time"
+              type: "Time"
+              pointer: true
+          - db_type: "timestamptz"
+            nullable: true
+            go_type:
+              import: "time"
+              type: "Time"
+              pointer: true

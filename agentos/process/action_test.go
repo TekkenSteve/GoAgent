@@ -144,6 +144,18 @@ func TestValidateActionScopeRequiresTenantScope(t *testing.T) {
 	}
 }
 
+func TestValidateGovernedActionSpecRejectsNegativeApprovalTimeout(t *testing.T) {
+	t.Parallel()
+
+	spec := validGovernedActionSpec()
+	spec.ApprovalTimeoutSeconds = -1
+
+	err := ValidateGovernedActionSpec(&spec)
+	if !errors.Is(err, core.ErrInvalidGovernedAction) {
+		t.Fatalf("ValidateGovernedActionSpec error = %v, want core.ErrInvalidGovernedAction", err)
+	}
+}
+
 func validGovernedActionSpec() GovernedActionSpec {
 	return GovernedActionSpec{
 		ActionID:       "action-1",

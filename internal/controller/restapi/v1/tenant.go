@@ -26,6 +26,20 @@ import (
 // on success, so an error-returning helper would let a caller continue with an
 // empty tenant — the exact silent failure this guard exists to prevent.
 func (r *V1) tenantFromRequest(ctx *fiber.Ctx, projectID string, action agentoscore.Action, objectKind string) (agentoscore.TenantScope, bool) {
+	_, scope, ok := r.tenantObjectFromRequest(ctx, projectID, action, objectKind, strings.TrimSpace(projectID))
+
+	return scope, ok
+}
+
+// tenantObjectFromRequest resolves the authenticated principal and tenant scope
+// and authorizes an explicit (principal, action, objectKind:objectID) decision.
+func (r *V1) tenantObjectFromRequest(
+	ctx *fiber.Ctx,
+	projectID string,
+	action agentoscore.Action,
+	objectKind string,
+	objectID string,
+) (agentoscore.Principal, agentoscore.TenantScope, bool) {
 	principal, ok := middleware.PrincipalFromCtx(ctx)
 	if !ok {
 		// Reaching this means the route was mounted without RequireAuth in
@@ -33,21 +47,21 @@ func (r *V1) tenantFromRequest(ctx *fiber.Ctx, projectID string, action agentosc
 		// served with an empty tenant.
 		writeError(ctx, http.StatusUnauthorized, "authentication required")
 
-		return agentoscore.TenantScope{}, false
+		return agentoscore.Principal{}, agentoscore.TenantScope{}, false
 	}
 
 	scope, err := principal.Tenant(strings.TrimSpace(projectID))
 	if err != nil {
 		writeError(ctx, http.StatusBadRequest, "project_id is required")
 
-		return agentoscore.TenantScope{}, false
+		return agentoscore.Principal{}, agentoscore.TenantScope{}, false
 	}
 
-	if !r.authorize(ctx, principal, action, objectKind, scope) {
-		return agentoscore.TenantScope{}, false
+	if !r.authorizeObject(ctx, principal, action, objectKind, objectID, scope) {
+		return agentoscore.Principal{}, agentoscore.TenantScope{}, false
 	}
 
-	return scope, true
+	return principal, scope, true
 }
 
 // runActorFromRequest resolves the caller and the run reference for an
@@ -78,10 +92,17 @@ func (r *V1) runActorFromRequest(ctx *fiber.Ctx) (agentoscore.Principal, agentos
 	return principal, ref, true
 }
 
-// authorize consults the authorization port for one (principal, action,
-// object) decision, writing the response and reporting false on denial.
-func (r *V1) authorize(ctx *fiber.Ctx, principal agentoscore.Principal, action agentoscore.Action, objectKind string, scope agentoscore.TenantScope) bool {
-	object, err := agentoscore.NewObjectRef(objectKind, scope.ProjectID, scope)
+// authorizeObject consults the authorization port for one (principal, action,
+// objectKind:objectID) decision, writing the response and reporting false on denial.
+func (r *V1) authorizeObject(
+	ctx *fiber.Ctx,
+	principal agentoscore.Principal,
+	action agentoscore.Action,
+	objectKind string,
+	objectID string,
+	scope agentoscore.TenantScope,
+) bool {
+	object, err := agentoscore.NewObjectRef(objectKind, objectID, scope)
 	if err != nil {
 		writeError(ctx, http.StatusBadRequest, "invalid request scope")
 
@@ -108,6 +129,28 @@ func (r *V1) authorize(ctx *fiber.Ctx, principal agentoscore.Principal, action a
 	writeError(ctx, http.StatusServiceUnavailable, "authorization unavailable")
 
 	return false
+}
+
+func (r *V1) deleteTenantObject(
+	ctx *fiber.Ctx,
+	paramName string,
+	action agentoscore.Action,
+	objectKind string,
+	del func(accountID, projectID, objectID string) error,
+	mapErr func(*fiber.Ctx, error) error,
+) error {
+	objectID := strings.TrimSpace(ctx.Params(paramName))
+
+	_, scope, ok := r.tenantObjectFromRequest(ctx, ctx.Query("project_id"), action, objectKind, objectID)
+	if !ok {
+		return nil
+	}
+
+	if err := del(scope.AccountID, scope.ProjectID, objectID); err != nil {
+		return mapErr(ctx, err)
+	}
+
+	return ctx.SendStatus(http.StatusNoContent)
 }
 
 // writeError answers the request with an error payload and no error return.

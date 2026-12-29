@@ -10,8 +10,8 @@ import (
 
 	agentos "github.com/TekkenSteve/GoAgent/agentos/control"
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
+	artifactblob "github.com/TekkenSteve/GoAgent/internal/adapter/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
-	artifactblob "github.com/TekkenSteve/GoAgent/internal/repo/artifact"
 	"github.com/TekkenSteve/GoAgent/internal/repo/persistent/sqlcgen"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosplan"
 	"github.com/jackc/pgx/v5"

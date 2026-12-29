@@ -79,6 +79,7 @@ ON CONFLICT (plan_id) DO UPDATE SET
 INSERT INTO plan_nodes (
     plan_id,
     node_id,
+    account_id,
     run_id,
     backend_kind,
     backend_name,
@@ -87,8 +88,9 @@ INSERT INTO plan_nodes (
     attempts,
     reason,
     status_json
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (plan_id, node_id) DO UPDATE SET
+    account_id = EXCLUDED.account_id,
     run_id = EXCLUDED.run_id,
     backend_kind = EXCLUDED.backend_kind,
     backend_name = EXCLUDED.backend_name,
@@ -357,8 +359,9 @@ WHERE (COALESCE(cardinality(sqlc.arg(statuses)::text[]), 0) = 0
 ORDER BY updated_at ASC, command_id ASC
 LIMIT sqlc.narg(row_limit)::bigint;
 
--- UpdatePlanCommandStatus writes a command's lifecycle state and returns the
--- stored row; the tenant-scoped idempotency key identifies it.
+-- UpdatePlanCommandStatus transitions a command's lifecycle state using an
+-- optimistic CAS predicate on expected_status so concurrent writers cannot
+-- race past terminal states without relying on PL/pgSQL state-machine triggers.
 -- name: UpdatePlanCommandStatus :one
 UPDATE plan_commands
 SET status = $1,
@@ -368,6 +371,7 @@ WHERE plan_id = $4
   AND account_id = $5
   AND project_id = $6
   AND idempotency_key = $7
+  AND status = sqlc.arg(expected_status)::text
 RETURNING command_id,
           plan_id,
           actor_id,
@@ -474,3 +478,6 @@ LEFT JOIN run_backend_index r
    AND r.project_id = $5
 WHERE n.plan_id = $1
   AND n.node_id = $2;
+
+-- name: LockAuditChainTenant :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);

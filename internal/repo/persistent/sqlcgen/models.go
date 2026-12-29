@@ -64,6 +64,7 @@ type AgentosConversationDeferredProjection struct {
 	EventType string
 	Attempts  int32
 	CreatedAt time.Time
+	AccountID string
 }
 
 type AgentosConversationEvent struct {
@@ -77,6 +78,7 @@ type AgentosConversationEvent struct {
 	EventType      string
 	OccurredAt     time.Time
 	Payload        []byte
+	AccountID      string
 }
 
 type AgentosConversationEventOutbox struct {
@@ -86,6 +88,7 @@ type AgentosConversationEventOutbox struct {
 	AvailableAt time.Time
 	LastError   string
 	CreatedAt   time.Time
+	AccountID   string
 }
 
 type AgentosConversationRun struct {
@@ -121,6 +124,7 @@ type AgentosMessage struct {
 	Metadata    []byte
 	CreatedAt   time.Time
 	CompletedAt pgtype.Timestamptz
+	AccountID   string
 }
 
 type AgentosRunEvent struct {
@@ -134,6 +138,7 @@ type AgentosRunEvent struct {
 	OccurredAt time.Time
 	Payload    []byte
 	CreatedAt  time.Time
+	AccountID  string
 }
 
 type AgentosRunEventOutbox struct {
@@ -143,6 +148,7 @@ type AgentosRunEventOutbox struct {
 	AvailableAt time.Time
 	LastError   string
 	CreatedAt   time.Time
+	AccountID   string
 }
 
 type AgentosThread struct {
@@ -200,22 +206,73 @@ type AuditLog struct {
 	RowHash        string
 }
 
-type CreditAccount struct {
-	AccountID string
-	Balance   float64
-	Currency  string
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+type ChannelAuditEvent struct {
+	EventID        string
+	AccountID      string
+	ProjectID      string
+	InstanceID     string
+	BindingID      string
+	Platform       string
+	ChatScope      string
+	ExternalChatID string
+	ExternalUserID string
+	EventKind      string
+	Decision       string
+	Reason         string
+	RunID          string
+	ActionID       string
+	Metadata       []byte
+	CreatedAt      time.Time
 }
 
-type CreditLedger struct {
-	ID          int64
-	AccountID   string
-	Amount      float64
-	Type        string
-	Description string
-	CreatedAt   time.Time
+type ChannelBinding struct {
+	BindingID         string
+	AccountID         string
+	ProjectID         string
+	InstanceID        string
+	ChatScope         string
+	ExternalChatID    string
+	TriggerMode       string
+	TriggerPrefix     string
+	AllowedUserIds    []byte
+	TargetBackendKind string
+	TargetBackendName string
+	AgentID           string
+	ModelRef          string
+	McpProfileID      string
+	SystemPrompt      string
+	Enabled           bool
+	Metadata          []byte
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type ChannelInstance struct {
+	InstanceID      string
+	AccountID       string
+	ProjectID       string
+	Platform        string
+	BotName         string
+	GatewayKind     string
+	GatewayEndpoint string
+	ExternalBotID   string
+	RateLimitRpm    int32
+	Enabled         bool
+	Metadata        []byte
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type ChannelThreadLink struct {
+	LinkID           string
+	AccountID        string
+	ProjectID        string
+	InstanceID       string
+	ExternalChatID   string
+	ExternalThreadID string
+	ThreadID         string
+	ActiveRunID      string
+	UpdatedAt        time.Time
 }
 
 type GovernedAction struct {
@@ -257,6 +314,23 @@ type LedgerEntry struct {
 	EntryJson      []byte
 	OccurredAt     pgtype.Timestamptz
 	CreatedAt      time.Time
+}
+
+type McpProfile struct {
+	ProfileID             string
+	AccountID             string
+	ProjectID             string
+	Name                  string
+	Description           string
+	GatewayKind           string
+	GatewayEndpoint       string
+	VirtualKeyRef         string
+	AllowedTools          []byte
+	ApprovalRequiredTools []byte
+	Metadata              []byte
+	Enabled               bool
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 type Plan struct {
@@ -348,6 +422,7 @@ type PlanNode struct {
 	StatusJson     []byte
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	AccountID      string
 }
 
 type Process struct {
@@ -393,6 +468,20 @@ type ProcessStatusUpdate struct {
 	CreatedAt      time.Time
 }
 
+type RunAttempt struct {
+	AttemptID     string
+	RunID         string
+	AccountID     string
+	ProjectID     string
+	BackendKind   string
+	BackendName   string
+	DispatchState string
+	BackendTaskID string
+	DispatchedAt  time.Time
+	ReceiptAt     pgtype.Timestamptz
+	UpdatedAt     time.Time
+}
+
 type RunBackendIndex struct {
 	RunID          string
 	PlanID         pgtype.Text
@@ -408,17 +497,100 @@ type RunBackendIndex struct {
 	UpdatedAt      time.Time
 }
 
-type UsageRecord struct {
-	ID               int64
-	RecordID         string
-	RunID            string
-	AccountID        string
-	ModelID          string
-	PromptTokens     int32
-	CompletionTokens int32
-	TotalTokens      int32
-	Cost             float64
-	CreatedAt        time.Time
+type RunCommand struct {
+	CommandID      string
+	RunID          string
+	AccountID      string
+	ProjectID      string
+	Operation      string
+	State          string
+	IdempotencyKey string
+	Reason         string
+	ActorID        string
+	RequestedAt    time.Time
+	DeliveredAt    pgtype.Timestamptz
+	SettledAt      pgtype.Timestamptz
+	UpdatedAt      time.Time
+}
+
+type RunDispatchOutbox struct {
+	RunID       string
+	AccountID   string
+	ProjectID   string
+	Spec        []byte
+	Attempts    int32
+	LastError   string
+	AvailableAt time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type SkillBinding struct {
+	BindingID       string
+	Scope           string
+	AccountID       string
+	ProjectID       string
+	OwnerUserID     string
+	TargetBackend   string
+	SkillID         string
+	PinnedVersion   string
+	PreviousVersion string
+	Enabled         bool
+	UpdatedAt       time.Time
+}
+
+type SkillPackage struct {
+	SkillID       string
+	Slug          string
+	Name          string
+	Description   string
+	Scope         string
+	AccountID     string
+	ProjectID     string
+	OwnerUserID   string
+	Source        string
+	LatestVersion string
+	Enabled       bool
+	Metadata      []byte
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type SkillVersion struct {
+	VersionID           string
+	SkillID             string
+	Scope               string
+	AccountID           string
+	Version             string
+	ContentSha256       string
+	BlobUri             string
+	SizeBytes           int64
+	Encrypted           bool
+	InstructionsSummary string
+	ManifestJson        []byte
+	PublishedBy         string
+	CreatedAt           time.Time
+}
+
+type UsageFact struct {
+	AccountID         string
+	FactID            string
+	ProjectID         string
+	RunID             string
+	PlanID            string
+	NodeID            string
+	OperationID       string
+	InvocationID      string
+	Provider          string
+	Model             string
+	ProviderRequestID string
+	RawUsage          []byte
+	RawCostDecimal    string
+	PriceVersion      string
+	PricingState      string
+	AmountNanoUsd     pgtype.Int8
+	PayloadDigest     string
+	RecordedAt        time.Time
 }
 
 type WorkflowTemplate struct {

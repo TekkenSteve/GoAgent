@@ -9,8 +9,9 @@ import (
 
 // ContinuationSnapshot is deterministic input for RunPlan continuation policy.
 type ContinuationSnapshot struct {
-	AppliedTransitions int32
-	HistoryEvents      int
+	AppliedTransitions     int32
+	HistoryEvents          int
+	ContinueAsNewSuggested bool
 }
 
 // IterationSnapshot is deterministic input for RunPlan loop guard policy.
@@ -43,6 +44,10 @@ func EvaluateContinuationPolicy(policy agentos.PlanPolicy, snapshot Continuation
 		return ContinuationDecision{ShouldContinue: true, Reason: "max_history_events"}
 	}
 
+	if snapshot.ContinueAsNewSuggested {
+		return ContinuationDecision{ShouldContinue: true, Reason: "server_suggested"}
+	}
+
 	return ContinuationDecision{}
 }
 
@@ -56,13 +61,23 @@ func EvaluateIterationPolicy(policy agentos.PlanPolicy, snapshot IterationSnapsh
 }
 
 // BudgetExceeded reports whether a plan has spent beyond its configured budget.
+// Either axis trips on its own: tokens when TokenBudget is set, money when
+// BudgetCents is set.
 func BudgetExceeded(policy agentos.PlanPolicy, usage agentos.PlanBudgetUsage) bool {
+	if policy.TokenBudget > 0 && usage.SpentTokens > policy.TokenBudget {
+		return true
+	}
+
 	return policy.BudgetCents > 0 && usage.SpentCents > policy.BudgetCents
 }
 
 // BudgetExceededReason returns a stable public failure reason for budget guard
-// failures.
+// failures, naming the axis that tripped.
 func BudgetExceededReason(policy agentos.PlanPolicy, usage agentos.PlanBudgetUsage) string {
+	if policy.TokenBudget > 0 && usage.SpentTokens > policy.TokenBudget {
+		return fmt.Sprintf("plan budget exceeded: spent %d tokens exceeds budget %d tokens", usage.SpentTokens, policy.TokenBudget)
+	}
+
 	return fmt.Sprintf("plan budget exceeded: spent %d cents exceeds budget %d cents", usage.SpentCents, policy.BudgetCents)
 }
 

@@ -15,6 +15,7 @@ import (
 const (
 	Plan1    = "plan-1"
 	Node1    = "node-1"
+	Run1     = "run-1"
 	Expanded = "expanded"
 )
 
@@ -50,7 +51,7 @@ func TestPlanActivitiesStartStatusControl(t *testing.T) {
 		t.Fatalf("unexpected start: %#v %#v", started, runtime.started)
 	}
 
-	status, err := activities.StatusPlanNodeActivity(context.Background(), statusPlanNodeInput{RunID: "run-1"})
+	status, err := activities.StatusPlanNodeActivity(context.Background(), statusPlanNodeInput{planNodeRunTarget: planNodeRunTarget{RunID: "run-1"}})
 	if err != nil {
 		t.Fatalf("StatusPlanNodeActivity: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestPlanActivitiesStartStatusControl(t *testing.T) {
 		t.Fatalf("status = %#v", status)
 	}
 
-	if err := activities.ControlPlanNodeActivity(context.Background(), &controlPlanNodeInput{RunID: "run-1", Control: agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}}); err != nil {
+	if err := activities.ControlPlanNodeActivity(context.Background(), &controlPlanNodeInput{planNodeRunTarget: planNodeRunTarget{RunID: "run-1"}, Control: agentoscore.ControlRequest{Operation: agentoscore.ControlCancel}}); err != nil {
 		t.Fatalf("ControlPlanNodeActivity: %v", err)
 	}
 
@@ -959,10 +960,18 @@ func (r *fakePlanRuntime) Status(context.Context, agentos.RunRef) (agentos.RunSt
 	return agentos.RunStatus{RunID: "run-1", LifecycleState: "completed", UpdatedAt: time.Now()}, nil
 }
 
-func (r *fakePlanRuntime) Control(_ context.Context, _ agentos.RunRef, control *agentoscore.ControlRequest) error {
+func (r *fakePlanRuntime) Control(_ context.Context, _ agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
 	r.control = control.Operation
 
-	return nil
+	return &agentos.RunCommand{State: agentos.CommandDelivered}, nil
+}
+
+func (r *fakePlanRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
+}
+
+func (r *fakePlanRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *fakePlanRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {

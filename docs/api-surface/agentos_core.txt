@@ -1,0 +1,664 @@
+# github.com/TekkenSteve/GoAgent/agentos/core — exported surface snapshot
+# Regenerate with `make api-surface`. Do not edit by hand.
+
+// constants
+
+// Common control-plane actions. Domain distributions are expected to define
+// their own alongside these rather than extend the list in core.
+const (
+	ActionRunStart      Action = "run:start"
+	ActionRunSignal     Action = "run:signal"
+	ActionRunControl    Action = "run:control"
+	ActionRunRead       Action = "run:read"
+	ActionPlanRead      Action = "plan:read"
+	ActionPlanControl   Action = "plan:control"
+	ActionProcessRead   Action = "process:read"
+	ActionProcessWrite  Action = "process:write"
+	ActionWorksetRead   Action = "workset:read"
+	ActionWorksetWrite  Action = "workset:write"
+	ActionLedgerRead    Action = "ledger:read"
+	ActionLedgerWrite   Action = "ledger:write"
+	ActionActionRead    Action = "action:read"
+	ActionActionWrite   Action = "action:write"
+	ActionActionApprove Action = "action:approve"
+	// ActionToolExecute is a run executing a tool. A tool call is an act of
+	// the run, so it is authorized like any other object the run touches.
+	ActionToolExecute Action = "tool:execute"
+)
+const (
+	// ArtifactKindObject marks a generic structured object artifact.
+	ArtifactKindObject ArtifactKind = "object"
+	// ArtifactKindText marks a plain text artifact.
+	ArtifactKindText ArtifactKind = "text"
+	// ArtifactKindFile marks a file artifact.
+	ArtifactKindFile ArtifactKind = "file"
+	// ArtifactKindPatch marks a patch artifact.
+	ArtifactKindPatch ArtifactKind = "patch"
+	// ArtifactKindReport marks a report artifact.
+	ArtifactKindReport ArtifactKind = "report"
+	// ArtifactKindReference marks a reference artifact.
+	ArtifactKindReference ArtifactKind = "reference"
+	// ArtifactKindPlanDelta marks a plan delta artifact.
+	ArtifactKindPlanDelta ArtifactKind = "plan_delta"
+)
+const (
+	// ControlPause requests that a run pause its active work.
+	ControlPause ControlOperation = "pause"
+	// ControlResume requests that a run resume its paused work.
+	ControlResume ControlOperation = "resume"
+	// ControlCancel requests that a run cancel its active work.
+	ControlCancel ControlOperation = "cancel"
+)
+const (
+	// EventRunStarted is emitted when a run starts.
+	EventRunStarted EventType = "run.started"
+	// EventRunCompleted is emitted when a run completes successfully.
+	EventRunCompleted EventType = "run.completed"
+	// EventRunFailed is emitted when a run fails.
+	EventRunFailed EventType = "run.failed"
+	// EventRunCanceled is emitted when a run is canceled.
+	EventRunCanceled EventType = "run.canceled"
+	// EventRunPaused is emitted when a run pauses.
+	EventRunPaused EventType = "run.paused"
+	// EventRunResumed is emitted when a run resumes.
+	EventRunResumed EventType = "run.resumed"
+	// EventAgentStepStarted is emitted when an agent step starts.
+	EventAgentStepStarted EventType = "agent.step.started"
+	// EventAgentStepCompleted is emitted when an agent step completes.
+	EventAgentStepCompleted EventType = "agent.step.completed"
+	// EventAgentStepFailed is emitted when an agent step fails.
+	EventAgentStepFailed EventType = "agent.step.failed"
+	// EventAgentMessageDelta is emitted for each message delta produced by an agent.
+	EventAgentMessageDelta EventType = "agent.message.delta"
+	// EventAgentMessageCompleted is emitted when an agent message completes.
+	EventAgentMessageCompleted EventType = "agent.message.completed"
+	// EventToolCallStarted is emitted when a tool call starts.
+	EventToolCallStarted EventType = "tool.call.started"
+	// EventToolCallDelta is emitted for each tool call delta.
+	EventToolCallDelta EventType = "tool.call.delta"
+	// EventToolCallCompleted is emitted when a tool call completes.
+	EventToolCallCompleted EventType = "tool.call.completed"
+	// EventToolCallFailed is emitted when a tool call fails.
+	EventToolCallFailed EventType = "tool.call.failed"
+	// EventApprovalRequested is emitted when an approval is requested.
+	EventApprovalRequested EventType = "approval.requested"
+	// EventApprovalResolved is emitted when a pending approval is resolved.
+	EventApprovalResolved EventType = "approval.resolved"
+	// EventUsageReported is emitted when usage is reported.
+	EventUsageReported EventType = "usage.reported"
+	// EventCheckpointCreated is emitted when a checkpoint is created.
+	EventCheckpointCreated EventType = "checkpoint.created"
+	// EventArtifactCreated is emitted when an artifact is created.
+	EventArtifactCreated EventType = "artifact.created"
+	// EventNodeInputResolved is emitted when a node input is resolved.
+	EventNodeInputResolved EventType = "node.input.resolved"
+	// EventNodeOutputPublished is emitted when a node output is published.
+	EventNodeOutputPublished EventType = "node.output.published"
+	// EventCapabilitySelected is emitted when a capability is selected.
+	EventCapabilitySelected EventType = "capability.selected"
+	// EventConditionEvaluated is emitted when a condition is evaluated.
+	EventConditionEvaluated EventType = "condition.evaluated"
+	// EventPlanStarted is emitted when a plan starts.
+	EventPlanStarted EventType = "plan.started"
+	// EventPlanBlocked is emitted when a plan blocks waiting for input.
+	EventPlanBlocked EventType = "plan.blocked"
+	// EventPlanExpanded is emitted when a plan is expanded.
+	EventPlanExpanded EventType = "plan.expanded"
+	// EventPlanApproved is emitted when a plan is approved.
+	EventPlanApproved EventType = "plan.approved"
+	// EventPlanRejected is emitted when a plan is rejected.
+	EventPlanRejected EventType = "plan.rejected"
+	// EventPlanSucceeded is emitted when a plan succeeds.
+	EventPlanSucceeded EventType = "plan.succeeded"
+	// EventPlanFailed is emitted when a plan fails.
+	EventPlanFailed EventType = "plan.failed"
+	// EventPlanCanceled is emitted when a plan is canceled.
+	EventPlanCanceled EventType = "plan.canceled"
+	// EventPlanNodeReady is emitted when a plan node becomes ready.
+	EventPlanNodeReady EventType = "plan.node.ready"
+	// EventPlanNodeStarted is emitted when a plan node starts.
+	EventPlanNodeStarted EventType = "plan.node.started"
+	// EventPlanNodeSucceeded is emitted when a plan node succeeds.
+	EventPlanNodeSucceeded EventType = "plan.node.succeeded"
+	// EventPlanNodeFailed is emitted when a plan node fails.
+	EventPlanNodeFailed EventType = "plan.node.failed"
+	// EventPlanNodeRetryScheduled is emitted when a plan node retry is scheduled.
+	EventPlanNodeRetryScheduled EventType = "plan.node.retry_scheduled"
+	// EventPlanNodeSkipped is emitted when a plan node is skipped.
+	EventPlanNodeSkipped EventType = "plan.node.skipped"
+	// EventPlanNodeCanceled is emitted when a plan node is canceled.
+	EventPlanNodeCanceled EventType = "plan.node.canceled"
+	// EventProcessStarted is emitted when a process starts.
+	EventProcessStarted EventType = "process.started"
+	// EventProcessWaiting is emitted when a process enters the waiting state.
+	EventProcessWaiting EventType = "process.waiting"
+	// EventProcessBlocked is emitted when a process blocks.
+	EventProcessBlocked EventType = "process.blocked"
+	// EventProcessSucceeded is emitted when a process succeeds.
+	EventProcessSucceeded EventType = "process.succeeded"
+	// EventProcessFailed is emitted when a process fails.
+	EventProcessFailed EventType = "process.failed"
+	// EventProcessCanceled is emitted when a process is canceled.
+	EventProcessCanceled EventType = "process.canceled"
+	// EventProcessTimerScheduled is emitted when a process timer is scheduled.
+	EventProcessTimerScheduled EventType = "process.timer.scheduled"
+	// EventProcessTimerFired is emitted when a process timer fires.
+	EventProcessTimerFired EventType = "process.timer.fired"
+	// EventProcessSignalReceived is emitted when a process receives a signal.
+	EventProcessSignalReceived EventType = "process.signal.received"
+	// EventProcessControlReceived is emitted when a process receives a control request.
+	EventProcessControlReceived EventType = "process.control.received"
+)
+const (
+	// PrincipalSourceJWT is an identity taken from a verified token.
+	PrincipalSourceJWT PrincipalSource = "jwt"
+	// PrincipalSourceGateway is an identity asserted by a trusted in-cluster
+	// gateway that terminated authentication in front of this service and
+	// signed the assertion this service verified.
+	PrincipalSourceGateway PrincipalSource = "gateway"
+	// PrincipalSourceRun is an identity inherited from an already-verified
+	// run: the enforcement point sits inside the run's own execution (a tool
+	// call being the case that exists), so the account comes from the run the
+	// platform launched under a verified principal rather than from a
+	// credential presented to this process.
+	//
+	// The distinction is the point of recording it: an audit trail that
+	// claimed a fresh token verification, or a gateway assertion, for an act
+	// that had neither would be describing evidence that does not exist.
+	PrincipalSourceRun PrincipalSource = "run"
+)
+const (
+	// SignalControlPause carries a control-plane pause signal to a running agent.
+	SignalControlPause SignalType = "control.pause"
+	// SignalControlResume carries a control-plane resume signal to a running agent.
+	SignalControlResume SignalType = "control.resume"
+	// SignalControlCancel carries a control-plane cancel signal to a running agent.
+	SignalControlCancel SignalType = "control.cancel"
+	// SignalPlanNodeRetry requests a retry of a plan node.
+	SignalPlanNodeRetry SignalType = "plan.node.retry"
+	// SignalPlanApprove approves a pending plan decision.
+	SignalPlanApprove SignalType = "plan.approve"
+	// SignalPlanReject rejects a pending plan decision.
+	SignalPlanReject SignalType = "plan.reject"
+	// SignalUserMessage carries a user message to a running agent.
+	SignalUserMessage SignalType = "user.message"
+	// SignalUserApproval carries user approval for a pending request.
+	SignalUserApproval SignalType = "user.approval"
+	// SignalUserReject carries user rejection for a pending request.
+	SignalUserReject SignalType = "user.reject"
+	// SignalToolResult delivers an asynchronous tool result to a running agent.
+	SignalToolResult SignalType = "tool.result"
+	// SignalHumanFeedback delivers human feedback to a running agent.
+	SignalHumanFeedback SignalType = "human.feedback"
+	// SignalConfigPatch applies a configuration patch to a running agent.
+	SignalConfigPatch SignalType = "config.patch"
+	// SignalStepModify changes a native step queue while it runs: the engine
+	// applies the mutation and continues with the queue it produced.
+	SignalStepModify SignalType = "step.modify"
+	// SignalExternalEvent delivers an outside event to whatever is waiting for
+	// one — a native wait step, or a step that asked to be woken by name.
+	SignalExternalEvent SignalType = "event.external"
+	// SignalMemoryPatch applies a memory patch to a running agent.
+	SignalMemoryPatch SignalType = "memory.patch"
+)
+const (
+	// SignalPayloadNodeID is the node identifier key for node-scoped plan signals.
+	SignalPayloadNodeID = "node_id"
+	// SignalPayloadReason is the human/system reason key for plan signals.
+	SignalPayloadReason = "reason"
+)
+// variables
+
+var (
+	// ErrInvalidRunSpec reports a malformed run spec.
+	ErrInvalidRunSpec = errors.New("agentos: invalid run spec")
+	// ErrInvalidEnvironment reports an environment contract violation: an
+	// unpinned manifest, an unbindable lease, or a readiness proof that
+	// claims more than its evidence supports.
+	ErrInvalidEnvironment = errors.New("agentos: invalid environment")
+	// ErrInvalidBackendRef reports an invalid backend reference.
+	ErrInvalidBackendRef = errors.New("agentos: invalid backend ref")
+	// ErrBackendNotFound reports that a backend was not found.
+	ErrBackendNotFound = errors.New("agentos: backend not found")
+	// ErrRunRouteNotFound reports that a run route was not found.
+	ErrRunRouteNotFound = errors.New("agentos: run route not found")
+	// ErrInvalidSignal reports a malformed signal.
+	ErrInvalidSignal = errors.New("agentos: invalid signal")
+	// ErrInvalidControlOperation reports an invalid control operation.
+	ErrInvalidControlOperation = errors.New("agentos: invalid control operation")
+	// ErrInvalidStreamScope reports an invalid stream scope.
+	ErrInvalidStreamScope = errors.New("agentos: invalid stream scope")
+	// ErrInvalidRunPlan reports a malformed run plan.
+	ErrInvalidRunPlan = errors.New("agentos: invalid run plan")
+	// ErrInvalidPlanScope reports an invalid plan scope.
+	ErrInvalidPlanScope = errors.New("agentos: invalid plan scope")
+	// ErrPlanRouteNotFound reports that a plan route was not found.
+	ErrPlanRouteNotFound = errors.New("agentos: plan route not found")
+	// ErrInvalidResourceRef reports an invalid resource reference.
+	ErrInvalidResourceRef = errors.New("agentos: invalid resource ref")
+	// ErrInvalidProcess reports a malformed process.
+	ErrInvalidProcess = errors.New("agentos: invalid process")
+	// ErrInvalidProcessScope reports an invalid process scope.
+	ErrInvalidProcessScope = errors.New("agentos: invalid process scope")
+	// ErrProcessRouteNotFound reports that a process route was not found.
+	ErrProcessRouteNotFound = errors.New("agentos: process route not found")
+	// ErrCapabilityNotFound reports that a capability was not found.
+	ErrCapabilityNotFound = errors.New("agentos: capability not found")
+	// ErrArtifactNotFound reports that an artifact was not found.
+	ErrArtifactNotFound = errors.New("agentos: artifact not found")
+	// ErrInvalidArtifact reports a malformed artifact.
+	ErrInvalidArtifact = errors.New("agentos: invalid artifact")
+	// ErrInvalidExpression reports an invalid expression.
+	ErrInvalidExpression = errors.New("agentos: invalid expression")
+	// ErrInvalidPlanEvent reports a malformed plan event.
+	ErrInvalidPlanEvent = errors.New("agentos: invalid plan event")
+	// ErrInvalidRunEvent reports a malformed run event.
+	ErrInvalidRunEvent = errors.New("agentos: invalid run event")
+	// ErrInvalidLedgerEntry reports a malformed ledger entry.
+	ErrInvalidLedgerEntry = errors.New("agentos: invalid ledger entry")
+	// ErrInvalidLedgerScope reports an invalid ledger scope.
+	ErrInvalidLedgerScope = errors.New("agentos: invalid ledger scope")
+	// ErrInvalidGovernedAction reports a malformed governed action.
+	ErrInvalidGovernedAction = errors.New("agentos: invalid governed action")
+	// ErrInvalidGovernedActionScope reports an invalid governed action scope.
+	ErrInvalidGovernedActionScope = errors.New("agentos: invalid governed action scope")
+	// ErrInvalidWorkset reports a malformed workset.
+	ErrInvalidWorkset = errors.New("agentos: invalid workset")
+	// ErrInvalidWorksetScope reports an invalid workset scope.
+	ErrInvalidWorksetScope = errors.New("agentos: invalid workset scope")
+	// ErrInvalidTrigger reports a malformed trigger.
+	ErrInvalidTrigger = errors.New("agentos: invalid trigger")
+	// ErrInvalidTriggerScope reports an invalid trigger scope.
+	ErrInvalidTriggerScope = errors.New("agentos: invalid trigger scope")
+	// ErrUnsupportedByBackend reports an operation the addressed backend does
+	// not implement. It is a capability fact, not a failure: the caller asked
+	// for something the backend never claimed to do.
+	ErrUnsupportedByBackend = errors.New("agentos: operation not supported by backend")
+	// ErrRunNotFound reports a backend's definitive answer that a run it owns
+	// does not exist. It is the negative a dispatch reconciliation relies on:
+	// a backend that answers with it is asserting the run was never started
+	// there (or is gone), not that it is momentarily unreachable. Backends
+	// whose remote cannot answer that reliably must not wrap it.
+	ErrRunNotFound = errors.New("agentos: run not found by backend")
+	// ErrAttemptDispatchUnknown reports a dispatch whose outcome could not be
+	// established: the remote call was made (or may have been made) and no
+	// definitive answer — receipt, rejection, or the backend's own negative —
+	// exists. The run is not re-dispatched on this error; a human or a
+	// reconciliation loop resolves it against the backend first.
+	ErrAttemptDispatchUnknown = errors.New("agentos: run dispatch outcome unknown")
+	// ErrInvalidTenantScope reports a missing or malformed tenant identity.
+	ErrInvalidTenantScope = errors.New("agentos: invalid tenant scope")
+	// ErrInvalidPrincipal reports an incomplete or unknown-source principal.
+	ErrInvalidPrincipal = errors.New("agentos: invalid principal")
+	// ErrInvalidAuthorizationRequest reports an incomplete authorization decision.
+	ErrInvalidAuthorizationRequest = errors.New("agentos: invalid authorization request")
+	// ErrUnauthenticated reports a request that carried no usable identity.
+	ErrUnauthenticated = errors.New("agentos: unauthenticated")
+	// ErrForbidden reports an authenticated request that authorization denied.
+	ErrForbidden = errors.New("agentos: forbidden")
+)
+// Action names an operation being authorized, in "resource:verb" form
+// ("run:start", "action:approve", "ledger:write", "plan:read").
+//
+// Actions are plain strings because the set is open: a deployment's domain
+// packages add their own without touching this package.
+type Action string
+// Artifact is the public artifact document returned by ArtifactStore-backed
+// control-plane APIs. Payloads are never embedded in Temporal workflow history.
+type Artifact struct {
+	Ref     ArtifactRef `json:"ref"`
+	Payload any         `json:"payload,omitempty"`
+}
+// ArtifactKind identifies public artifact payload categories.
+type ArtifactKind string
+// ArtifactRef points to an artifact outside Temporal workflow history.
+type ArtifactRef struct {
+	ArtifactID string            `json:"artifact_id"`
+	PlanID     string            `json:"plan_id,omitempty"`
+	NodeID     string            `json:"node_id,omitempty"`
+	RunID      string            `json:"run_id,omitempty"`
+	Name       string            `json:"name"`
+	Kind       ArtifactKind      `json:"kind"`
+	MediaType  string            `json:"media_type,omitempty"`
+	URI        string            `json:"uri,omitempty"`
+	SizeBytes  int64             `json:"size_bytes,omitempty"`
+	Digest     string            `json:"digest,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	CreatedAt  time.Time         `json:"created_at,omitzero" schema:"optional"`
+}
+// AuthorizeRequest is one authorization decision: may Principal perform Action
+// on Object?
+type AuthorizeRequest struct {
+	Principal Principal
+	Action    Action
+	Object    ObjectRef
+}
+// Validate reports whether the request is complete enough to decide.
+func (r *AuthorizeRequest) Validate() error {
+	if err := r.Principal.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidAuthorizationRequest, err)
+	}
+
+	if strings.TrimSpace(string(r.Action)) == "" {
+		return fmt.Errorf("%w: action is required", ErrInvalidAuthorizationRequest)
+	}
+
+	object := r.Object
+
+	return object.Validate()
+}
+// Authorizer decides whether a principal may perform an action on an object.
+//
+// The signature is deliberately relationship-shaped — (subject, action,
+// object) — because authorization is expected to graduate to a ReBAC engine
+// rather than accumulate ad-hoc rules here. OpenFGA, SpiceDB and Ory Keto all
+// evaluate exactly a (user, relation, object) tuple, so an implementation
+// backed by one maps Action onto a relation and ObjectRef onto
+// "<kind>:<id>" without changing a single caller.
+//
+// Implementations must fail closed: an error, a missing binding or an
+// unreachable policy engine denies. Callers must never treat a nil Authorizer
+// as "allow" — wiring code rejects a nil authorization port at construction.
+type Authorizer interface {
+	Authorize(ctx context.Context, request *AuthorizeRequest) error
+}
+// ControlOperation defines an external run-control intent.
+type ControlOperation string
+// ControlRequest carries a lifecycle control intent with idempotency metadata.
+type ControlRequest struct {
+	Operation      ControlOperation  `json:"operation"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	RequestedAt    time.Time         `json:"requested_at,omitzero" schema:"optional"`
+	ActorID        string            `json:"actor_id,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+}
+// Event is the public stream event envelope.
+type Event struct {
+	EventID   string         `json:"event_id"`
+	EventType EventType      `json:"event_type"`
+	RunID     string         `json:"run_id,omitempty"`
+	ProcessID string         `json:"process_id,omitempty"`
+	ThreadID  string         `json:"thread_id,omitempty"`
+	Sequence  int64          `json:"sequence,omitempty"`
+	Timestamp time.Time      `json:"timestamp"`
+	Source    string         `json:"source,omitempty"`
+	Payload   map[string]any `json:"payload,omitempty"`
+}
+// EventType identifies standard AgentOS public stream events.
+type EventType string
+// Message is a public conversation message.
+type Message struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+// ObjectRef identifies the object an Action targets.
+//
+// Kind is a domain-owned noun ("run", "plan", "governed_action", "workset",
+// "artifact"); this package does not own the vocabulary. ID is the object's
+// identifier within its kind, and Tenant is the tenant that owns it — carried
+// so a scope-based authorizer can decide without a database round trip.
+type ObjectRef struct {
+	Kind   string
+	ID     string
+	Tenant TenantScope
+}
+// String renders "kind:id@tenant" for logs and audit records.
+func (r ObjectRef) String() string {
+	return fmt.Sprintf("%s:%s@%s", r.Kind, r.ID, r.Tenant)
+}
+// Validate reports whether the reference names a kind, an id and a tenant.
+func (r *ObjectRef) Validate() error {
+	if strings.TrimSpace(r.Kind) == "" {
+		return fmt.Errorf("%w: object kind is required", ErrInvalidAuthorizationRequest)
+	}
+
+	if strings.TrimSpace(r.ID) == "" {
+		return fmt.Errorf("%w: object id is required", ErrInvalidAuthorizationRequest)
+	}
+
+	if r.Tenant.IsZero() {
+		return fmt.Errorf("%w: object tenant is required", ErrInvalidAuthorizationRequest)
+	}
+
+	return nil
+}
+// Principal is the authenticated subject behind a request: which account may
+// act, which actor an audit trail attributes the action to, and how that
+// identity was established.
+//
+// AccountID is the tenant boundary and comes from a verified credential —
+// never from the request body. ActorID distinguishes the human or service
+// acting inside the account (defaults to the account itself).
+type Principal struct {
+	AccountID string
+	ActorID   string
+	Source    PrincipalSource
+}
+// EffectiveActor is the actor an audit record should name: the explicit actor
+// when the credential carried one, otherwise the account itself.
+func (p Principal) EffectiveActor() string {
+	if p.ActorID != "" {
+		return p.ActorID
+	}
+
+	return p.AccountID
+}
+// IsZero reports whether the principal is unset. Callers refuse to operate on
+// an unauthenticated request rather than falling back to a default tenant.
+func (p Principal) IsZero() bool {
+	return p.AccountID == "" && p.ActorID == "" && p.Source == ""
+}
+// String renders the principal for logs without leaking anything sensitive.
+func (p Principal) String() string {
+	return fmt.Sprintf("%s@%s(%s)", p.EffectiveActor(), p.AccountID, p.Source)
+}
+// Tenant pairs the authenticated account with a requested project, in the form
+// every runtime port and store expects. It is the single sanctioned way to
+// turn a request-supplied project id into an addressing scope: the account
+// half cannot be spoofed, so a forged project id addresses nothing.
+func (p Principal) Tenant(projectID string) (TenantScope, error) {
+	if err := p.Validate(); err != nil {
+		return TenantScope{}, err
+	}
+
+	return NewTenantScope(p.AccountID, projectID)
+}
+// Validate reports whether the principal names an account and a known source.
+func (p Principal) Validate() error {
+	if strings.TrimSpace(p.AccountID) == "" {
+		return fmt.Errorf("%w: account_id is required", ErrInvalidPrincipal)
+	}
+
+	switch p.Source {
+	case PrincipalSourceJWT, PrincipalSourceGateway, PrincipalSourceRun:
+	default:
+		return fmt.Errorf("%w: unknown principal source %q", ErrInvalidPrincipal, p.Source)
+	}
+
+	return nil
+}
+// PrincipalSource records how a Principal was established. It exists so
+// downstream code can tell a verified identity from an asserted one, and so
+// audit records can state their basis.
+type PrincipalSource string
+// RunProgress is a generic public progress view. Backend-specific details
+// should be emitted as events or artifacts.
+type RunProgress struct {
+	Current int32  `json:"current,omitempty"`
+	Total   int32  `json:"total,omitempty"`
+	Label   string `json:"label,omitempty"`
+}
+// Signal carries business input to a running agent.
+type Signal struct {
+	Type           SignalType     `json:"type"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	ActorID        string         `json:"actor_id,omitempty"`
+	Payload        map[string]any `json:"payload,omitempty"`
+	SentAt         time.Time      `json:"sent_at,omitzero" schema:"optional"`
+}
+// SignalType identifies a cross-backend control-plane signal.
+type SignalType string
+// StreamScope selects events for a run/thread.
+type StreamScope struct {
+	RunID         string `json:"run_id,omitempty"`
+	ThreadID      string `json:"thread_id,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+}
+// Subscription is a stream of run events.
+type Subscription interface {
+	Events() <-chan Event
+	Close() error
+}
+// TenantScope is the addressing pair runtime ports use to select data: the
+// account that owns the work and the project it belongs to.
+//
+// It is not an identity. Only the AccountID half is authenticated (it comes
+// from a verified token); ProjectID is a resource dimension the request names
+// and authorization decides on. The two halves are kept together because every
+// store keys rows by (account_id, project_id) — which is also what makes the
+// pair safe: an attacker who names someone else's project still cannot reach
+// the row, because its account_id is not theirs.
+//
+// Construct it at a boundary through Principal.Tenant; construct it from
+// already-trusted input through NewTenantScope. Never build one from request
+// fields alone.
+//
+// Relationship to the per-domain scopes (PlanScope, LedgerScope,
+// GovernedActionScope, WorksetScope, ProcessStreamScope, ...): those bundle a
+// tenant with domain selectors (record id, kind, limit, cursor) and today each
+// redeclares AccountID/ProjectID. They are expected to embed TenantScope as
+// they are touched, so tenant identity has exactly one definition.
+type TenantScope struct {
+	AccountID string `json:"account_id"`
+	ProjectID string `json:"project_id"`
+}
+// IsZero reports whether the scope carries no tenant identity at all.
+func (s TenantScope) IsZero() bool {
+	return strings.TrimSpace(s.AccountID) == "" && strings.TrimSpace(s.ProjectID) == ""
+}
+// OwnedBy reports whether the scope belongs to the given account. A blank
+// account owns nothing, so an unauthenticated caller never matches.
+func (s TenantScope) OwnedBy(accountID string) bool {
+	accountID = strings.TrimSpace(accountID)
+
+	return accountID != "" && s.AccountID == accountID
+}
+// SameAccount reports whether two scopes address the same account. This is the
+// tenant boundary the built-in authorizer enforces; project-level decisions
+// belong to a policy engine (see Authorizer).
+func (s TenantScope) SameAccount(other TenantScope) bool {
+	return s.OwnedBy(other.AccountID)
+}
+// String renders the scope for logs and error messages.
+func (s TenantScope) String() string {
+	return s.AccountID + "/" + s.ProjectID
+}
+// Validate reports whether both identifiers are present.
+func (s TenantScope) Validate() error {
+	if strings.TrimSpace(s.AccountID) == "" {
+		return fmt.Errorf("%w: account_id is required", ErrInvalidTenantScope)
+	}
+
+	if strings.TrimSpace(s.ProjectID) == "" {
+		return fmt.Errorf("%w: project_id is required", ErrInvalidTenantScope)
+	}
+
+	return nil
+}
+// ToolCall describes a model-requested tool invocation.
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+// ToolCallFunction contains function-call details.
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+// ToolDef describes a function/tool available to a model.
+type ToolDef struct {
+	Type     string      `json:"type"`
+	Function ToolFuncDef `json:"function"`
+}
+// ToolFuncDef is the function definition inside a tool.
+type ToolFuncDef struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+// functions
+
+// JSONSchemaFor builds a JSON schema for T, applying schema:"optional" tags to relax required fields.
+func JSONSchemaFor[T any]() ([]byte, error) {
+	schema, err := jsonschema.For[T](&jsonschema.ForOptions{
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+			reflect.TypeFor[json.RawMessage](): {
+				Type: "object",
+			},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	applySchemaOptionalTags(schema, reflect.TypeFor[T]())
+
+	return json.MarshalIndent(schema, "", "  ")
+}
+// NewObjectRef validates and returns an object reference.
+func NewObjectRef(kind, id string, tenant TenantScope) (ObjectRef, error) {
+	ref := ObjectRef{
+		Kind:   strings.TrimSpace(kind),
+		ID:     strings.TrimSpace(id),
+		Tenant: tenant,
+	}
+
+	if err := ref.Validate(); err != nil {
+		return ObjectRef{}, err
+	}
+
+	return ref, nil
+}
+// NewPrincipal validates and returns a principal.
+func NewPrincipal(accountID, actorID string, source PrincipalSource) (Principal, error) {
+	principal := Principal{
+		AccountID: strings.TrimSpace(accountID),
+		ActorID:   strings.TrimSpace(actorID),
+		Source:    source,
+	}
+
+	if err := principal.Validate(); err != nil {
+		return Principal{}, err
+	}
+
+	return principal, nil
+}
+// NewTenantScope validates and returns a tenant scope from trusted input.
+func NewTenantScope(accountID, projectID string) (TenantScope, error) {
+	scope := TenantScope{
+		AccountID: strings.TrimSpace(accountID),
+		ProjectID: strings.TrimSpace(projectID),
+	}
+
+	if err := scope.Validate(); err != nil {
+		return TenantScope{}, err
+	}
+
+	return scope, nil
+}
+// ValidateControlRequest validates a lifecycle control request.
+func ValidateControlRequest(req *ControlRequest) error {
+	if req == nil {
+		return fmt.Errorf("%w: control request is required", ErrInvalidControlOperation)
+	}
+
+	switch req.Operation {
+	case ControlPause, ControlResume, ControlCancel:
+		return nil
+	default:
+		return fmt.Errorf("%w: %s", ErrInvalidControlOperation, req.Operation)
+	}
+}

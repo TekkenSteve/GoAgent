@@ -36,8 +36,12 @@ const (
 	PlanMetricBackendErrorsTotal PlanMetricName = "agentos_plan_backend_errors_total"
 	// PlanMetricArtifactPublishedBytes measures the bytes of artifacts published by nodes.
 	PlanMetricArtifactPublishedBytes PlanMetricName = "agentos_plan_artifact_published_bytes"
+	// PlanMetricBudgetDeltaTokens measures plan budget deltas in tokens.
+	PlanMetricBudgetDeltaTokens PlanMetricName = "agentos_plan_budget_delta_tokens" //nolint:gosec // metric name, not a credential
 	// PlanMetricBudgetDeltaCents measures plan budget deltas in cents.
 	PlanMetricBudgetDeltaCents PlanMetricName = "agentos_plan_budget_delta_cents"
+	// PlanMetricBudgetSpentTokens measures plan budget spent in tokens.
+	PlanMetricBudgetSpentTokens PlanMetricName = "agentos_plan_budget_spent_tokens" //nolint:gosec // metric name, not a credential
 	// PlanMetricBudgetSpentCents measures plan budget spent in cents.
 	PlanMetricBudgetSpentCents PlanMetricName = "agentos_plan_budget_spent_cents"
 	// PlanMetricDynamicExpansionsTotal counts dynamic plan expansions.
@@ -53,6 +57,7 @@ const (
 	metricUnitSeconds           = "seconds"
 	metricUnitBytes             = "bytes"
 	metricUnitCents             = "cents"
+	metricUnitTokens            = "tokens"
 )
 
 const planMetricSampleTimestampPrecision = time.Microsecond
@@ -145,11 +150,15 @@ func projectPlanMetricSamples(_ context.Context, spec *agentos.RunPlanSpec, stat
 
 	for i := range ordered {
 		event := &ordered[i]
-		emit := shouldEmitMetricSample(event, afterSequence)
+		if shouldEmitMetricSample(event, afterSequence) {
+			if err := projection.record(event); err != nil {
+				return nil, PlanMetricProjectionState{}, err
+			}
 
-		if err := projection.apply(event, emit); err != nil {
-			return nil, PlanMetricProjectionState{}, err
+			continue
 		}
+
+		projection.replay(event)
 	}
 
 	nextState := metricProjectionStateFromStarts(projection.planStart, projection.nodeStarts)
@@ -175,24 +184,52 @@ func newMetricProjection(spec *agentos.RunPlanSpec, state PlanMetricProjectionSt
 	}
 }
 
-func (p *metricProjection) apply(event *agentos.PlanEvent, emit bool) error {
+func (p *metricProjection) replay(event *agentos.PlanEvent) {
 	switch event.EventType {
 	case agentoscore.EventPlanStarted:
-		p.recordPlanStarted(event, emit)
-	case agentoscore.EventPlanSucceeded, agentoscore.EventPlanFailed, agentoscore.EventPlanCanceled:
-		p.recordPlanCompleted(event, emit)
+		p.planStart = event.Timestamp
 	case agentoscore.EventPlanNodeStarted:
-		p.recordNodeStarted(event, emit)
+		p.nodeStarts[nodeMetricKey(event.NodeID, event.RunID)] = event.Timestamp
+	case agentoscore.EventPlanSucceeded, agentoscore.EventPlanFailed, agentoscore.EventPlanCanceled,
+		agentoscore.EventPlanNodeSucceeded, agentoscore.EventPlanNodeFailed, agentoscore.EventPlanNodeCanceled, agentoscore.EventPlanNodeSkipped,
+		agentoscore.EventNodeOutputPublished, agentoscore.EventUsageReported,
+		agentoscore.EventPlanExpanded, agentoscore.EventPlanNodeRetryScheduled,
+		agentoscore.EventRunStarted, agentoscore.EventRunCompleted, agentoscore.EventRunFailed,
+		agentoscore.EventRunCanceled, agentoscore.EventRunPaused, agentoscore.EventRunResumed,
+		agentoscore.EventAgentStepStarted, agentoscore.EventAgentStepCompleted, agentoscore.EventAgentStepFailed,
+		agentoscore.EventAgentMessageDelta, agentoscore.EventAgentMessageCompleted,
+		agentoscore.EventToolCallStarted, agentoscore.EventToolCallDelta, agentoscore.EventToolCallCompleted,
+		agentoscore.EventToolCallFailed,
+		agentoscore.EventApprovalRequested, agentoscore.EventApprovalResolved,
+		agentoscore.EventCheckpointCreated, agentoscore.EventArtifactCreated,
+		agentoscore.EventNodeInputResolved, agentoscore.EventCapabilitySelected, agentoscore.EventConditionEvaluated,
+		agentoscore.EventPlanBlocked, agentoscore.EventPlanApproved, agentoscore.EventPlanRejected,
+		agentoscore.EventPlanNodeReady,
+		agentoscore.EventProcessStarted, agentoscore.EventProcessWaiting, agentoscore.EventProcessBlocked,
+		agentoscore.EventProcessSucceeded, agentoscore.EventProcessFailed, agentoscore.EventProcessCanceled,
+		agentoscore.EventProcessTimerScheduled, agentoscore.EventProcessTimerFired,
+		agentoscore.EventProcessSignalReceived, agentoscore.EventProcessControlReceived:
+	}
+}
+
+func (p *metricProjection) record(event *agentos.PlanEvent) error {
+	switch event.EventType {
+	case agentoscore.EventPlanStarted:
+		p.recordPlanStarted(event)
+	case agentoscore.EventPlanSucceeded, agentoscore.EventPlanFailed, agentoscore.EventPlanCanceled:
+		p.recordPlanCompleted(event)
+	case agentoscore.EventPlanNodeStarted:
+		p.recordNodeStarted(event)
 	case agentoscore.EventPlanNodeSucceeded, agentoscore.EventPlanNodeFailed, agentoscore.EventPlanNodeCanceled, agentoscore.EventPlanNodeSkipped:
-		p.recordNodeCompleted(event, emit)
+		p.recordNodeCompleted(event)
 	case agentoscore.EventNodeOutputPublished:
-		return p.recordArtifactPublished(event, emit)
+		return p.recordArtifactPublished(event)
 	case agentoscore.EventUsageReported:
-		return p.recordUsageReported(event, emit)
+		return p.recordUsageReported(event)
 	case agentoscore.EventPlanExpanded:
-		p.recordPlanExpanded(event, emit)
+		p.recordPlanExpanded(event)
 	case agentoscore.EventPlanNodeRetryScheduled:
-		p.recordNodeRetryScheduled(event, emit)
+		p.recordNodeRetryScheduled(event)
 	case agentoscore.EventRunStarted, agentoscore.EventRunCompleted, agentoscore.EventRunFailed,
 		agentoscore.EventRunCanceled, agentoscore.EventRunPaused, agentoscore.EventRunResumed,
 		agentoscore.EventAgentStepStarted, agentoscore.EventAgentStepCompleted, agentoscore.EventAgentStepFailed,
@@ -214,12 +251,8 @@ func (p *metricProjection) apply(event *agentos.PlanEvent, emit bool) error {
 	return nil
 }
 
-func (p *metricProjection) recordPlanStarted(event *agentos.PlanEvent, emit bool) {
+func (p *metricProjection) recordPlanStarted(event *agentos.PlanEvent) {
 	p.planStart = event.Timestamp
-
-	if !emit {
-		return
-	}
 
 	p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricPlanStartedTotal, 1, metricUnitCount, nil))
 	if !p.spec.RequestedAt.IsZero() && !event.Timestamp.IsZero() {
@@ -227,11 +260,7 @@ func (p *metricProjection) recordPlanStarted(event *agentos.PlanEvent, emit bool
 	}
 }
 
-func (p *metricProjection) recordPlanCompleted(event *agentos.PlanEvent, emit bool) {
-	if !emit {
-		return
-	}
-
+func (p *metricProjection) recordPlanCompleted(event *agentos.PlanEvent) {
 	labels := map[string]string{"lifecycle_state": planLifecycleForEvent(event.EventType)}
 	p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricPlanCompletedTotal, 1, metricUnitCount, labels))
 
@@ -242,12 +271,8 @@ func (p *metricProjection) recordPlanCompleted(event *agentos.PlanEvent, emit bo
 	p.planStart = time.Time{}
 }
 
-func (p *metricProjection) recordNodeStarted(event *agentos.PlanEvent, emit bool) {
+func (p *metricProjection) recordNodeStarted(event *agentos.PlanEvent) {
 	p.nodeStarts[nodeMetricKey(event.NodeID, event.RunID)] = event.Timestamp
-
-	if !emit {
-		return
-	}
 
 	node := p.nodeByID[event.NodeID]
 	labels := backendLabels(node)
@@ -258,11 +283,7 @@ func (p *metricProjection) recordNodeStarted(event *agentos.PlanEvent, emit bool
 	}
 }
 
-func (p *metricProjection) recordNodeCompleted(event *agentos.PlanEvent, emit bool) {
-	if !emit {
-		return
-	}
-
+func (p *metricProjection) recordNodeCompleted(event *agentos.PlanEvent) {
 	node := p.nodeByID[event.NodeID]
 	labels := mergeLabels(backendLabels(node), map[string]string{"lifecycle_state": nodeLifecycleForEvent(event.EventType)})
 	p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricNodeCompletedTotal, 1, metricUnitCount, labels))
@@ -279,11 +300,7 @@ func (p *metricProjection) recordNodeCompleted(event *agentos.PlanEvent, emit bo
 	}
 }
 
-func (p *metricProjection) recordArtifactPublished(event *agentos.PlanEvent, emit bool) error {
-	if !emit {
-		return nil
-	}
-
+func (p *metricProjection) recordArtifactPublished(event *agentos.PlanEvent) error {
 	samples, err := artifactMetricSamples(p.spec, event)
 	if err != nil {
 		return err
@@ -294,11 +311,7 @@ func (p *metricProjection) recordArtifactPublished(event *agentos.PlanEvent, emi
 	return nil
 }
 
-func (p *metricProjection) recordUsageReported(event *agentos.PlanEvent, emit bool) error {
-	if !emit {
-		return nil
-	}
-
+func (p *metricProjection) recordUsageReported(event *agentos.PlanEvent) error {
 	samples, err := budgetMetricSamples(p.spec, event)
 	if err != nil {
 		return err
@@ -309,16 +322,12 @@ func (p *metricProjection) recordUsageReported(event *agentos.PlanEvent, emit bo
 	return nil
 }
 
-func (p *metricProjection) recordPlanExpanded(event *agentos.PlanEvent, emit bool) {
-	if emit {
-		p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricDynamicExpansionsTotal, 1, metricUnitCount, nil))
-	}
+func (p *metricProjection) recordPlanExpanded(event *agentos.PlanEvent) {
+	p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricDynamicExpansionsTotal, 1, metricUnitCount, nil))
 }
 
-func (p *metricProjection) recordNodeRetryScheduled(event *agentos.PlanEvent, emit bool) {
-	if emit {
-		p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricNodeRetryScheduledTotal, 1, metricUnitCount, backendLabels(p.nodeByID[event.NodeID])))
-	}
+func (p *metricProjection) recordNodeRetryScheduled(event *agentos.PlanEvent) {
+	p.samples = append(p.samples, metricSample(p.spec, event, PlanMetricNodeRetryScheduledTotal, 1, metricUnitCount, backendLabels(p.nodeByID[event.NodeID])))
 }
 
 func shouldEmitMetricSample(event *agentos.PlanEvent, afterSequence int64) bool {
@@ -400,7 +409,10 @@ func budgetMetricSamples(spec *agentos.RunPlanSpec, event *agentos.PlanEvent) ([
 			return nil, err
 		}
 
-		samples = append(samples, metricSample(spec, event, PlanMetricBudgetDeltaCents, float64(delta.SpentCents), metricUnitCents, nil))
+		samples = append(samples,
+			metricSample(spec, event, PlanMetricBudgetDeltaTokens, float64(delta.SpentTokens), metricUnitTokens, nil),
+			metricSample(spec, event, PlanMetricBudgetDeltaCents, float64(delta.SpentCents), metricUnitCents, nil),
+		)
 	}
 
 	if value, ok := event.Payload[planEventPayloadBudgetUsage]; ok {
@@ -409,7 +421,10 @@ func budgetMetricSamples(spec *agentos.RunPlanSpec, event *agentos.PlanEvent) ([
 			return nil, err
 		}
 
-		samples = append(samples, metricSample(spec, event, PlanMetricBudgetSpentCents, float64(usage.SpentCents), metricUnitCents, nil))
+		samples = append(samples,
+			metricSample(spec, event, PlanMetricBudgetSpentTokens, float64(usage.SpentTokens), metricUnitTokens, nil),
+			metricSample(spec, event, PlanMetricBudgetSpentCents, float64(usage.SpentCents), metricUnitCents, nil),
+		)
 	}
 
 	return samples, nil

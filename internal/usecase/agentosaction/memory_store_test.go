@@ -66,17 +66,23 @@ func TestMemoryStoreUpdateActionStatusIsIdempotent(t *testing.T) {
 
 	store := NewMemoryStore()
 	spec := createSampleAction(t, store)
-	status := initialActionStatus(&spec)
+
+	_, expected, _, err := store.GetAction(t.Context(), actionRefFromSpec(&spec))
+	if err != nil {
+		t.Fatalf("GetAction: %v", err)
+	}
+
+	status := expected
 	status.LifecycleState = agentos.ActionCanceled
 
-	first, err := store.UpdateActionStatus(t.Context(), &status, "cancel-1")
+	first, err := store.UpdateActionStatus(t.Context(), &expected, &status, "cancel-1")
 	if err != nil {
 		t.Fatalf("UpdateActionStatus: %v", err)
 	}
 
 	status.LifecycleState = agentos.ActionFailed
 
-	second, err := store.UpdateActionStatus(t.Context(), &status, "cancel-1")
+	second, err := store.UpdateActionStatus(t.Context(), &expected, &status, "cancel-1")
 	if err != nil {
 		t.Fatalf("UpdateActionStatus replay: %v", err)
 	}

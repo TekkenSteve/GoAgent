@@ -242,10 +242,8 @@ func planScopeIDs(ctx *fiber.Ctx, tenant agentoscore.TenantScope) (planID, accou
 	return ctx.Params("plan_id"), tenant.AccountID, tenant.ProjectID
 }
 
-// planNodeWindowScope builds the node-windowed plan scope. The engine declares
-// a scope type per record family and these two have identical fields, so the
-// scope is built once and converted for the other port rather than spelled
-// twice.
+// planNodeWindowScope builds the node-windowed plan scope shared by event
+// history and debug-trace queries.
 func planNodeWindowScope(
 	ctx *fiber.Ctx,
 	tenant agentoscore.TenantScope,
@@ -256,8 +254,11 @@ func planNodeWindowScope(
 	planID, accountID, projectID := planScopeIDs(ctx, tenant)
 
 	return agentos.PlanEventScope{
-		PlanID: planID, AccountID: accountID, ProjectID: projectID,
-		NodeID: nodeID, RunID: runID, AfterSequence: afterSequence, Limit: limit,
+		PlanStreamScope: agentos.PlanStreamScope{
+			PlanID: planID, AccountID: accountID, ProjectID: projectID,
+			NodeID: nodeID, RunID: runID, AfterSequence: afterSequence,
+		},
+		Limit: limit,
 	}
 }
 
@@ -433,9 +434,8 @@ func (r *V1) listAgentOSPlanEvents(ctx *fiber.Ctx) error {
 func (r *V1) listAgentOSPlanDebugTraces(ctx *fiber.Ctx) error {
 	return withQueryScope[request.AgentOSPlanDebugTraceScope](r, ctx, "debug trace scope", agentoscore.ActionPlanRead, func(req request.AgentOSPlanDebugTraceScope, tenant agentoscore.TenantScope) (any, error) {
 		scope := planNodeWindowScope(ctx, tenant, req.NodeID, req.RunID, req.AfterSequence, req.Limit)
-		traces := agentos.PlanDebugTraceScope(scope)
 
-		return r.planRuntime.ListPlanDebugTraces(ctx.UserContext(), &traces)
+		return r.planRuntime.ListPlanDebugTraces(ctx.UserContext(), &scope)
 	})
 }
 

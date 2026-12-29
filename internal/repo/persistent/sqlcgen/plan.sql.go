@@ -1072,6 +1072,15 @@ func (q *Queries) ListRecoverablePlanCommands(ctx context.Context, arg ListRecov
 	return items, nil
 }
 
+const lockAuditChainTenant = `-- name: LockAuditChainTenant :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) LockAuditChainTenant(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, lockAuditChainTenant, lockKey)
+	return err
+}
+
 const lockPlanEventSequence = `-- name: LockPlanEventSequence :one
 SELECT event_sequence, account_id, project_id
 FROM plans
@@ -1227,6 +1236,7 @@ WHERE plan_id = $4
   AND account_id = $5
   AND project_id = $6
   AND idempotency_key = $7
+  AND status = $8::text
 RETURNING command_id,
           plan_id,
           actor_id,
@@ -1249,10 +1259,12 @@ type UpdatePlanCommandStatusParams struct {
 	AccountID      string
 	ProjectID      string
 	IdempotencyKey string
+	ExpectedStatus string
 }
 
-// UpdatePlanCommandStatus writes a command's lifecycle state and returns the
-// stored row; the tenant-scoped idempotency key identifies it.
+// UpdatePlanCommandStatus transitions a command's lifecycle state using an
+// optimistic CAS predicate on expected_status so concurrent writers cannot
+// race past terminal states without relying on PL/pgSQL state-machine triggers.
 func (q *Queries) UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCommandStatusParams) (PlanCommand, error) {
 	row := q.db.QueryRow(ctx, updatePlanCommandStatus,
 		arg.Status,
@@ -1262,6 +1274,7 @@ func (q *Queries) UpdatePlanCommandStatus(ctx context.Context, arg UpdatePlanCom
 		arg.AccountID,
 		arg.ProjectID,
 		arg.IdempotencyKey,
+		arg.ExpectedStatus,
 	)
 	var i PlanCommand
 	err := row.Scan(
@@ -1342,6 +1355,7 @@ const upsertPlanNode = `-- name: UpsertPlanNode :exec
 INSERT INTO plan_nodes (
     plan_id,
     node_id,
+    account_id,
     run_id,
     backend_kind,
     backend_name,
@@ -1350,8 +1364,9 @@ INSERT INTO plan_nodes (
     attempts,
     reason,
     status_json
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (plan_id, node_id) DO UPDATE SET
+    account_id = EXCLUDED.account_id,
     run_id = EXCLUDED.run_id,
     backend_kind = EXCLUDED.backend_kind,
     backend_name = EXCLUDED.backend_name,
@@ -1366,6 +1381,7 @@ ON CONFLICT (plan_id, node_id) DO UPDATE SET
 type UpsertPlanNodeParams struct {
 	PlanID         string
 	NodeID         string
+	AccountID      string
 	RunID          string
 	BackendKind    string
 	BackendName    string
@@ -1381,6 +1397,7 @@ func (q *Queries) UpsertPlanNode(ctx context.Context, arg UpsertPlanNodeParams) 
 	_, err := q.db.Exec(ctx, upsertPlanNode,
 		arg.PlanID,
 		arg.NodeID,
+		arg.AccountID,
 		arg.RunID,
 		arg.BackendKind,
 		arg.BackendName,

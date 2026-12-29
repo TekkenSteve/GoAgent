@@ -8,7 +8,6 @@ import (
 
 	agentoscore "github.com/TekkenSteve/GoAgent/agentos/core"
 	agentosproc "github.com/TekkenSteve/GoAgent/agentos/process"
-	"github.com/TekkenSteve/GoAgent/internal/agentfw/orchestration"
 	"github.com/TekkenSteve/GoAgent/internal/pkg/postgres"
 	temporalrepo "github.com/TekkenSteve/GoAgent/internal/repo/persistent"
 	"github.com/TekkenSteve/GoAgent/internal/usecase/agentosprocess"
@@ -38,14 +37,14 @@ func NewProcessRuntime(ctx context.Context, cfg *RuntimeConfig) (agentosproc.Run
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
 	c, err := dialTemporalClient(&fwTemporal)
 	if err != nil {
 		return nil, fmt.Errorf("agentos temporal process runtime client: %w", err)
 	}
 
-	rt, err := newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), true)
+	rt, err := newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientOwned)
 	if err != nil {
 		c.Close()
 
@@ -65,10 +64,10 @@ func NewProcessRuntimeWithClient(ctx context.Context, cfg *RuntimeConfig, c clie
 		return nil, errProcessRuntimeNilTemporalClient
 	}
 
-	return newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), false)
+	return newProcessRuntimeWithClient(ctx, cfg, newPlanTemporalClient(c), temporalClientShared)
 }
 
-func newProcessRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c planTemporalClient, closeTemporal bool) (*processRuntime, error) {
+func newProcessRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c planTemporalClient, ownership temporalClientOwnership) (*processRuntime, error) {
 	if err := validateProcessRuntimeConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -87,14 +86,14 @@ func newProcessRuntimeWithClient(_ context.Context, cfg *RuntimeConfig, c planTe
 		return nil, err
 	}
 
-	fwTemporal := temporalConfig(cfg)
+	fwTemporal := temporalConfig(&cfg.BackboneConfig)
 
-	return newProcessRuntimeWithStores(c, closeTemporal, pg, processUsecase, fwTemporal.TaskQueues.ProcessControl, &cfg.TemporalTaskQueues), nil
+	return newProcessRuntimeWithStores(c, ownership, pg, processUsecase, fwTemporal.TaskQueues.ProcessControl, &cfg.TemporalTaskQueues), nil
 }
 
 func newProcessRuntimeWithStores(
 	c planTemporalClient,
-	closeTemporal bool,
+	ownership temporalClientOwnership,
 	pg *postgres.Postgres,
 	processUsecase *agentosprocess.Runtime,
 	taskQueue string,
@@ -102,7 +101,7 @@ func newProcessRuntimeWithStores(
 ) *processRuntime {
 	return &processRuntime{
 		temporalClient: c,
-		closeTemporal:  closeTemporal,
+		closeTemporal:  ownership == temporalClientOwned,
 		postgres:       pg,
 		processRuntime: processUsecase,
 		taskQueue:      taskQueue,
@@ -231,7 +230,7 @@ func (r *processRuntime) executeProcessWorkflow(ctx context.Context, spec *agent
 	options := client.StartWorkflowOptions{
 		ID:                    processWorkflowID(spec.ProcessID),
 		TaskQueue:             r.taskQueue,
-		TypedSearchAttributes: orchestration.SearchAttributesForRun(spec.ProcessID, "running"),
+		TypedSearchAttributes: SearchAttributesForRun(spec.ProcessID, "running"),
 	}
 
 	_, err := r.temporalClient.ExecuteWorkflow(ctx, &options, ProcessWorkflowName, &processWorkflowInput{

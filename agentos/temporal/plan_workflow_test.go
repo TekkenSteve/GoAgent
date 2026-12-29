@@ -489,17 +489,57 @@ func TestPlanWorkflowAutoRejectsBlockedPlanAfterApprovalTimeout(t *testing.T) {
 	require.NotEmpty(t, mocks.controls[0].Control.IdempotencyKey)
 }
 
+// TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded locks the budget guard
+// on both axes: a run that reports terminal spend past the plan's budget —
+// cents or tokens — fails the plan and cancels active siblings. Tokens are the
+// axis every backend can report without a price source.
 func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 	t.Parallel()
 
+	t.Run("cents axis", func(t *testing.T) {
+		t.Parallel()
+
+		requireBudgetGuardTripsPlan(t, &budgetGuardCase{
+			name:       "plan-budget-cents",
+			policy:     agentos.PlanPolicy{BudgetCents: 50, MaxParallelNodes: 2},
+			expensive:  agentos.PlanBudgetUsage{SpentCents: 60},
+			wantUsage:  agentos.PlanBudgetUsage{SpentCents: 60},
+			wantReason: "plan budget exceeded: spent 60 cents exceeds budget 50 cents",
+		})
+	})
+
+	t.Run("token axis", func(t *testing.T) {
+		t.Parallel()
+
+		requireBudgetGuardTripsPlan(t, &budgetGuardCase{
+			name:       "plan-budget-tokens",
+			policy:     agentos.PlanPolicy{TokenBudget: 500, MaxParallelNodes: 2},
+			expensive:  agentos.PlanBudgetUsage{SpentTokens: 600},
+			wantUsage:  agentos.PlanBudgetUsage{SpentTokens: 600},
+			wantReason: "plan budget exceeded: spent 600 tokens exceeds budget 500 tokens",
+		})
+	})
+}
+
+// budgetGuardCase is one axis of the budget-guard scenario: the plan policy,
+// the terminal spend the expensive node reports, and what the plan status and
+// failure reason must show afterwards.
+type budgetGuardCase struct {
+	name       string
+	policy     agentos.PlanPolicy
+	expensive  agentos.PlanBudgetUsage
+	wantUsage  agentos.PlanBudgetUsage
+	wantReason string
+}
+
+func requireBudgetGuardTripsPlan(t *testing.T, tc *budgetGuardCase) {
+	t.Helper()
+
 	ref := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
 	spec := agentos.RunPlanSpec{
-		PlanID:         "plan-budget",
-		IdempotencyKey: "plan-start-budget",
-		Policy: agentos.PlanPolicy{
-			BudgetCents:      50,
-			MaxParallelNodes: 2,
-		},
+		PlanID:         tc.name,
+		IdempotencyKey: "plan-start-" + tc.name,
+		Policy:         tc.policy,
 		Nodes: []agentos.PlanNodeSpec{
 			{NodeID: "expensive", Run: agentos.RunSpec{RunID: "run-expensive", Backend: ref}},
 			{NodeID: "slow", Run: agentos.RunSpec{RunID: "run-slow", Backend: ref}},
@@ -510,7 +550,7 @@ func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 			"run-expensive": {
 				RunID:          "run-expensive",
 				LifecycleState: "completed",
-				BudgetUsage:    agentos.PlanBudgetUsage{SpentCents: 60},
+				BudgetUsage:    tc.expensive,
 			},
 			"run-slow": {RunID: "run-slow", LifecycleState: RUNNING},
 		},
@@ -527,8 +567,8 @@ func TestPlanWorkflowCancelsActiveNodesWhenBudgetExceeded(t *testing.T) {
 	var result agentos.RunPlanStatus
 	require.NoError(t, env.GetWorkflowResult(&result))
 	require.Equal(t, agentos.PlanLifecycleFailed, result.LifecycleState)
-	require.Equal(t, int64(60), result.BudgetUsage.SpentCents)
-	require.Contains(t, result.Reason, "budget exceeded")
+	require.Equal(t, tc.wantUsage, result.BudgetUsage)
+	require.Contains(t, result.Reason, tc.wantReason)
 	requireStartedNodes(t, mocks, "run-expensive", "run-slow")
 	require.Len(t, mocks.controls, 1)
 	require.Equal(t, "run-slow", mocks.controls[0].RunID)
@@ -626,9 +666,7 @@ func (r *planNexusRuntime) Start(_ context.Context, spec *agentos.RunSpec) (agen
 
 func (r *planNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agentos.RunStatus, error) {
 	out, err := r.mocks.status(context.Background(), &statusPlanNodeInput{
-		RunID:     ref.RunID,
-		AccountID: ref.AccountID,
-		ProjectID: ref.ProjectID,
+		planNodeRunTarget: planNodeRunTargetFromRef(ref),
 	})
 	if err != nil {
 		return agentos.RunStatus{}, err
@@ -637,17 +675,34 @@ func (r *planNexusRuntime) Status(_ context.Context, ref agentos.RunRef) (agento
 	return out.Status, nil
 }
 
-func (r *planNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) error {
-	input := &controlPlanNodeInput{RunID: ref.RunID, AccountID: ref.AccountID, ProjectID: ref.ProjectID}
+func (r *planNexusRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
+	input := &controlPlanNodeInput{planNodeRunTarget: planNodeRunTargetFromRef(ref)}
 	if control != nil {
 		input.Control = *control
 	}
 
-	return r.mocks.control(context.Background(), input)
+	if err := r.mocks.control(context.Background(), input); err != nil {
+		return nil, err
+	}
+
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (r *planNexusRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
 }
 
 func (r *planNexusRuntime) Signal(context.Context, agentos.RunRef, *agentoscore.Signal) error {
 	return nil
+}
+
+func (r *planNexusRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *planNexusRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {
@@ -1257,6 +1312,44 @@ func TestPlanWorkflowContinuesAsNewWhenHistoryLimitReached(t *testing.T) {
 	require.True(t, workflow.IsContinueAsNewError(env.GetWorkflowError()))
 }
 
+func TestNormalizePlanParallelismCapsNexusBelowLimit(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, defaultPlanParallelism, normalizePlanParallelism(0))
+	require.Equal(t, maxNexusPlanParallelism, nexusPlanParallelism(0))
+	require.Equal(t, maxNexusPlanParallelism, nexusPlanParallelism(50))
+	require.Equal(t, 50, normalizePlanParallelism(50))
+	require.Equal(t, 8, nexusPlanParallelism(8))
+}
+
+func TestPlanWorkflowContinueAsNewDoesNotCancelInFlightNexusRun(t *testing.T) {
+	t.Parallel()
+
+	ref := agentos.BackendRef{Kind: agentos.BackendKindNative, Name: agentos.BackendNameGoAgentNative}
+	spec := agentos.RunPlanSpec{
+		PlanID:         "plan-nexus-can",
+		IdempotencyKey: "plan-start-nexus-can",
+		Policy: agentos.PlanPolicy{
+			MaxHistoryEvents: 10,
+		},
+		Nodes: []agentos.PlanNodeSpec{
+			{NodeID: RUNNING, Run: agentos.RunSpec{RunID: "run-running", Backend: ref}},
+		},
+	}
+	mocks := &planWorkflowMocks{}
+
+	planWorkflowTestSpec(&spec)
+	env := newPlanWorkflowTestEnv(t, mocks, &spec)
+	env.SetCurrentHistoryLength(10)
+
+	env.ExecuteWorkflow(PlanWorkflow, planWorkflowInputForTest(&spec))
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+	require.True(t, workflow.IsContinueAsNewError(env.GetWorkflowError()))
+	require.Empty(t, mocks.controls, "Continue-As-New must not cancel in-flight Nexus node runs")
+}
+
 func TestPlanWorkflowFailsWhenMaxIterationsExceeded(t *testing.T) {
 	t.Parallel()
 
@@ -1515,8 +1608,21 @@ func (r *mixedBackendRuntime) Status(_ context.Context, ref agentos.RunRef) (age
 	return status, nil
 }
 
-func (r *mixedBackendRuntime) Control(context.Context, agentos.RunRef, *agentoscore.ControlRequest) error {
-	return nil
+func (r *mixedBackendRuntime) Control(_ context.Context, ref agentos.RunRef, control *agentoscore.ControlRequest) (*agentos.RunCommand, error) {
+	return &agentos.RunCommand{
+		CommandID: agentos.CommandIDForRun(ref.RunID, control.IdempotencyKey),
+		RunID:     ref.RunID,
+		Operation: control.Operation,
+		State:     agentos.CommandDelivered,
+	}, nil
+}
+
+func (r *mixedBackendRuntime) GetRunCommands(context.Context, agentos.RunRef) ([]agentos.RunCommand, error) {
+	return nil, nil
+}
+
+func (r *mixedBackendRuntime) GetRunAttempts(context.Context, agentos.RunRef) ([]agentos.RunAttempt, error) {
+	return nil, nil
 }
 
 func (r *mixedBackendRuntime) Subscribe(context.Context, agentoscore.StreamScope) (agentoscore.Subscription, error) {

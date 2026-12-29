@@ -317,10 +317,8 @@ func (s *State) applyApprovalGateEvent(event *StateEvent, lifecycle string, at t
 			LifecycleState: agentos.PlanApprovalPending,
 			Gate:           event.Approval.Gate,
 		}
-	case event.Kind == EventPlanApproved:
-		s.recordPlanApprovalDecision(true, event, at)
-	case event.Kind == EventPlanRejected:
-		s.recordPlanApprovalDecision(false, event, at)
+	case event.Kind == EventPlanApproved, event.Kind == EventPlanRejected:
+		s.recordPlanApprovalDecision(event, at)
 	case lifecycle != agentos.PlanLifecycleBlocked && s.Status.Approval != nil && s.Status.Approval.LifecycleState == agentos.PlanApprovalPending:
 		// Leaving the blocked lifecycle without approve/reject closes a pending
 		// gate (resume or terminal without a decision). A decided gate is kept
@@ -335,7 +333,9 @@ func (s *State) applyApprovalGateEvent(event *StateEvent, lifecycle string, at t
 // When no gate exists (a plan decided before the auditable-approval feature, or
 // an operator abort of a running plan), the event carries a gate snapshot so
 // the decision is still auditable.
-func (s *State) recordPlanApprovalDecision(approved bool, event *StateEvent, at time.Time) {
+func (s *State) recordPlanApprovalDecision(event *StateEvent, at time.Time) {
+	approved := event.Kind == EventPlanApproved
+
 	if s.Status.Approval == nil {
 		if event.Approval == nil || event.Approval.Gate.PolicyVersion == "" {
 			return
@@ -473,7 +473,7 @@ func (s *State) retryNode(nodeID string, event *StateEvent, at time.Time) error 
 }
 
 func (s *State) reportBudget(event *StateEvent, at time.Time) error {
-	if event.BudgetDelta.SpentCents < 0 {
+	if event.BudgetDelta.SpentTokens < 0 || event.BudgetDelta.SpentCents < 0 {
 		return fmt.Errorf("%w: budget delta cannot be negative", agentoscore.ErrInvalidRunPlan)
 	}
 
@@ -483,11 +483,13 @@ func (s *State) reportBudget(event *StateEvent, at time.Time) error {
 			return fmt.Errorf("%w: unknown node %q", agentoscore.ErrInvalidRunPlan, event.NodeID)
 		}
 
+		node.BudgetUsage.SpentTokens += event.BudgetDelta.SpentTokens
 		node.BudgetUsage.SpentCents += event.BudgetDelta.SpentCents
 		node.UpdatedAt = at
 		s.nodes[event.NodeID] = node
 	}
 
+	s.Status.BudgetUsage.SpentTokens += event.BudgetDelta.SpentTokens
 	s.Status.BudgetUsage.SpentCents += event.BudgetDelta.SpentCents
 	s.refresh(at)
 	s.transitions++

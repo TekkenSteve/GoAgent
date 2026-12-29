@@ -58,6 +58,7 @@ func New(url string, opts ...Option) (*Postgres, error) {
 
 	poolConfig.MaxConns = maxConns
 	poolConfig.ConnConfig.Tracer = otelpgx.NewTracer()
+	installRLSHooks(poolConfig)
 
 	for pg.connAttempts > 0 {
 		pg.Pool, err = pgxpool.NewWithConfig(context.Background(), poolConfig)
