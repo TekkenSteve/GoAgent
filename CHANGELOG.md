@@ -9,6 +9,13 @@ Versioned releases start at **v0.1.0**, which is the first state consumers can p
 
 ## [Unreleased]
 
+### Added
+
+- **Official Temporal cluster bootstrap CLI (`cmd/agentos-temporal-init`) & library (`agentos/temporal.BootstrapTemporal`)**:
+  - Idempotently creates the Temporal namespace, registers canonical `goagent.*` search attributes from `search_attributes.go`, and configures the AgentOS Nexus endpoint without shell-script duplication across host repositories.
+- **Native Agent Protocol v2 HTTP+SSE Backend (`agentos/control.BackendKindAgentProtocol`)**:
+  - Plugs any Agent Protocol v2 server (e.g. LangGraph / DeepAgents servers) directly into GoAgent via `AgentProtocolBackendConfig` and `WithEmbedAgentProtocolBackend`, streaming token/tool events onto the AgentOS bus via `pkg/sse` and `PublishWriter`, with `since` cursor reconnects, HITL `input.requested` / `input.respond`, steer, and cancellation support.
+
 ## [v0.1.0] — 2026-12-28
 
 First versioned release of **GoAgent** as a durable, multi-runtime **AgentOS Control Plane** built

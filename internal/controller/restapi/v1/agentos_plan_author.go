@@ -30,6 +30,7 @@ func (r *V1) agentOSPlanAuthor(ctx *fiber.Ctx) error {
 			agentos.BackendKindHTTP,
 			agentos.BackendKindGRPC,
 			agentos.BackendKindDSH,
+			agentos.BackendKindAgentProtocol,
 		},
 		EdgeTriggers: []agentos.EdgeTrigger{
 			agentos.EdgeOnSuccess,

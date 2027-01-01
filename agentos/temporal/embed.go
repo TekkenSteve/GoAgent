@@ -112,6 +112,15 @@ func WithEmbedDSHBackend(cfg *DSHBackendConfig) EmbedOption {
 	}
 }
 
+// WithEmbedAgentProtocolBackend registers one Agent Protocol v2 HTTP+SSE backend.
+func WithEmbedAgentProtocolBackend(cfg *AgentProtocolBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.AgentProtocolBackends = append(c.AgentProtocolBackends, *cfg)
+		}
+	}
+}
+
 // EmbeddedHost holds an assembled, module-scoped GoAgent control plane ready
 // for embedding inside a Go host application (sharing Postgres via search_path
 // and a single Temporal client).

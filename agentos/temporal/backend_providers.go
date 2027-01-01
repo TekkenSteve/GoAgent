@@ -3,6 +3,7 @@ package temporal
 import (
 	"errors"
 
+	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/agentprotocolbackend"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/dshbackend"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/grpcbackend"
 	"github.com/TekkenSteve/GoAgent/internal/adapter/agentos/httpbackend"
@@ -33,6 +34,7 @@ func defaultBackendProviders() []backendProvider {
 		httpBackendProvider{},
 		grpcBackendProvider{},
 		dshBackendProvider{},
+		agentProtocolBackendProvider{},
 	}
 }
 
@@ -159,6 +161,44 @@ func (dshBackendProvider) Register(deps *backendProviderDeps) ([]func() error, e
 	}
 
 	return closers, nil
+}
+
+type agentProtocolBackendProvider struct{}
+
+func (agentProtocolBackendProvider) Register(deps *backendProviderDeps) ([]func() error, error) {
+	for i := range deps.cfg.AgentProtocolBackends {
+		internalConfig := agentProtocolBackendConfig(&deps.cfg.AgentProtocolBackends[i])
+
+		apBackend, err := agentprotocolbackend.NewBackend(
+			nil,
+			deps.subscriber,
+			deps.cfg.Publisher,
+			deps.cfg.Facts,
+			deps.cfg.Logger,
+			&internalConfig,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := deps.backends.register(internalConfig.Ref(), apBackend); err != nil {
+			return nil, err
+		}
+	}
+
+	return nil, nil
+}
+
+func agentProtocolBackendConfig(cfg *AgentProtocolBackendConfig) agentprotocolbackend.Config {
+	return agentprotocolbackend.Config{
+		Name:                 cfg.Name,
+		Endpoint:             cfg.Endpoint,
+		DefaultAssistantID:   cfg.DefaultAssistantID,
+		AssistantIDMap:       cfg.AssistantIDMap,
+		UserHeader:           cfg.UserHeader,
+		Headers:              cfg.Headers,
+		StreamResumeAttempts: cfg.StreamResumeAttempts,
+	}
 }
 
 func closeAllOnError(err error, closers []func() error) error {

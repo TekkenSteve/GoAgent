@@ -42,6 +42,7 @@ const (
 	BackendKindHTTP             BackendKind = "http"
 	BackendKindGRPC             BackendKind = "grpc"
 	BackendKindDSH              BackendKind = "dsh"
+	BackendKindAgentProtocol    BackendKind = "agent_protocol"
 )
 
 const (

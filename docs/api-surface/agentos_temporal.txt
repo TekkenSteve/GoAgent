@@ -246,6 +246,12 @@ var (
 	errRuntimeRunCommandsRequired     = errors.New("agentos temporal runtime: run command store is required")
 	errRuntimeRunDispatchesRequired   = errors.New("agentos temporal runtime: run dispatch outbox is required")
 )
+var (
+	// ErrTemporalBootstrapAddressRequired reports an empty Temporal address in BootstrapConfig.
+	ErrTemporalBootstrapAddressRequired = errors.New("agentos temporal bootstrap: address is required")
+	// ErrTemporalBootstrapUnhealthy reports that Temporal did not become reachable within the retry budget.
+	ErrTemporalBootstrapUnhealthy = errors.New("agentos temporal bootstrap: temporal server did not become healthy")
+)
 // ErrTemporalTaskQueuesInvalid reports missing or invalid Temporal task queues.
 var ErrTemporalTaskQueuesInvalid = errors.New("agentos temporal task queues: invalid")
 var (
@@ -268,6 +274,17 @@ var (
 	// ErrWorkerArtifactStoreS3SecretKeyRequired reports a missing artifact S3 secret access key in the worker config.
 	ErrWorkerArtifactStoreS3SecretKeyRequired = errors.New("agentos temporal worker: artifact s3 secret access key is required")
 )
+// AgentProtocolBackendConfig configures an Agent Protocol v2 (HTTP+SSE)
+// external backend such as a LangGraph or DeepAgents server.
+type AgentProtocolBackendConfig struct {
+	Name                 string
+	Endpoint             string
+	DefaultAssistantID   string
+	AssistantIDMap       map[string]string
+	UserHeader           string
+	Headers              map[string]string
+	StreamResumeAttempts int
+}
 // ArtifactStoreBackend selects the blob store implementation used for large plan artifacts.
 type ArtifactStoreBackend string
 // ArtifactStoreConfig selects the blob store used for large AgentOS plan
@@ -302,6 +319,18 @@ type BackboneConfig struct {
 // Run supervisor activities use it to reach the backend directly.
 type BackendResolver interface {
 	ResolveBackend(ref agentos.BackendRef) (agentosruntime.AgentBackend, error)
+}
+// BootstrapConfig configures idempotent Temporal cluster setup for AgentOS:
+// namespace creation, canonical goagent.* search attributes, and Nexus endpoint routing.
+type BootstrapConfig struct {
+	Address           string
+	Namespace         string
+	Retention         time.Duration
+	NexusEndpointName string
+	NexusTaskQueue    string
+	SkipNexus         bool
+	MaxAttempts       int
+	RetryInterval     time.Duration
 }
 // DSHBackendConfig configures a DeepSeek Harness SDK AgentOS backend.
 type DSHBackendConfig struct {
@@ -371,6 +400,7 @@ type ExternalBackendsConfig struct {
 	HTTPBackends             []HTTPBackendConfig
 	GRPCBackends             []GRPCBackendConfig
 	DSHBackends              []DSHBackendConfig
+	AgentProtocolBackends    []AgentProtocolBackendConfig
 }
 // ExternalSignalNames maps AgentOS signals and controls to external workflow signal names.
 type ExternalSignalNames struct {
@@ -1426,6 +1456,52 @@ type WorkloadRegistrar interface {
 }
 // functions
 
+// BootstrapTemporal waits for Temporal to become healthy and idempotently
+// registers the AgentOS namespace, canonical goagent.* search attributes, and
+// optional Nexus run-control endpoint.
+func BootstrapTemporal(ctx context.Context, cfg *BootstrapConfig) error {
+	resolved := cfg.withDefaults()
+	if resolved.Address == "" {
+		return ErrTemporalBootstrapAddressRequired
+	}
+
+	tc, err := dialBootstrapClient(ctx, &resolved)
+	if err != nil {
+		return err
+	}
+	defer tc.Close()
+
+	return BootstrapWithClient(ctx, tc, &resolved)
+}
+// BootstrapWithClient runs the idempotent AgentOS bootstrap sequence against an
+// existing Temporal client (used by BootstrapTemporal and tests).
+func BootstrapWithClient(ctx context.Context, tc client.Client, cfg *BootstrapConfig) error {
+	resolved := cfg.withDefaults()
+
+	if err := waitTemporalReady(ctx, tc.WorkflowService(), resolved.MaxAttempts, resolved.RetryInterval); err != nil {
+		return err
+	}
+
+	if err := ensureNamespace(ctx, tc.WorkflowService(), resolved.Namespace, resolved.Retention); err != nil {
+		return err
+	}
+
+	if err := ensureSearchAttributes(ctx, tc.OperatorService(), resolved.Namespace, RequiredSearchAttributes()); err != nil {
+		return err
+	}
+
+	if resolved.SkipNexus {
+		return nil
+	}
+
+	return ensureNexusEndpoint(
+		ctx,
+		tc.OperatorService(),
+		resolved.NexusEndpointName,
+		resolved.Namespace,
+		resolved.NexusTaskQueue,
+	)
+}
 // CapabilitiesWithDefaults prepends this implementation's built-in
 // capabilities to host-configured backend declarations.
 func CapabilitiesWithDefaults(configured []agentos.Capability) []agentos.Capability {
@@ -2225,6 +2301,14 @@ func RegisterTriggerDispatcher(w WorkloadRegistrar, dispatcher TriggerDispatcher
 
 	return nil
 }
+// RequiredSearchAttributes returns the canonical custom visibility search
+// attributes every AgentOS Temporal deployment must register.
+func RequiredSearchAttributes() map[string]enumspb.IndexedValueType {
+	return map[string]enumspb.IndexedValueType{
+		SearchAttrRunID:          enumspb.INDEXED_VALUE_TYPE_KEYWORD,
+		SearchAttrLifecycleState: enumspb.INDEXED_VALUE_TYPE_KEYWORD,
+	}
+}
 // RunSupervisorID returns the deterministic workflow ID owning one run.
 func RunSupervisorID(runID string) string {
 	return runSupervisorIDPrefix + runID
@@ -2355,6 +2439,14 @@ func TriggerDispatchWorkflow(ctx workflow.Context, input *triggerDispatchWorkflo
 	})
 
 	return workflow.ExecuteActivity(activityCtx, DispatchTriggerActivityName, delivery).Get(activityCtx, nil)
+}
+// WithEmbedAgentProtocolBackend registers one Agent Protocol v2 HTTP+SSE backend.
+func WithEmbedAgentProtocolBackend(cfg *AgentProtocolBackendConfig) EmbedOption {
+	return func(c *embedConfig) {
+		if cfg != nil {
+			c.AgentProtocolBackends = append(c.AgentProtocolBackends, *cfg)
+		}
+	}
 }
 // WithEmbedArtifactStore configures where large plan artifacts are persisted.
 func WithEmbedArtifactStore(cfg *ArtifactStoreConfig) EmbedOption {

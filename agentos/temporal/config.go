@@ -41,6 +41,7 @@ type ExternalBackendsConfig struct {
 	HTTPBackends             []HTTPBackendConfig
 	GRPCBackends             []GRPCBackendConfig
 	DSHBackends              []DSHBackendConfig
+	AgentProtocolBackends    []AgentProtocolBackendConfig
 }
 
 // RuntimeConfig configures the default Temporal runtime implementation.
@@ -90,6 +91,18 @@ type HTTPBackendConfig struct {
 	Name     string
 	Endpoint string
 	Headers  map[string]string
+}
+
+// AgentProtocolBackendConfig configures an Agent Protocol v2 (HTTP+SSE)
+// external backend such as a LangGraph or DeepAgents server.
+type AgentProtocolBackendConfig struct {
+	Name                 string
+	Endpoint             string
+	DefaultAssistantID   string
+	AssistantIDMap       map[string]string
+	UserHeader           string
+	Headers              map[string]string
+	StreamResumeAttempts int
 }
 
 // DSHBackendConfig configures a DeepSeek Harness SDK AgentOS backend.
